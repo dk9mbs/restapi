@@ -151,6 +151,12 @@ class Plugin:
         self._plugins=plugins
 
     #
+    # Returns True if at least one enabled plugin (before or after) is registered
+    #
+    def has_plugins(self):
+        return len(self._plugins)>0
+
+    #
     # Returns True if a sync plugin of this type set plugin_context['cancel']
     # (or plugin_context['response']['cancel']). All plugins run to the end first.
     # Async and queued plugins cannot cancel.

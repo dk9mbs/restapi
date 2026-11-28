@@ -45,7 +45,7 @@ Präfixe im Dateinamen zeigen die Zugehörigkeit (`api_*`, `iot_*`, `tuxlog_*`, 
 
 | Ereignis | `publisher` / `event` | `params` |
 |---|---|---|
-| Tabellenänderung | Tabellen-Alias / `insert`, `update`, `delete` | `{"data": {"<feld>": {"value": ..., "old_value": ...}}}` |
+| Tabellenänderung | Tabellen-Alias / `insert`, `update`, `delete` | `{"data": {"<feld>": {"value": ..., "old_value": ...}}}`, bei `update`/`delete` zusätzlich `affected_record_ids` und `id_field_name` (siehe [Betroffene Datensätze](#betroffene-datensätze-bei-update-und-delete)) |
 | Lesen einer Tabelle | Tabellen-Alias / `select` | `before`: leer, `after`: `{"data": [<datensätze>]}` |
 | Aktion | `<action>` / `execute` (`type=before`) | `{"input": <JSON-Body>, "output": {}}`. `output` ist die HTTP-Antwort von `POST /api/v1.0/action/<action>` |
 | Timer | `$timer_every_minute`, `$timer_every_ten_minutes`, `$timer_every_hour`, `$timer_every_day` / `execute` | `{"input": {}, "output": {}}` |
@@ -55,6 +55,36 @@ Präfixe im Dateinamen zeigen die Zugehörigkeit (`api_*`, `iot_*`, `tuxlog_*`, 
 - **Bei Tabellenänderungen mit `before`:** Das Plugin kann Werte in `params['data']` ändern, bevor sie gespeichert werden, oder die Änderung still verwerfen (siehe [Änderungen verwerfen](#änderungen-verwerfen)).
 - **Bei Tabellenänderungen mit `after`:** Das Plugin läuft nur, wenn die Anweisung ohne Fehler ausgeführt wurde. `params` ist dasselbe Objekt wie im `before`-Lauf (siehe [Von `before` an `after` weitergeben](#von-before-an-after-weitergeben)).
 - **Bei `select` mit `after`:** Das Plugin kann die gelesenen Datensätze ändern oder ergänzen.
+
+### Betroffene Datensätze bei `update` und `delete`
+
+`params['data']` enthält nur die Felder, die eine Anweisung setzt. Bei `update` und `delete` steht darin also nicht, welche Datensätze betroffen sind, bei `delete` ist `params['data']` sogar leer. Dafür gibt es:
+
+| Schlüssel | Inhalt |
+|---|---|
+| `affected_record_ids` | Liste der Primärschlüssel der Datensätze, auf die der Filter der Anweisung passt. Ermittelt vor der Anweisung. |
+| `id_field_name` | Name der Primärschlüssel-Spalte aus `api_table.id_field_name`. Sie heißt nicht immer `id`. |
+| `affected_record_ids_truncated` | `True`, wenn mehr Datensätze passen als die Einstellung `core.plugin.max_affected_record_ids` erlaubt (`api_setting`, Vorgabe 1000). `affected_record_ids` ist dann `None`. Fehlt sonst. |
+
+```python
+def execute(context, plugin_context, params):
+    ids=params.get('affected_record_ids')
+    if ids==None:
+        if params.get('affected_record_ids_truncated'):
+            raise Exception("Zu viele Datensätze für die Prüfung")
+        return
+
+    for room_id in ids:
+        _check_room_can_be_deleted(context, room_id)
+```
+
+- **Mit `params.get()` lesen:** Die Schlüssel gibt es nur bei `update` und `delete`, nicht bei `insert` und `select`.
+- **Leere Liste:** Der Filter trifft keinen Datensatz.
+- **Nur Primärschlüssel**, keine alten Werte. Was das Plugin braucht, liest es selbst (siehe [Daten lesen und schreiben](#daten-lesen-und-schreiben)).
+- **Stand vor der Anweisung:** Im `after`-Lauf ist es dieselbe Liste. Nach einem `delete` gibt es die Datensätze nicht mehr.
+- **Datensatzrechte:** Die Liste berücksichtigt dieselben Datensatzrechte wie die Anweisung.
+- **Nicht `params['data'][<id_field_name>]` verwenden:** Im `after`-Lauf steht dort bei `update` und `delete` meist `0`, gemeint ist die ID eines `insert`.
+- **Gleichzeitige Änderungen:** Zwischen dem Ermitteln der Liste und der Anweisung kann ein anderer Request Datensätze ändern. Für Plausibilitätsprüfungen reicht das. Was immer gelten muss, sichert ein Constraint in der Datenbank ab.
 
 ### Änderungen verwerfen
 
@@ -107,7 +137,7 @@ def execute(context, plugin_context, params):
     params[PARAMS_KEY]={"sensor_id": ..., "value": ...}
 ```
 
-- **Eigener Schlüssel auf oberster Ebene:** Lege Werte unter einem eindeutigen Schlüssel direkt in `params` ab, am besten mit dem Modulnamen. **Nicht in `params['data']`**: Daraus wird das SQL gebaut.
+- **Eigener Schlüssel auf oberster Ebene:** Lege Werte unter einem eindeutigen Schlüssel direkt in `params` ab, am besten mit dem Modulnamen. **Nicht in `params['data']`**: Daraus wird das SQL gebaut. `affected_record_ids`, `affected_record_ids_truncated` und `id_field_name` sind vom Core belegt (siehe [Betroffene Datensätze](#betroffene-datensätze-bei-update-und-delete)).
 - **Nur JSON-fähige Werte** (Zahlen, Texte, Datum): `params` wird bei jedem Plugin-Lauf in `api_process_log` gespeichert. Aus demselben Grund keine Geheimnisse.
 - **Nur synchron:** Ein asynchrones `after`-Plugin läuft in einem eigenen Thread und kann später laufen. Für dieses Muster `run_async=0` verwenden.
 - **Kein Ersatz für globalen Zustand:** `params` gilt nur für diese eine Anweisung. Was über Requests hinweg gelten soll, gehört in die Datenbank.

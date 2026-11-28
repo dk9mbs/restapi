@@ -876,6 +876,7 @@ End APP
 INSERT IGNORE INTO api_setting(setting,value,description,solution_id) VALUES ('core.debug.level','3','Debug Level',1);
 INSERT IGNORE INTO api_setting(setting,value,description,solution_id) VALUES ('portal.default_portal','default','Default portal_id',1);
 INSERT IGNORE INTO api_setting(setting,value,description,solution_id) VALUES ('datalist.page_size','10','Page Size',1);
+INSERT IGNORE INTO api_setting(setting,value,description,solution_id) VALUES ('core.plugin.max_affected_record_ids','1000','Max. affected record ids for plugins',1);
 
 INSERT IGNORE INTO api_setting(setting,value,description,solution_id) VALUES ('mqtt.username','','MQTT Username',1);
 INSERT IGNORE INTO api_setting(setting,value,description,solution_id) VALUES ('mqtt.password','','MQTT Password',1);
