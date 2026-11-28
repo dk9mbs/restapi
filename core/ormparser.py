@@ -1,12 +1,5 @@
 from core.baseparser import BaseParser
-from services.orm.field import Field
-from core import log
-from core.exceptions import TypeNotAllowedInFieldList
 from core.meta import read_table_field_meta
-from core.context import Context
-from core.baseparser import BaseParser
-from services.orm.field import Field
-from services.orm.expression import WhereExpression, Expression
 
 class OrmParser(BaseParser):
     def __init__(self, sql, context, page=0, page_size=0):
