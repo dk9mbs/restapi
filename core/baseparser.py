@@ -1,8 +1,11 @@
 from core.exceptions import TypeNotAllowedInFieldList
 from core.meta import read_table_field_meta
+import re
 from pymysql.converters import escape_string
 #from services.orm.condition import Condition
 #from services.orm.field import Field
+
+_IDENTIFIER=re.compile(r'^[A-Za-z_][A-Za-z0-9_]*$', re.ASCII)
 
 class BaseParser:
     def __init__(self, sql, context, page=0, page_size=0):
@@ -56,6 +59,44 @@ class BaseParser:
 
     def get_select(self):
         return ("", [])
+
+    """
+    Source of the statement for get_select_ids: (table, alias, where, params).
+    where and params must be the same as in the UPDATE/DELETE statement.
+    Default: the attributes the ORM parser uses. Return None if not supported.
+    """
+    def _get_select_ids_source(self):
+        return (self._main_table, self._main_table_alias, self._where, self._query_vars)
+
+    """
+    Returns (sql, params) to read the primary keys of the records the WHERE clause
+    of the statement matches, or (None, []) if the parser does not support it.
+    id_field_name......: primary key column of the main table (api_table.id_field_name)
+    limit..............: max. number of rows, 0 = no limit
+    """
+    def get_select_ids(self, id_field_name: str, limit: int=0):
+        source=self._get_select_ids_source()
+        if source==None:
+            return (None, [])
+
+        table, alias, where, params=source
+
+        if alias==None or alias=="":
+            alias=table
+
+        for value in (table, alias, id_field_name):
+            if value==None or not _IDENTIFIER.match(value):
+                raise NameError(f"identifier not allowed in get_select_ids: {value}")
+
+        sql=f"SELECT {alias}.{id_field_name} AS {id_field_name} FROM {table} AS {alias}"
+
+        if where!=None and where!="":
+            sql=f"{sql} WHERE {where}"
+
+        if int(limit)>0:
+            sql=f"{sql} LIMIT {int(limit)}"
+
+        return (sql, list(params))
 
     def get_tables(self):
         if not self._main_table in self._tables:
