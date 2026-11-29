@@ -26,8 +26,9 @@ python solution.py -p /pfad/zu/IoTSensorNet/restapi/
 
 1. **Datenbank:** Es führt `database/install.sql` mit dem `mysql`-Client und den Zugangsdaten aus `config.py` aus. Bei einem Fehler bricht es ab.
 2. **Systemfelder:** Es ruft `api_proc_prepare_api_tables()` auf. Die Prozedur ergänzt an allen Tabellen aus `api_table` die Spalte `sys_row_id` mit eindeutigem Schlüssel, also auch an den neuen Tabellen der Lösung. Ohne diese Spalte scheitert jedes `select` auf die Tabelle. Das `install.sql` der Lösung muss die Prozedur deshalb nicht selbst aufrufen.
-3. **Plugins:** Es kopiert alle Dateien aus `plugins/` nach `<restapi>/plugins/`.
-4. **wwwroot:** Es kopiert `wwwroot/` rekursiv nach `<restapi>/wwwroot/`.
+3. **Architektur-Prüfung:** Es prüft die Plugins aus `plugins/` mit den Regeln R3 und R4 aus [architecture-test.md](architecture-test.md): kein `get_connection()`, `.cursor()` oder `exec_raw_sql()`, kein Import von `pymysql` oder `flaskext.mysql`. Treffer und Syntaxfehler sind nur Warnungen, der Import läuft weiter. Sie erscheinen gesammelt am Ende unter `architecture warnings`, ohne Treffer steht dort `architecture check:OK`.
+4. **Plugins:** Es kopiert alle Dateien aus `plugins/` nach `<restapi>/plugins/`.
+5. **wwwroot:** Es kopiert `wwwroot/` rekursiv nach `<restapi>/wwwroot/`.
 
 Danach:
 

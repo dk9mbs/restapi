@@ -1,6 +1,6 @@
 # Spezifikation: Architekturtest für die Schichtung
 
-Stand: 29.11.2026 · Status: Entwurf, Fragen 1, 3 und 4 entschieden, 2 offen · Repository: restapi (Core)
+Stand: 29.11.2026 · Status: umgesetzt (`tools/architecture.py`, `test/test_architecture.py`), Fragen 1, 3 und 4 entschieden, 2 offen · Repository: restapi (Core)
 
 ## 1. Problem
 
@@ -84,7 +84,7 @@ Es gibt also keinen echten Verstoß, nur Zeilen, die sich ohne Verhaltensänderu
 
 `test/test_architecture.py`, ein `unittest.TestCase` ohne Datenbank, ohne `config.py` und ohne `AppInfo`. Er läuft dadurch in der normalen Suite, in `integrationtest.sh` und in der CI mit, in weniger als einer Sekunde. Die Prüflogik der folgenden Schritte liegt in `tools/architecture.py` (siehe 7.5), der Test ruft sie auf und wertet das Ergebnis aus.
 
-1. Ausgehend vom Repository-Wurzelverzeichnis (`os.path.dirname(__file__)/..`) alle `*.py` in den Verzeichnissen aus 4.1 einlesen, ohne `__pycache__`. Dateien mit Bindestrich im Namen (z. B. `tuxlog_plugin_import-adif.py`) werden normal eingelesen, nicht importiert.
+1. Ausgehend vom Repository-Wurzelverzeichnis (`os.path.dirname(__file__)/..`) alle `*.py` in den Verzeichnissen aus 4.1 einlesen, ohne `__pycache__`. Es zählen nur Dateien unter Versionskontrolle (`git ls-files`), denn `solution.py` kopiert die Plugins anderer Lösungen in dasselbe Verzeichnis `plugins/` (siehe 3). Ohne `git` werden die Verzeichnisse durchsucht. Dateien mit Bindestrich im Namen (z. B. `tuxlog_plugin_import-adif.py`) werden normal eingelesen, nicht importiert.
 2. Jede Datei mit `ast.parse()` einlesen. Ein Syntaxfehler ist ein eigener Fehler mit Dateinamen.
 3. Mit `ast.walk()` alle Knoten prüfen. Damit sind auch Importe innerhalb von Funktionen erfasst, wie sie im Code oft vorkommen.
    - `ast.Import` und `ast.ImportFrom` mit `level==0`: Das erste Segment des Modulnamens (`services.orm.field` → `services`) gegen Tabelle 4.2 prüfen (R1, R2) und gegen R4.

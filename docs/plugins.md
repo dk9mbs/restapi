@@ -264,6 +264,7 @@ Wie Plugins zusammen mit Tabellen, Metadaten und Templates als eigene Lösung (z
 ## Checkliste
 
 - [ ] Kein direktes SQL, Datenzugriff über `DatabaseServices.exec()`
+- [ ] Kein `get_connection()`, `.cursor()`, `exec_raw_sql()` und kein `pymysql` im Plugin (prüft `test_architecture.py`, beim Import einer Lösung warnt `solution.py`)
 - [ ] Alle variablen Werte in FetchXML mit `escape_xml_value()` (oder `ElementTree`)
 - [ ] Keine Tabellen- oder Feldnamen aus Eingaben, sonst gegen eine feste Liste geprüft
 - [ ] Eingaben auf Pflichtfelder, Typ, Wertebereich und Länge geprüft
