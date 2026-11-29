@@ -26,3 +26,4 @@ Zusammenfassungen einzelner Änderungen mit Ausgangslage, Tests und Deployment.
 | [db-connection-reuse.md](db-connection-reuse.md) | Eine DB-Verbindung pro Request statt 3 bis 5 (20.11.2026) |
 | [uwsgi-threads.md](uwsgi-threads.md) | Umstellung von uWSGI auf Threads und `lazy-apps` (20.11.2026) |
 | [core-plugin-record-ids.md](core-plugin-record-ids.md) | Spezifikation: Primärschlüssel der betroffenen Datensätze (`affected_record_ids`) für `update`- und `delete`-Plugins (28.11.2026) |
+| [architecture-test.md](architecture-test.md) | Spezifikation: Architekturtest für die Schichtung (`core` → `services` → Plugins), Regeln für Importe und direktes SQL, Prüfung beim Import einer Lösung (29.11.2026) |
