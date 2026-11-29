@@ -4,7 +4,6 @@ import json
 from flask import Flask,request,abort, g, session, redirect, make_response
 from flask import Blueprint
 from flask_restx import Resource, Api, reqparse
-from flaskext.mysql import MySQL
 from datetime import date, datetime
 
 from core.appinfo import AppInfo
@@ -35,7 +34,6 @@ class PostFile(Resource):
     def get(self, path):
         try:
             context=g.context
-            connection=context.get_connection()
             file=File()
             result=file.read_file(context, path)
 
@@ -59,7 +57,6 @@ class PostFile(Resource):
     def post(self, path=""):
         try:
             context=g.context
-            connection=context.get_connection()
             result=[]
 
             if path=="":
@@ -81,7 +78,6 @@ class PostFile(Resource):
     def put(self, path):
         try:
             context=g.context
-            connection=context.get_connection()
             result=[]
             for f in request.files.getlist('file'):
                 file=File()

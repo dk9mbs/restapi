@@ -33,7 +33,6 @@ class TextImport(Resource):
     def post(self, format=None):
         try:
             context=g.context
-            connection=context.get_connection()
 
             if format==None:
                 format=request.form['type_id']

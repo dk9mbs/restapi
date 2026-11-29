@@ -7,7 +7,6 @@ from flask import abort
 from flask import Blueprint
 from flask import request
 from flask_restx import Resource, Api, reqparse
-from flaskext.mysql import MySQL
 
 from core.appinfo import AppInfo
 from services.fetchxml import build_fetchxml_by_alias
