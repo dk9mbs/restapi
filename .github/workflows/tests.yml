@@ -1,0 +1,83 @@
+name: Tests
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+
+    services:
+      mariadb:
+        image: mariadb:10.11
+        env:
+          MARIADB_ROOT_PASSWORD: ci
+          MARIADB_DATABASE: restapi
+        ports:
+          - 3306:3306
+        options: >-
+          --health-cmd="healthcheck.sh --connect --innodb_initialized"
+          --health-interval=5s
+          --health-timeout=5s
+          --health-retries=30
+
+    env:
+      DB_CONTAINER: ${{ job.services.mariadb.id }}
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Create venvs
+        run: |
+          python -m venv venv/restapi
+          venv/restapi/bin/pip install --upgrade pip wheel setuptools
+          venv/restapi/bin/pip install -r install/python/debian/bookworm/requirements.txt
+
+          python -m venv venv/mcp
+          venv/mcp/bin/pip install --upgrade pip wheel setuptools
+          venv/mcp/bin/pip install -r install/python/mcp/requirements.txt
+
+      - name: Create config.py
+        # test values only, the database runs in the service container of this job
+        run: |
+          JWT_SECRET=$(openssl rand -hex 32)
+          mkdir -p /tmp/wwwroot
+          cat > config.py << EOF
+          CONFIG={
+              "default": {
+                  "mysql": {"user":"root", "password":"ci", "host":"127.0.0.1", "database":"restapi"},
+                  "instance": {"id":"ci", "enable_swagger_doc":0},
+                  "server": {"port":5000, "host":"127.0.0.1"},
+                  "plugin": {"root":"/tmp"},
+                  "ui": {"wwwroot": "/tmp/wwwroot/"},
+                  "jwt": {"secret":"$JWT_SECRET", "algorithm":"HS256",
+                      "access_lifetime_min":60, "refresh_lifetime_min":1440},
+                  "uwsgi": {"processes":4, "threads":4, "harakiri":60, "max_requests":2000, "reload_on_rss":300, "listen":1024},
+              }
+          }
+          EOF
+
+      - name: Build database
+        # same steps as install.sh
+        run: |
+          sql() { docker exec -i "$DB_CONTAINER" mariadb -uroot -pci restapi; }
+
+          sql < install/db/install.sql
+          sql < install/db/basedata.sql
+          . ./init.sh
+          python tools/metadata.py -uroot -ppassword
+          sql < install/db/post_metacache.sql
+
+      - name: Run tests
+        working-directory: test
+        run: ./integrationtest.sh
