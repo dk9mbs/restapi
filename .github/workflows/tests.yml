@@ -27,9 +27,6 @@ jobs:
           --health-timeout=5s
           --health-retries=30
 
-    env:
-      DB_CONTAINER: ${{ job.services.mariadb.id }}
-
     steps:
       - uses: actions/checkout@v4
 
@@ -69,6 +66,8 @@ jobs:
 
       - name: Build database
         # same steps as install.sh
+        env:
+          DB_CONTAINER: ${{ job.services.mariadb.id }}
         run: |
           sql() { docker exec -i "$DB_CONTAINER" mariadb -uroot -pci restapi; }
 
