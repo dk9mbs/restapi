@@ -3,7 +3,6 @@ import uuid
 import urllib
 from flask import Flask,request,abort, g, session, Blueprint, make_response, redirect
 from flask_restx import Resource, Api, reqparse
-from flaskext.mysql import MySQL
 
 from core.appinfo import AppInfo
 from core.jwt_token import JwtToken

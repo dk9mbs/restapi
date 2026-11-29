@@ -4,7 +4,6 @@ import decimal
 from flask import Flask,request,abort,g ,session
 from flask import Blueprint
 from flask_restx import Resource, Api, reqparse
-from flaskext.mysql import MySQL
 from datetime import date, datetime, time, timedelta
 
 from core.appinfo import AppInfo
