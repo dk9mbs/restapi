@@ -12,7 +12,7 @@ class TableInfo(object):
         self._table_alias=row['alias']
         self._id_field_name=row['id_field_name']
         self._id_field_type=row['id_field_type']
-        self._id_field_type=row['desc_field_name']
+        self._desc_field_name=row['desc_field_name']
         self._enable_audit_log=row['enable_audit_log']
         self._solution_id=row['solution_id']
 
