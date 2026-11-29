@@ -13,6 +13,9 @@ class TestPluginExecution(unittest.TestCase):
         session_id=AppInfo.login("root","password")
         self.context=AppInfo.create_context(session_id)
 
+    # dev script of the escm solution: needs shared.model.escm_message_exchange,
+    # the record DEFAULT_SAP_DESADV and IDoc files in /mnt/c/Temp/IDoc/out-save/
+    @unittest.skip("escm dev script, not a core test")
     def test_execution(self):
         context=self.context
 
