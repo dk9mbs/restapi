@@ -6,6 +6,7 @@ from config import CONFIG
 from core.appinfo import AppInfo
 from core.fetchxmlparser import FetchXmlParser
 from core.setting import Setting
+from core.sql import exec_raw_sql
 
 class TestFetchxmlParser(unittest.TestCase):
     def setUp(self):
@@ -14,9 +15,15 @@ class TestFetchxmlParser(unittest.TestCase):
         self.context=AppInfo.create_context(session_id)
 
     def test_setting(self):
-        value=Setting.get_value(self.context, 'portal.default_portal')
-        print(value)
-        self.assertEqual(value, 'iot')
+        exec_raw_sql(self.context, """INSERT INTO api_setting (setting,value,description,solution_id)
+            VALUES ('test.setting','test_value','test',1) ON DUPLICATE KEY UPDATE value='test_value'""", [], 0, True)
+        try:
+            self.assertEqual(Setting.get_value(self.context, 'test.setting'), 'test_value')
+        finally:
+            exec_raw_sql(self.context, "DELETE FROM api_setting WHERE setting='test.setting'", [], 0, True)
+
+    def test_setting_default_value(self):
+        self.assertEqual(Setting.get_value(self.context, 'test.setting.not.existing', 'default'), 'default')
 
 
     def tearDown(self):
