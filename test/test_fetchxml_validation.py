@@ -5,6 +5,7 @@ from config import CONFIG
 from core.appinfo import AppInfo
 from core.fetchxmlparser import FetchXmlParser, escape_xml_value
 from core.exceptions import IdentifierNotAllowedInFetchXml, SpecialCharsInFetchXml
+from core.sql import exec_raw_sql
 
 """
 Names, keywords and join conditions in fetchxml must be plain values.
@@ -97,7 +98,16 @@ class TestFetchxmlValidation(unittest.TestCase):
         self.assertEqual(escape_xml_value(42), "42")
 
     def test_007_record_permission_main_table(self):
-        # api_file has enable_record_permission
+        # switch the record permission of api_file on for this test (off in basedata.sql)
+        rec=exec_raw_sql(self.context, "SELECT enable_record_permission FROM api_table WHERE alias='api_file'", [], 1, False)
+        exec_raw_sql(self.context, "UPDATE api_table SET enable_record_permission=-1 WHERE alias='api_file'", [], 0, True)
+        try:
+            self._test_007_record_permission_main_table()
+        finally:
+            exec_raw_sql(self.context, "UPDATE api_table SET enable_record_permission=%s WHERE alias='api_file'",
+                [rec['enable_record_permission']], 0, True)
+
+    def _test_007_record_permission_main_table(self):
         for xml in ("""
             <restapi type="select">
                 <table name="api_file" alias="f"/>
