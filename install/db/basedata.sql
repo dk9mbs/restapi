@@ -110,6 +110,10 @@ INSERT IGNORE INTO api_table_field_lookup_function (id, name) VALUES (3, 'AVG');
 INSERT IGNORE INTO api_table (id,name,alias,table_name,id_field_name,id_field_type,desc_field_name,enable_audit_log)
     VALUES (1,'Dummy','dummy','dummy','id','int','name',-1);
 
+/* test table whose alias differs from the table name, id 999 is reserved for it */
+INSERT IGNORE INTO api_table (id,name,alias,table_name,id_field_name,id_field_type,desc_field_name,enable_audit_log)
+    VALUES (999,'Dummy (Alias)','dummy_alias','dummy_table','id','int','name',0);
+
 INSERT IGNORE INTO api_table (id,name,alias,table_name,id_field_name,id_field_type,desc_field_name,enable_audit_log)
     VALUES (2,'Benutzer','api_user','api_user','id','int','username',-1);
 
@@ -534,6 +538,10 @@ UPDATE api_table_field
 call api_proc_create_table_field_instance(1,10, 'id','ID','int',14,'{"disabled": true}', @out_value);
 call api_proc_create_table_field_instance(1,20, 'name','Name','string',1,'{"disabled": false}', @out_value);
 call api_proc_create_table_field_instance(1,30, 'Port','Port','int',14,'{"disabled": false}', @out_value);
+
+/* dummy_alias */
+call api_proc_create_table_field_instance(999,10, 'id','ID','int',14,'{"disabled": true}', @out_value);
+call api_proc_create_table_field_instance(999,20, 'name','Name','string',1,'{"disabled": false}', @out_value);
 
 /* api_table */
 call api_proc_create_table_field_instance(10,100, 'id','ID','int',14,'{"disabled": true}', @out_value);

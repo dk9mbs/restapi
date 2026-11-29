@@ -155,6 +155,13 @@ CREATE TABLE IF NOT EXISTS dummy (
     PRIMARY KEY(id)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8;
 
+/* test table whose alias (dummy_alias) differs from the table name */
+CREATE TABLE IF NOT EXISTS dummy_table (
+    id int NOT NULL auto_increment,
+    name varchar(50) NOT NULL,
+    PRIMARY KEY(id)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8;
+
 /* api_provider */
 CREATE TABLE IF NOT EXISTS api_provider(
     id varchar(50) NOT NULL,
