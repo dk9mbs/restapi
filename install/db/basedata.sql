@@ -1973,7 +1973,10 @@ UPDATE api_file SET text='
         ajax.open("POST", "/api/v1.0/file/"+path+\'?\'+args); 
         ajax.send(formdata);
     }
-' WHERE path='wwwroot/js/restapi_form.js'
+' WHERE path='wwwroot/js/restapi_form.js';
 
 
 
+
+/* add the system fields (sys_row_id) to the tables of api_table, which is empty when install.sql runs on a new database */
+call api_proc_prepare_api_tables();
