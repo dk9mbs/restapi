@@ -46,6 +46,8 @@ db_pwd=CONFIG['default']['mysql']['password']
 db_host=CONFIG['default']['mysql']['host']
 db_database=CONFIG['default']['mysql']['database']
 database_update_cmd=f"mysql -u{db_user} -p{db_pwd} -h{db_host} {db_log_level} {db_database} <{source_db_script_path}install.sql"
+# add the system fields (sys_row_id) to the tables the solution registered in api_table
+database_prepare_cmd=f"mysql -u{db_user} -p{db_pwd} -h{db_host} {db_log_level} {db_database} -e \"call api_proc_prepare_api_tables();\""
 
 print("")
 print(f"=========================================================================================")
@@ -82,6 +84,29 @@ def update_database(cdatabase_update_cmd):
 
     print("================================================================")
     print("| Database updated:OK                                          |")
+    print("================================================================")
+
+"""
+Add the system fields (sys_row_id) to all tables in api_table
+"""
+def prepare_api_tables(database_prepare_cmd):
+    print("================================================================")
+    print("| adding the system fields (sys_row_id) ...                    |")
+    print("================================================================")
+    p = subprocess.Popen(database_prepare_cmd, shell=True, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+    for line in p.stdout.readlines():
+        print (line.decode('utf8'))
+
+    retval = p.wait()
+
+    if not retval==0:
+        print("*** Error while adding the system fields! ***")
+        print("- Check if the procedure api_proc_prepare_api_tables exists (install/db/install.sql)")
+        print("*** Error while adding the system fields! ***")
+        sys.exit(-1)
+
+    print("================================================================")
+    print("| system fields added:OK                                       |")
     print("================================================================")
 
 """
@@ -143,6 +168,7 @@ def copy_wwwroot(source_wwwroot_path, target_wwwroot_path):
         return False
 
 update_database(database_update_cmd)
+prepare_api_tables(database_prepare_cmd)
 copy_plugins(source_plugin_path, target_plugin_path)
 copy_wwwroot(source_wwwroot_path, target_wwwroot_path)
 

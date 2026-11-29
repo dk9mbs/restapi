@@ -25,8 +25,9 @@ python solution.py -p /pfad/zu/IoTSensorNet/restapi/
 `solution.py` muss aus dem Verzeichnis `tools/` der restapi aufgerufen werden, denn es ermittelt das restapi-Verzeichnis aus dem aktuellen Verzeichnis. Das Skript macht Folgendes:
 
 1. **Datenbank:** Es führt `database/install.sql` mit dem `mysql`-Client und den Zugangsdaten aus `config.py` aus. Bei einem Fehler bricht es ab.
-2. **Plugins:** Es kopiert alle Dateien aus `plugins/` nach `<restapi>/plugins/`.
-3. **wwwroot:** Es kopiert `wwwroot/` rekursiv nach `<restapi>/wwwroot/`.
+2. **Systemfelder:** Es ruft `api_proc_prepare_api_tables()` auf. Die Prozedur ergänzt an allen Tabellen aus `api_table` die Spalte `sys_row_id` mit eindeutigem Schlüssel, also auch an den neuen Tabellen der Lösung. Ohne diese Spalte scheitert jedes `select` auf die Tabelle. Das `install.sql` der Lösung muss die Prozedur deshalb nicht selbst aufrufen.
+3. **Plugins:** Es kopiert alle Dateien aus `plugins/` nach `<restapi>/plugins/`.
+4. **wwwroot:** Es kopiert `wwwroot/` rekursiv nach `<restapi>/wwwroot/`.
 
 Danach:
 
