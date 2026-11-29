@@ -7,7 +7,7 @@
 | Dokument | Inhalt |
 |---|---|
 | [fetchxml.md](fetchxml.md) | Datenzugriff mit FetchXML: Endpunkte, Aufbau, Lesen, Filter, Anlegen, Ändern, Löschen, Verwendung in Python, Rechte und Fehler |
-| [plugins.md](plugins.md) | Plugins schreiben: Aufbau und Registrierung, Ereignisse und `params`, Änderungen verwerfen (`cancel`), Werte von `before` an `after` weitergeben, Datenzugriff, Rechte, Eingaben, Zugangsdaten, Fehler, Laufzeit, Threads, Inline-Code, eigene Endpunkte, Checkliste |
+| [plugins.md](plugins.md) | Plugins schreiben: Aufbau und Registrierung, Ereignisse und `params`, betroffene Datensätze bei `update`/`delete` (`affected_record_ids`), Änderungen verwerfen (`cancel`), Werte von `before` an `after` weitergeben, Datenzugriff, Rechte, Eingaben, Zugangsdaten, Fehler, Laufzeit, Threads, Inline-Code, eigene Endpunkte, Checkliste |
 | [solutions.md](solutions.md) | Eigene Lösungen (Zusatzmodule) mit `tools/solution.py` importieren: Aufbau des Lösungsordners, Regeln für `install.sql` und `plugins/`, Checkliste |
 | [mcp-docs.md](mcp-docs.md) | Diese Doku in Claude nutzen: MCP-Server einrichten, Tool `get_doc`, Resources `docs://` anhängen, Beispiel-Prompts |
 
@@ -25,3 +25,4 @@ Zusammenfassungen einzelner Änderungen mit Ausgangslage, Tests und Deployment.
 |---|---|
 | [db-connection-reuse.md](db-connection-reuse.md) | Eine DB-Verbindung pro Request statt 3 bis 5 (20.11.2026) |
 | [uwsgi-threads.md](uwsgi-threads.md) | Umstellung von uWSGI auf Threads und `lazy-apps` (20.11.2026) |
+| [core-plugin-record-ids.md](core-plugin-record-ids.md) | Spezifikation: Primärschlüssel der betroffenen Datensätze (`affected_record_ids`) für `update`- und `delete`-Plugins (28.11.2026) |

@@ -55,6 +55,11 @@ class DatabaseServices:
 
         params={"data": command_builder.get_sql_fields()}
         handler=Plugin(context, command_builder.get_main_alias(),command_builder.get_sql_type())
+
+        # primary keys of the records the update or delete matches, only if plugins are registered
+        if command_builder.get_sql_type().upper() in ('UPDATE','DELETE') and handler.has_plugins():
+            DatabaseServices._set_affected_record_ids(command_builder, context, id_field_name, params)
+
         cancelled=handler.execute('before', params)
 
         # a sync before plugin can drop insert, update and delete silently
@@ -145,6 +150,29 @@ class DatabaseServices:
 
 
         return rs
+
+    #
+    # Set params['affected_record_ids'] and params['id_field_name'] for update/delete plugins.
+    # More matches than core.plugin.max_affected_record_ids: affected_record_ids=None
+    # and affected_record_ids_truncated=True.
+    #
+    @staticmethod
+    def _set_affected_record_ids(command_builder, context, id_field_name, params):
+        max_ids=int(Setting.get_value(context, "core.plugin.max_affected_record_ids", 1000))
+
+        sql, paras=command_builder.get_select_ids(id_field_name, max_ids+1)
+        if sql==None:
+            return
+
+        # exec_raw_sql returns None for no rows
+        rows=exec_raw_sql(context, sql, paras, 0, False) or []
+
+        params['id_field_name']=id_field_name
+        if len(rows)>max_ids:
+            params['affected_record_ids']=None
+            params['affected_record_ids_truncated']=True
+        else:
+            params['affected_record_ids']=[row[id_field_name] for row in rows]
 
     @staticmethod
     def recordset_to_list(context, rs, fields, reverse=False, default_value=0):

@@ -265,6 +265,14 @@ class FetchXmlParser(BaseParser):
         sql.append(f"{self._sql_comment}")
         return (''.join(sql),params)
 
+    """
+    Same WHERE clause as get_update/get_delete, incl. the record permission.
+    Not get_select(): it adds the only_unreaded filter, paging and lookup joins.
+    """
+    def _get_select_ids_source(self):
+        self._sql_where=self._get_record_permission_clause(self._sql_where)
+        return (self._sql_table, self._sql_table_alias, self._sql_where, self._sql_parameters_where)
+
     def get_insert(self):
         fields,values, params=self._build_insert_fields()
         sql=f"INSERT INTO {self._sql_table} ({fields}) VALUES ({values}{self._sql_comment})"
