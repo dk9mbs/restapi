@@ -1,11 +1,8 @@
 import unittest
 
-#from core.database import CommandBuilderFactory
-#from core.database import FetchXmlParser
 from config import CONFIG
 from core.appinfo import AppInfo
 from core.plugin import Plugin
-from services.table_info import TableInfo
 
 class TestPluginExecution(unittest.TestCase):
     def setUp(self):
@@ -14,12 +11,18 @@ class TestPluginExecution(unittest.TestCase):
         self.context=AppInfo.create_context(session_id)
 
     def test_001_create_activity_by_tag(self):
-        from services.activity import Activity
+        # Alarme legt die Aktion api_create_alert an (früher services/activity.py)
+        params={"input": {"subject": "IOT Sensor Fehler (Watchdog)",
+            "msg_text": "Wohnzimmer01 liefert keine Daten (Watchdogtime)",
+            "tag": "iot-sensoer-watchdog-error", "status_id": 1}, "output": {}}
+        Plugin(self.context, "api_create_alert", "execute").execute('before', params)
+        self.assertIn('id', params['output'])
 
-        tools=Activity(self.context)
-        id=tools.create_alert_if_not_exists("IOT Sensor Fehler (Watchdog)", "Wohnzimmer01 liefert keine Daten (Watchdogtime)", "iot-sensoer-watchdog-error", 1)
-
-        print(id)
+        # gleicher Tag und Status: der vorhandene Alarm wird aktualisiert, kein neuer angelegt
+        id=params['output']['id']
+        params['output']={}
+        Plugin(self.context, "api_create_alert", "execute").execute('before', params)
+        self.assertEqual(str(params['output']['id']), str(id))
 
     def tearDown(self):
         AppInfo.save_context(self.context, True)

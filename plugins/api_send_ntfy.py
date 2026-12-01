@@ -6,7 +6,6 @@ from core.plugin import Plugin
 from core import log
 from core.setting import Setting
 from services.table_info import TableInfo
-from services.activity import Activity
 
 logger=log.create_logger(__name__)
 

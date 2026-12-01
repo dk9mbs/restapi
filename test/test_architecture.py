@@ -30,6 +30,8 @@ class TestArchitecture(unittest.TestCase):
         self.assertEqual(self._rules('core', "import services.x\n"), ['R1'])
         self.assertEqual(self._rules('core', "import os, shared.model\n"), ['R1'])
         self.assertEqual(self._rules('core', "def f():\n    from services.x import y\n"), ['R1'])
+        self.assertEqual(self._rules('services', "from shared.model import x\n"), ['R1'])
+        self.assertEqual(self._rules('services', "import shared.model\n"), ['R1'])
 
         # R2
         self.assertEqual(self._rules('plugins', "from api.data import x\n"), ['R2'])
@@ -55,7 +57,7 @@ class TestArchitecture(unittest.TestCase):
         self.assertEqual(self._rules('plugins', "import bank_lib_x\nfrom plugins.x import y\n"), [])
         self.assertEqual(self._rules('api', "from api.data import x\n"), [])
         self.assertEqual(self._rules('shared', "from services.orm import x\n"), [])
-        self.assertEqual(self._rules('services', "from shared.model import x\n"), [])
+        self.assertEqual(self._rules('shared', "from core.context import Context\n"), [])
         self.assertEqual(self._rules('core', "import pymysql\nconnection.cursor()\n"), [])
         self.assertEqual(self._rules('services', "context.get_connection()\n"), [])
 

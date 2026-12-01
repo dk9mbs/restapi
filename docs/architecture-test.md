@@ -1,6 +1,6 @@
 # Spezifikation: Architekturtest für die Schichtung
 
-Stand: 29.11.2026 · Status: umgesetzt (`tools/architecture.py`, `test/test_architecture.py`), Fragen 1, 3 und 4 entschieden, 2 offen · Repository: restapi (Core)
+Stand: 01.12.2026 · Status: umgesetzt (`tools/architecture.py`, `test/test_architecture.py`), alle Fragen entschieden · Repository: restapi (Core)
 
 ## 1. Problem
 
@@ -29,9 +29,9 @@ Ein Test prüft die Schichtung bei jedem Testlauf automatisch, auch in der CI au
 | Schicht | Verzeichnis | Inhalt |
 |---|---|---|
 | core | `core/` | Parser, Metadaten, Rechte, Plugin-Mechanismus, Kontext |
-| services | `services/` | Datenzugriff (`DatabaseServices`), ORM, Hilfsdienste |
+| services | `services/` | Technische Infrastruktur ohne Fachlogik: Datenzugriff (`DatabaseServices`), ORM-Framework (`services/orm`), Formatter, HTTP, MQTT, Templates |
 | shared | `shared/` | Erzeugte ORM-Modelle (`shared/model.py`, von `tools/metadata.py`) |
-| plugins | `plugins/` | Anwendungslogik, registriert in `api_event_handler` |
+| plugins | `plugins/` | Fachlogik, registriert in `api_event_handler` |
 | api | `api/` | REST-Endpunkte |
 | ui | `ui/` | UI- und Portal-Endpunkte |
 
@@ -39,11 +39,19 @@ Nicht geprüft werden `tools/` (Skripte für den Betrieb), `test/`, `formatter/`
 
 ### 4.2 Erlaubte Importe zwischen den Schichten
 
+Die Schichten bauen in dieser Reihenfolge aufeinander auf. Jede importiert nur aus den Schichten darunter:
+
+```
+core → services → shared → plugins / api / ui
+```
+
+`plugins`, `api` und `ui` stehen auf derselben Stufe und importieren sich nicht gegenseitig.
+
 | Schicht | darf importieren aus |
 |---|---|
 | core | core |
-| services | core, services, shared |
-| shared | services |
+| services | core, services |
+| shared | core, services |
 | plugins | core, services, shared, plugins |
 | api | core, services, shared, api |
 | ui | core, services, shared, ui |
@@ -160,7 +168,10 @@ python tools/architecture.py --rules R3,R4 -q             # nur R3 und R4, keine
 ## 8. Offene Fragen
 
 1. **R3 und R4 auch für `api/` und `ui/`?** Entschieden am 29.11.2026: ja (siehe 4.3).
-2. **`services` ↔ `shared`:** `shared/model.py` importiert `services.orm`, und `services/activity.py`, `services/httpresponse.py` und `services/mqtt_client.py` importieren `shared.model`. Das ist eine Schleife zwischen zwei Schichten. Heute funktioniert sie, weil `services/orm` selbst `shared` nicht braucht. **Noch zu untersuchen.** Bis dahin erlaubt Tabelle 4.2 beide Richtungen. Das ist eine Festlegung der Regel, keine Ausnahme. Ändert sich die Entscheidung, wird nur `ALLOWED_IMPORTS` in `tools/architecture.py` angepasst.
+2. **`services` ↔ `shared`:** `shared/model.py` importierte `services.orm`, und `services/activity.py`, `services/httpresponse.py` und `services/mqtt_client.py` importierten `shared.model`. Das war eine Schleife zwischen zwei Schichten. Entschieden am 01.12.2026: `services` ist technische Infrastruktur, Fachlogik gehört in Plugins. `services` importiert deshalb nichts aus `shared`. Das ORM-Framework (`services/orm`) bleibt in `services`, die generierten Modelle nutzen nur die Schichten darüber. Datenzugriff in `services` läuft über `FetchXmlParser` bzw. `FetchSqlParser` und `DatabaseServices.exec()`. Umgesetzt:
+   - `services/httpresponse.py` liest `api_http_header` mit FetchXML statt mit dem ORM.
+   - `services/mqtt_client.py`: ungenutzter Import von `shared.model` entfernt.
+   - `services/activity.py` entfällt. Die Logik (Alarm anlegen, falls es zu Tag und Status noch keinen gibt) steckt jetzt in der Aktion `api_create_alert`. `iot_plugin_sensor_watchdog` ruft diese Aktion auf (siehe [plugins.md](plugins.md#andere-plugins-aufrufen)).
 3. **Lösungen beim Import prüfen?** Entschieden am 29.11.2026: ja, als Warnung (siehe 7.5).
 4. **`tools/`** bleibt ausgenommen (entschieden am 29.11.2026). Die Skripte laufen außerhalb von Requests und nutzen bewusst `core` und `services` direkt. `tools/architecture.py` aus 7.5 ist davon nicht betroffen, es enthält nur die Prüfung.
 
