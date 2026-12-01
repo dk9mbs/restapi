@@ -1,0 +1,374 @@
+# Spezifikation: Plugin-Fassade (`api`) und Context-Proxy
+
+Stand: 01.12.2026 · Status: Entwurf, nicht umgesetzt · Repository: restapi (Core)
+
+## 1. Problem
+
+Plugins importieren heute direkt aus `core/` und `services/`. Eine Zählung über alle 64 Dateien in `plugins/` (13 aus diesem Repository, der Rest aus Lösungen) ergibt:
+
+| Import | Anzahl |
+|---|---|
+| `core.log`, `core.fetchxmlparser.FetchXmlParser`, `services.database.DatabaseServices` | je 48 |
+| `services.fetchxml.build_fetchxml_by_alias` | 15 |
+| `shared.model` | 13 |
+| `services.mqtt_client.MqttClient` | 10 |
+| `core.appinfo.AppInfo` (fast nur `get_api()` für eigene Endpunkte) | 8 |
+| `core.plugin.ProcessTools` / `core.plugin.Plugin` | 6 / 3 |
+| `services.jinjatemplate.JinjaTemplate` / `core.jinjaenv.JinjaEnvironment` | 5 / 5 |
+| `core.setting.Setting`, `core.meta.read_table_meta`, `core.file.File`, `core.exceptions.RestApiNotAllowed` | je 4 |
+| Rest (`Permission`, `FetchSqlParser`, `XmlReader`, `jsontools`, `config`, ...) | je 1–3 |
+
+Daraus folgt:
+
+- **Lösungen hängen an internen Modulpfaden.** Jeder Umbau in `core/` oder `services/` kann Plugins in fremden Repositories (IoTSensorNet, tuxlog, restapi.bank) brechen.
+- **Wiederholter Code:** `FetchXmlParser` und `DatabaseServices.exec` werden 48-mal von Hand zusammengesteckt, jeweils mit eigener Wahl von `run_as_system` und `fetch_mode`.
+- **Der `context` erlaubt zu viel:** Plugins bekommen den echten `Context` mit `get_connection()`, `commit()` und `close()`. Die Regeln „kein direktes SQL“ und „kein eigener Commit“ ([plugins.md](plugins.md)) prüft nur der Architekturtest (R3), zur Laufzeit hindert nichts daran.
+
+## 2. Ziel
+
+1. Plugins bekommen als **viertes Argument** von `execute()` ein Fassadenobjekt `api`. Darüber erreichen sie alles, was sie heute aus `core/` und `services/` importieren: `api.db.fetchxml(...)`, `api.setting.get_value(...)`, `api.log.info(...)` usw.
+2. Plugins mit dem vierten Argument bekommen als ersten Parameter statt des echten `Context` einen **Context-Proxy** ohne `get_connection()`, `commit()` und andere Verbindungsmethoden.
+3. **Plugins mit drei Argumenten laufen unverändert weiter.** Sie bekommen wie bisher den echten `Context` und kein `api`.
+4. Langfristig importieren Plugins aus restapi nur noch `shared.model` und eigene Hilfsmodule (`*_lib_*`). Der Architekturtest kann R1 für Plugins dann verschärfen (siehe 10).
+
+## 3. Abgrenzung
+
+- **Keine Sandbox.** Python verhindert `import core.x` zur Laufzeit nicht. Fassade und Proxy machen den vorgesehenen Weg einfach und den falschen auffällig. Durchgesetzt wird die Regel weiterhin über den Architekturtest und die Warnung in `tools/solution.py`.
+- **ORM-Modelle bleiben in `shared/`.** Plugins importieren sie weiter mit `from shared.model import ...`. Die Fassade liegt in `services/` und darf `shared` nicht importieren (siehe [architecture-test.md](architecture-test.md), 4.2). Sie bekommt die Modellklassen deshalb vom Plugin übergeben.
+- **Eigene Endpunkte** (`flask_restx.Resource` aus `$app_start`-Plugins) laufen nicht über `execute()`. Sie bekommen in dieser Ausbaustufe keine Fassade (siehe offene Frage 12.4).
+- **Keine Änderung an `params` und `plugin_context`.** Beide bleiben, wie sie sind.
+
+## 4. Aufruf von `execute()`
+
+### 4.1 Signaturen
+
+```python
+# bisher, bleibt gültig
+def execute(context, plugin_context, params):
+    ...
+
+# neu
+def execute(context, plugin_context, params, api):
+    ...
+```
+
+Bei der neuen Form ist `context` der Context-Proxy (siehe 6), `api` die Fassade (siehe 5). Der Name des vierten Parameters ist frei, `api` ist die Konvention.
+
+### 4.2 Erkennung
+
+`core/plugin.py` ermittelt die Form beim Aufruf mit `inspect.signature(mod.execute)`:
+
+- **Neue Form**, wenn `execute` mindestens vier positionale Parameter hat oder `*args` annimmt.
+- **Alte Form** sonst.
+
+Das Ergebnis ist eine reine Funktion des Moduls. Die Kosten von `inspect.signature` sind gegenüber einem Plugin-Lauf (Protokoll in `api_process_log`) vernachlässigbar, ein Cache ist deshalb nicht nötig. Kommt einer hinzu, dann ohne veränderlichen Zustand auf Modulebene, der zwischen Threads geteilt wird (siehe [plugins.md](plugins.md), „Threads, Prozesse und Modul-Code“), z. B. als Attribut am Plugin-Modul selbst.
+
+### 4.3 Änderungen in `core/plugin.py`
+
+- `SyncWrapper.start()` und `AsyncWrapper.run()` rufen je nach Form `fn(context, plugin_context, params)` oder `fn(ContextProxy(context), plugin_context, params, api)` auf.
+- **Fassade erst im Wrapper erzeugen** (`Plugin.create_api(...)`, siehe 4.4), **mit dem Context, mit dem das Plugin läuft.** `AsyncWrapper` meldet sich in `__init__` mit einem eigenen System-Context an. Die Fassade muss in `run()` mit genau diesem Context erzeugt werden, nicht mit dem des Aufrufers.
+- Fehler beim Erzeugen der Fassade behandelt der Wrapper wie eine Exception im Plugin: Protokoll mit `status_id=20` und `error_text`, `raise_exception` gilt wie bisher.
+- Die Warteschlange des Timer-Dienstes (`run_queue=-1`) und `msgservice.py` laufen über `Plugin.execute()` und brauchen keine eigene Änderung.
+
+### 4.4 Registrierung der Fassade: `Plugin.register_api()`
+
+`core/` darf `services/` nicht importieren, die Fassade liegt aber in `services/` (siehe 7). Deshalb bekommt `core/plugin.py` die Klasse der Fassade beim Start übergeben:
+
+```python
+# core/plugin.py (kein Import aus services)
+class Plugin:
+    _api_class=None
+
+    @classmethod
+    def register_api(cls, api_class):
+        cls._api_class=api_class
+
+    @classmethod
+    def create_api(cls, context, plugin_context, module_name):
+        if cls._api_class==None:
+            raise Exception("plugin api not registered, call Plugin.register_api(PluginApi)")
+        return cls._api_class(context, plugin_context, module_name)
+```
+
+Jeder Einstiegspunkt, der Plugins ausführt, registriert die Klasse direkt nach `AppInfo.init()` und vor dem ersten Plugin (`$app_start`):
+
+```python
+# restapi.py
+from core.plugin import Plugin
+from services.plugin_api import PluginApi
+
+AppInfo.init(__name__, CONFIG['default'])
+Plugin.register_api(PluginApi)
+```
+
+Das gilt für `restapi.py`, `timerservice.py`, `msgservice.py`, die Skripte in `tools/`, die über `DatabaseServices` schreiben (dabei laufen Tabellen-Plugins), und die Tests, die Plugins auslösen.
+
+- **Klasse, kein Objekt:** Registriert wird die Klasse `PluginApi`, nicht ein fertiges Objekt. Ein `api`-Objekt gehört zu genau einem Plugin-Lauf: zu dessen `Context` (Benutzer, Rechte, Transaktion), `plugin_context` und Modulnamen. Ein beim Start erzeugtes Objekt hätte keinen Context und würde zwischen Requests und Threads geteilt. Die Wrapper erzeugen deshalb mit `Plugin.create_api(...)` für jeden Lauf ein neues Objekt (siehe 4.3).
+- **Name:** `register_api` statt `register`, weil „Plugin registrieren“ in der restapi schon den Eintrag in `api_event_handler` meint.
+- **Kein Zustand im Betrieb:** `_api_class` wird einmal beim Start gesetzt und danach nur gelesen. Das ist Konfiguration, kein veränderlicher Zustand.
+- **Fehlende Registrierung:** Ist keine Klasse registriert und ein Plugin hat die neue Form, schlägt nur dieses Plugin fehl, mit der Meldung aus `create_api` und `status_id=20`. Plugins der alten Form sind nicht betroffen.
+
+## 5. Die Fassade `api`
+
+### 5.1 Aufbau
+
+Klasse `PluginApi` in `services/plugin_api.py`. Eine Instanz gilt für genau einen Plugin-Lauf. Sie hält den echten `Context`, den `plugin_context` und den Modulnamen des Plugins. Den echten `Context` gibt sie nicht heraus.
+
+Die Funktionen sind nach Bereichen gruppiert, jeder Bereich ist ein Attribut: `api.db`, `api.setting`, `api.log` usw. Alle Bereiche reichen intern den echten `Context` weiter. Plugins übergeben nirgends einen Context.
+
+### 5.2 Bereiche
+
+**`api.db`: Datenzugriff**
+
+| Aufruf | Bisher |
+|---|---|
+| `api.db.fetchxml(xml, run_as_system=False, fetch_mode=0, page=0, page_size=0)` → `Recordset` | `DatabaseServices.exec(FetchXmlParser(xml, context, page, page_size), context, run_as_system, fetch_mode)` |
+| `api.db.fetchsql(sql, run_as_system=False, fetch_mode=0, page=0, page_size=0)` → `Recordset` | dasselbe mit `FetchSqlParser` |
+| `api.db.by_alias(alias, id=None, data=None, type="select", auto_commit=0, run_as_system=False, fetch_mode=0, **kwargs)` → `Recordset` | `build_fetchxml_by_alias(...)` + Parser + `exec` |
+| `api.db.lookup(alias, filter_field_name=None, filter_value=None, fields_select=[], run_as_system=False, fetch_mode=0, **kwargs)` → `Recordset` | `build_fetchxml_lookup(...)` + Parser + `exec` |
+| `api.db.build_by_alias(...)` → FetchXML-Text | `build_fetchxml_by_alias(context, ...)`, für Plugins, die das XML vor dem Ausführen ändern |
+| `api.db.escape(value)` → `str` | `escape_xml_value(value)` aus `core/fetchxmlparser.py` |
+| `api.db.objects(model)` → Manager | `model.objects(context)` |
+| `api.db.insert(entity)` → id | `entity.insert(context)` |
+| `api.db.update(entity)` | `entity.update(context)` |
+
+- `run_as_system` ist überall standardmäßig `False`. Systemrechte müssen ausdrücklich angefordert werden (siehe Checkliste in [plugins.md](plugins.md)).
+- `api.db.objects(api_activity)` bekommt die Modellklasse vom Plugin (`from shared.model import api_activity`), siehe 3.
+- Das zurückgegebene `Recordset` ist dasselbe wie heute (`get_result()`, `get_eof()`, `get_inserted_id()`).
+
+**`api.setting`: Einstellungen**
+
+| Aufruf | Bisher |
+|---|---|
+| `api.setting.get_value(name, default_value='')` | `Setting.get_value(context, name, default_value)` |
+
+**`api.log`: Logging**
+
+`api.log` ist ein Logger (`core.log.create_logger(<plugin_module_name>)`) mit `debug`, `info`, `warning`, `error`, `exception`. Plugins brauchen damit keinen Logger auf Modulebene mehr. Hilfsfunktionen bekommen `api` als Parameter.
+
+**`api.meta`: Metadaten**
+
+| Aufruf | Bisher |
+|---|---|
+| `api.meta.table(alias=None, table_name=None, table_id=None)` | `read_table_meta(context, ...)` |
+| `api.meta.fields(table_alias=None, table_id=None)` | `read_table_field_meta(context, ...)` |
+| `api.meta.all_tables()` | `read_all_table_meta(context)` |
+| `api.meta.table_info(table_name=None, table_alias=None, table_id=None)` | `TableInfo(context, ...)` |
+
+**`api.permission`: Rechte**
+
+| Aufruf | Bisher |
+|---|---|
+| `api.permission.is_admin(username=None)` | `Permission().is_admin(context, username)` |
+| `api.permission.table_permissions(username=None)` | `Permission().read_table_permissions(context, username)` |
+| `api.permission.validate(mode, table, username=None)` | `Permission().validate(context, mode, username, table)` |
+
+Ohne `username` gilt der angemeldete Benutzer des Plugin-Laufs.
+
+**`api.action`: andere Plugins aufrufen**
+
+| Aufruf | Bisher |
+|---|---|
+| `api.action.call(name, input, required=True)` → `output` | `Plugin(context, name, "execute").execute('before', {"input": input, "output": {}})` |
+
+- Ist keine Aktion registriert und `required=True`, löst `call` eine Exception aus. Mit `required=False` gibt es `None` zurück. Damit entfällt die Prüfung, die heute jeder Aufrufer selbst schreibt (siehe [plugins.md](plugins.md), „Andere Plugins aufrufen“).
+- Direkte Aufrufe wie `plugins.iot_action_shelly_mqtt.execute(context, plugin_context, params)`, die es in Lösungen gibt, werden durch `api.action.call` ersetzt (siehe 8.2).
+
+**`api.process`: Status des Plugin-Laufs**
+
+| Aufruf | Bisher |
+|---|---|
+| `api.process.set_status_info(text)` | `ProcessTools.set_process_status_info(context, plugin_context, text)` |
+| `api.process.cancel()` | `plugin_context['cancel']=True` |
+
+**`api.file`: Dateien in `api_file`**
+
+| Aufruf | Bisher |
+|---|---|
+| `api.file.read(remote_path)` | `File().read_file(context, remote_path)` |
+| `api.file.create(file, remote_path, **args)` | `File().create_file(context, ...)` |
+| `api.file.update(file, remote_path, **args)` | `File().update_file(context, ...)` |
+| `api.file.exists(remote_path)` | `File().exists_file(context, remote_path)` |
+
+**`api.mqtt`: MQTT**
+
+| Aufruf | Bisher |
+|---|---|
+| `api.mqtt.client()` (Context-Manager) | `MqttClient(context)` |
+| `api.mqtt.publish(topic, payload, retain=False)` | `with MqttClient(context) as c: c.publish(...)` |
+
+`$instance` im Topic wird wie in `api_mqtt_endpoint` durch die Instanz-ID ersetzt.
+
+**`api.template`: Jinja**
+
+| Aufruf | Bisher |
+|---|---|
+| `api.template.from_string(text)` | `JinjaTemplate.create_string_template(context, text)` |
+| `api.template.from_file(path)` | `JinjaTemplate.create_file_template(context, path)` |
+| `api.template.register_function(alias, fn)` | `JinjaEnvironment.register_template_function(alias, fn)` |
+| `api.template.register_filter(alias, fn)` | `JinjaEnvironment.register_filter_function(alias, fn)` |
+
+**`api.endpoint`: eigene Endpunkte (nur in `$app_start`)**
+
+| Aufruf | Bisher |
+|---|---|
+| `api.endpoint.register(resource, url, blueprint="solution", methods=None)` | `AppInfo.get_api(blueprint).add_resource(resource, url, methods=...)` |
+
+**`api.json`: JSON**
+
+| Aufruf | Bisher |
+|---|---|
+| `api.json.serial` | `core.jsontools.json_serial` (für `json.dumps(..., default=...)`) |
+| `api.json.dumps(obj)` | `json.dumps(obj, default=json_serial)` |
+| `api.json.merge(a, b)` | `core.jsontools.merge(a, b)` |
+
+**`api.instance_id`**
+
+Die Instanz-ID (`AppInfo.get_current_config("instance", "id", "_")`). Einen allgemeinen Zugriff auf `config.py` bietet die Fassade bewusst nicht, denn dort stehen Zugangsdaten. Werte für Plugins gehören in `api_setting` (`api.setting`).
+
+**`api.errors`: Exceptions**
+
+`api.errors.NotAllowed` (`RestApiNotAllowed`) und die übrigen Exceptions aus `core/exceptions.py`, die Plugins auslösen oder abfangen.
+
+**`api.context`**
+
+Derselbe Context-Proxy, den das Plugin als ersten Parameter bekommt (siehe 6). Praktisch für Hilfsfunktionen, die nur `api` übergeben bekommen.
+
+### 5.3 Nicht in der Fassade
+
+- `XmlReader` und `get_file_content` (je 2 Verwendungen in Lösungen): Die Aufrufer werden bei der Umstellung angesehen. Erst danach wird entschieden, ob die Fassade dafür etwas braucht (offene Frage 12.3).
+- Alles, was es heute für Plugins nicht gibt. Die Fassade wächst nur bei Bedarf, damit sie kein Durchreicher für ganz `core/` und `services/` wird.
+
+### 5.4 Beispiel
+
+Vorher (`plugins/iot_plugin_sensor_watchdog.py`, gekürzt):
+
+```python
+from core.fetchxmlparser import FetchXmlParser
+from core.plugin import Plugin
+from core import log
+from services.database import DatabaseServices
+
+logger=log.create_logger(__name__)
+
+def execute(context, plugin_context, params):
+    fetchparser=FetchXmlParser(fetch, context)
+    rs=DatabaseServices.exec(fetchparser, context, run_as_system=True, fetch_mode=0)
+
+    if not rs.get_eof():
+        alert={"input": {...}, "output": {}}
+        Plugin(context, "api_create_alert", "execute").execute('before', alert)
+        if 'id' not in alert['output']:
+            logger.warning("kein Alarm angelegt: Aktion api_create_alert ist nicht registriert")
+```
+
+Nachher, ohne Import aus restapi:
+
+```python
+def execute(context, plugin_context, params, api):
+    rs=api.db.fetchxml(fetch, run_as_system=True)
+
+    if not rs.get_eof():
+        api.action.call("api_create_alert", {...})
+```
+
+## 6. Context-Proxy
+
+### 6.1 Zweck
+
+Plugins der neuen Form bekommen statt des echten `Context` einen `ContextProxy`. Er bietet nur, was Plugins über Benutzer, Session und Request lesen dürfen. Alles, was die Datenbankverbindung oder die Transaktion betrifft, fehlt.
+
+### 6.2 Ort
+
+`core/context.py`, Klasse `ContextProxy`. Der Proxy braucht nur den `Context`, also gehört er nach `core/`. `core/plugin.py` erzeugt ihn, die Fassade gibt denselben Proxy als `api.context` heraus.
+
+### 6.3 Methoden
+
+| Erlaubt (reicht an den echten `Context` weiter) | Nicht vorhanden |
+|---|---|
+| `get_username()`, `get_user_id()`, `get_userinfo()` | `get_connection()`, `set_connection()` |
+| `get_session_id()` | `commit()`, `close()` |
+| `get_session_value(name, default=None)`, `get_session_values()` | `get_last_inserted_id()` (die ID liefert `Recordset.get_inserted_id()` bzw. `api.db.insert()`) |
+| `get_arg(name, default="")`, `get_args()` | `set_auto_commit()`, `get_auto_commit()`, `set_auto_logoff()`, `get_auto_logoff()` |
+| `get_userdata(key, default=None)`, `set_userdata(key, data)` | `set_session_id()`, `set_session_values()`, `set_session_value()`, `set_userinfo()`, `set_arg()` |
+
+Die Grundlage sind die Methoden, die Plugins heute am `context` aufrufen (`get_userdata`, `set_userdata`, `get_username`, `get_session_id`), ergänzt um die übrigen lesenden Methoden.
+
+### 6.4 Verhalten
+
+- **Positivliste:** Der Proxy definiert die erlaubten Methoden ausdrücklich. Er leitet nicht per `__getattr__` alles weiter. Neue Methoden am `Context` sind damit für Plugins erst sichtbar, wenn sie bewusst in den Proxy aufgenommen werden.
+- **Klare Meldung:** Der Aufruf einer fehlenden Methode löst `RestApiNotAllowed` aus, mit Hinweis auf die Fassade, z. B. `get_connection() is not available in plugins, use api.db`. Das trifft auch Plugins der neuen Form, die den Proxy an eine `core`-Funktion weitergeben (z. B. `FetchXmlParser(xml, context)` oder `entity.insert(context)`). Diese Funktionen rufen intern `get_connection()` auf. Der richtige Weg ist dann `api.db`.
+- **Kein Weg zurück:** Der Proxy hat keine öffentliche Methode oder Eigenschaft, die den echten `Context` liefert. Die Fassade bekommt den echten `Context` von `core/plugin.py` direkt, nicht über den Proxy.
+- **Kein eigener Zustand:** Der Proxy hält nur die Referenz auf den `Context`. `set_userdata` schreibt in den echten `Context`, damit Daten wie bisher zwischen Plugins desselben Requests geteilt werden.
+
+## 7. Schichten
+
+| Teil | Ort | Schicht | Importiert |
+|---|---|---|---|
+| `ContextProxy` | `core/context.py` | core | core |
+| `Plugin.register_api()`, `Plugin.create_api()`, Aufruf mit 3 oder 4 Argumenten | `core/plugin.py` | core | core |
+| `PluginApi` und Bereiche | `services/plugin_api.py` | services | core, services |
+
+Die Reihenfolge `core → services → shared → plugins/api/ui` aus [architecture-test.md](architecture-test.md) bleibt unverändert. `PluginApi` importiert nichts aus `shared`.
+
+## 8. Sonderfälle
+
+### 8.1 Inline-Code (`api_exec_inline_code`)
+
+`api_exec_inline_code` stellt dem Inline-Code zusätzlich die Variable `api` bereit. Damit vorhandener Inline-Code in `api_event_handler.inline_code` weiterläuft, bekommt er weiterhin den echten `Context` als `context`. Deshalb bleibt `api_exec_inline_code` bei der alten Form mit drei Argumenten und erzeugt die Fassade selbst mit `PluginApi(context, plugin_context, ...)`, was für ein Plugin erlaubt ist (`plugins` → `services`). Es ist damit die einzige Ausnahme von Stufe 2 (siehe 10). R5 betrifft es nicht, denn R5 gilt nur für Plugins der neuen Form. Ob `context` im Inline-Code später auf den Proxy umgestellt wird, ist offene Frage 12.2.
+
+### 8.2 Plugins, die `execute()` eines anderen Plugins direkt aufrufen
+
+In Lösungen gibt es Aufrufe wie `plugins.iot_action_shelly_mqtt.execute(context, plugin_context, params)`. Wird das aufgerufene Plugin auf die neue Form umgestellt, fehlt beim direkten Aufruf das vierte Argument. Deshalb gilt: **erst die Aufrufer auf `api.action.call` umstellen, dann das aufgerufene Plugin.** Ein Standardwert `api=None` ist kein Ersatz. Das Plugin liefe dann ohne Fassade weiter und schlüge erst beim ersten Zugriff auf `api` fehl.
+
+### 8.3 Hilfsmodule (`*_lib_*`)
+
+Hilfsmodule haben kein `execute()` und bekommen die Fassade nicht automatisch. Sie bekommen sie vom aufrufenden Plugin als Parameter, z. B. `AccountTools(api)` statt `AccountTools(context)`. Bis ein Hilfsmodul umgestellt ist, darf es weiter aus `core` und `services` importieren (siehe 10).
+
+### 8.4 Asynchrone Plugins
+
+Siehe 4.3: Die Fassade gehört zum Context des Threads, nicht zu dem des Aufrufers. Ein asynchrones Plugin darf die Fassade nicht in Modulvariablen ablegen, wie jeden anderen Zustand auch.
+
+## 9. Tests
+
+**Ohne Datenbank** (neu, z. B. `test/test_plugin_api_unit.py`):
+
+- Erkennung der Form: drei Parameter → alt; vier Parameter, `*args` → neu; `execute(context, plugin_context, params, api=None)` → neu.
+- `ContextProxy`: Erlaubte Methoden reichen an eine Attrappe des `Context` weiter. `get_connection()`, `commit()`, `close()` und ein beliebiger anderer Name lösen `RestApiNotAllowed` aus. Es gibt kein Attribut, das den echten `Context` liefert.
+
+**Mit Datenbank** (neu, `test/test_plugin_api.py`, Plugins als Module in `/tmp` wie in `integrationtest.sh`):
+
+- Ein Plugin der alten Form bekommt den echten `Context` und kein viertes Argument.
+- Ein Plugin der neuen Form bekommt einen `ContextProxy` und eine `PluginApi`.
+- `api.db.fetchxml` prüft die Rechte des Benutzers (`run_as_system=False`), mit `run_as_system=True` nicht.
+- `api.db.objects`, `api.db.insert`, `api.db.update` mit einem Modell aus `shared.model`.
+- `api.action.call`: Rückgabe von `output`; fehlende Aktion mit `required=True` → Exception, mit `required=False` → `None`.
+- `api.setting.get_value`, `api.process.set_status_info`, `api.process.cancel` (verwirft wie `plugin_context['cancel']`).
+- Asynchrones Plugin der neuen Form: Die Fassade arbeitet mit dem System-Context des Threads.
+- Ohne `Plugin.register_api()`: Ein Plugin der neuen Form endet mit `status_id=20`, eines der alten Form läuft.
+
+Alle bestehenden Tests laufen unverändert weiter. Das ist zugleich der Nachweis für Ziel 3.
+
+## 10. Einführung in Stufen
+
+1. **Core:** `ContextProxy`, Erkennung der Form, `register_api()` und `create_api()` in `core/plugin.py`, `services/plugin_api.py`, `Plugin.register_api(PluginApi)` in den Einstiegspunkten, Tests aus 9. Es muss kein Plugin geändert werden.
+2. **Eigene Plugins:** die Plugins dieses Repositorys auf die neue Form umstellen. Dazu `api_exec_inline_code` nach 8.1.
+3. **Neue Regel R5 im Architekturtest:** Ein Plugin der neuen Form importiert nichts aus `core` oder `services`. Die Form erkennt `tools/architecture.py` mit `ast` an der Signatur von `execute`. Für Lösungen warnt `tools/solution.py` wie bei R3 und R4.
+4. **Lösungen:** IoTSensorNet, tuxlog, restapi.bank umstellen, zuerst die direkten `execute()`-Aufrufe (8.2), dann die Hilfsmodule (8.3).
+5. **R1 verschärfen:** Wenn alle Plugins und Hilfsmodule umgestellt sind, dürfen Plugins nur noch `shared` und `plugins` importieren (das Folgethema in [architecture-test.md](architecture-test.md), Abschnitt 9). Erst ab dann ist die Form mit drei Argumenten veraltet. Entfernt wird sie nicht ohne eigene Entscheidung.
+
+## 11. Dokumentation
+
+- [plugins.md](plugins.md): Aufbau mit vier Argumenten als Standard, Abschnitt „Daten lesen und schreiben“ mit `api.db`, „Andere Plugins aufrufen“ mit `api.action.call`, Inline-Code mit `api`, Checkliste. Die alte Form bleibt beschrieben, als weiterhin gültig.
+- [architecture-test.md](architecture-test.md): R5 (Stufe 3), später die Verschärfung von R1 (Stufe 5).
+- [solutions.md](solutions.md): Hinweis auf die neue Form für Plugins in Lösungen.
+- `CLAUDE.md`: Abschnitt „Plugin/event system“.
+- `docs/index.md`: diese Spezifikation unter „Änderungen“.
+
+## 12. Offene Fragen
+
+1. **Registrierung:** Reicht der Aufruf von `Plugin.register_api(PluginApi)` in den Einstiegspunkten (4.4), oder soll `core/plugin.py` die Fassade bei fehlender Registrierung selbst nachladen (`importlib.import_module("services.plugin_api")`)? Das Nachladen ist robuster gegen vergessene Einstiegspunkte, umgeht aber die Schichtung auf eine Weise, die der Architekturtest nicht sieht. Empfehlung: Registrierung, mit der klaren Fehlermeldung aus 4.4.
+2. **Inline-Code:** Soll `context` im Inline-Code nach Stufe 2 der Proxy werden? Das bricht vorhandenen Inline-Code, der `context` an `core`-Funktionen weitergibt.
+3. **`XmlReader`, `get_file_content`:** in die Fassade aufnehmen oder die zwei Aufrufer anders lösen (5.3)?
+4. **Eigene Endpunkte:** Brauchen `Resource`-Klassen aus Lösungen eine Fassade, z. B. `PluginApi.for_request()` mit `g.context`? Heute nutzen sie `g.context` und importieren direkt.
+5. **`set_session_value` im Proxy:** Heute nutzt kein Plugin diese Methode. Sie fehlt deshalb im Proxy (6.3). Bei Bedarf wird sie aufgenommen.
