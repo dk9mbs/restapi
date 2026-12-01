@@ -28,7 +28,7 @@ python -m unittest discover -v -s test -p 'test_database_crud.py'   # single mod
 (cd test && python -m unittest test_database_crud.TestFetchxmlParser.test_exec -v)  # single test
 ```
 
-`test/integrationtest.sh` additionally drops a throwaway plugin module into `/tmp` before running the suite — used for plugin-execution tests that `importlib.import_module` a plugin by name.
+`test/integrationtest.sh` additionally drops a throwaway plugin module into `/tmp` before running the suite — used for plugin-execution tests that `importlib.import_module` a plugin by name. It runs unittest with `-b` (output of passing tests is discarded, failing tests show theirs); `-v`/`--verbose` shows everything, further arguments go to `unittest discover` (e.g. `-p 'test_permission.py'`). The log level comes from `RESTAPI_LOG_LEVEL` (default `ERROR`, read in `core/log.py`, whose handler writes to the current `sys.stderr` so `-b` captures log records too).
 
 ## Architecture
 
