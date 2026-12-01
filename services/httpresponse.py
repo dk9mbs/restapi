@@ -2,9 +2,9 @@ import datetime
 
 from flask import make_response
 from core import log
-from services.orm import *
-from shared.model import *
 from core.context import Context
+from core.fetchxmlparser import FetchXmlParser
+from services.database import DatabaseServices
 
 logger=log.create_logger(__name__)
 
@@ -15,9 +15,21 @@ class HTTPResponse:
         self._context=context
 
         if self._context != None:
-            headers=api_http_header.objects(self._context).select().where(api_http_header.enabled==1).to_list()
-            for header in headers:
-                self._headers[header.name.value] = header.value.value
+            fetch="""
+            <restapi type="select">
+                <table name="api_http_header" alias="h"/>
+                <select>
+                    <field name="name" table_alias="h"/>
+                    <field name="value" table_alias="h"/>
+                </select>
+                <filter type="and">
+                    <condition field="enabled" table_alias="h" value="1" operator="="/>
+                </filter>
+            </restapi>
+            """
+            rs=DatabaseServices.exec(FetchXmlParser(fetch, self._context), self._context, run_as_system=False, fetch_mode=0)
+            for header in rs.get_result():
+                self._headers[header['name']] = header['value']
 
     def disable_client_cache(self):
         self._headers['Last-Modified'] = datetime.datetime.now()

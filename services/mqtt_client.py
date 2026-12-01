@@ -5,7 +5,6 @@ from core.fetchxmlparser import FetchXmlParser
 from services.database import DatabaseServices
 from core import log, jsontools
 from core.setting import Setting
-from shared.model import *
 
 
 class MqttClient(object):

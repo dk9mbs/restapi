@@ -144,7 +144,7 @@ def execute(context, plugin_context, params):
 
 ## Daten lesen und schreiben
 
-**Kein SQL direkt im Plugin.** Die Schichten sind Plugins → `services/` → `core/`. Für Daten nimmst du `DatabaseServices.exec()` mit `FetchXmlParser`, `FetchSqlParser` oder dem ORM. Für Systemfunktionen (Rechte, Metadaten) nimmst du die passenden Funktionen aus `core/`. Fehlt dort eine Funktion, gehört sie zuerst nach `core/`.
+**Kein SQL direkt im Plugin.** Die Schichten sind `core/` → `services/` → `shared/` → Plugins (siehe [architecture-test.md](architecture-test.md)). Fachlogik gehört in Plugins, nicht nach `services/`. Für Daten nimmst du `DatabaseServices.exec()` mit `FetchXmlParser`, `FetchSqlParser` oder dem ORM. Für Systemfunktionen (Rechte, Metadaten) nimmst du die passenden Funktionen aus `core/`. Fehlt dort eine Funktion, gehört sie zuerst nach `core/`.
 
 Details zu FetchXML stehen in [fetchxml.md](fetchxml.md).
 
@@ -186,6 +186,26 @@ Alternativ baust du die FetchXML mit `xml.etree.ElementTree` auf. Dann übernimm
 - **`run_as_system=True` umgeht die Tabellenrechte.** Verwende es nur, wenn das Plugin wirklich Daten lesen oder schreiben muss, die der aufrufende Benutzer nicht sehen darf. Prüfe die Eingaben dann besonders sorgfältig.
 - **Aktionen:** `POST /api/v1.0/action/<action>` führt das Plugin für jeden Aufrufer aus. Anfragen ohne Anmeldung laufen als Benutzer `guest`. Ob der Aufrufer die Aktion ausführen darf, muss das Plugin selbst entscheiden. Möglich sind die Tabellenrechte (`DatabaseServices.exec` ohne `run_as_system`) oder `core/permission.py`, zum Beispiel `Permission().is_admin(context, context.get_username())`.
 - **Asynchrone Plugins** (`run_async=-1`) laufen mit einem eigenen Context als Benutzer `system`, nicht als aufrufender Benutzer.
+
+## Andere Plugins aufrufen
+
+Braucht ein Plugin die Fachlogik eines anderen, ruft es dieses als **Aktion** auf, nicht per Import:
+
+```python
+from core.plugin import Plugin
+
+alert={"input": {"subject": "...", "msg_text": "...", "tag": "...", "status_id": 1}, "output": {}}
+Plugin(context, "api_create_alert", "execute").execute('before', alert)
+id=alert['output'].get('id')
+```
+
+Das aufgerufene Plugin ist eine normale Aktion (`api_event_handler`: `publisher=<action>`, `event=execute`, `type=before`). Es gilt derselbe Vertrag wie bei `POST /api/v1.0/action/<action>` und bei den MCP-Tools: `input` rein, `output` raus. Welches Modul die Aktion ausführt, steht in `api_event_handler` und lässt sich ohne Codeänderung austauschen. Jeder Aufruf steht in `api_process_log`.
+
+- **Rückgabewerte nur synchron:** Nur ein Handler mit `run_async=0` füllt `output`, bevor `execute()` zurückkehrt.
+- **Fehlender Handler:** Ist die Aktion nicht registriert oder ausgeschaltet, passiert nichts und `output` bleibt leer. Prüfe das Ergebnis, z. B. `if 'id' not in alert['output']`.
+- **Fehler:** Beim Aufrufer kommt eine Exception nur an, wenn die Aktion `raise_exception: True` hat.
+- **Gleiche Verbindung:** Ein synchroner Handler arbeitet mit dem übergebenen `context`, also in derselben Transaktion wie der Aufrufer.
+- **Bibliotheken dürfen importiert werden:** Reine Hilfsmodule ohne `execute()`, z. B. `bank_lib_*` oder `iot_lib_*`, importierst du direkt. Sie sind keine registrierten Plugins.
 
 ## Eingaben prüfen
 
@@ -265,6 +285,7 @@ Wie Plugins zusammen mit Tabellen, Metadaten und Templates als eigene Lösung (z
 
 - [ ] Kein direktes SQL, Datenzugriff über `DatabaseServices.exec()`
 - [ ] Kein `get_connection()`, `.cursor()`, `exec_raw_sql()` und kein `pymysql` im Plugin (prüft `test_architecture.py`, beim Import einer Lösung warnt `solution.py`)
+- [ ] Fachlogik im Plugin, nicht in `services/`. Andere Plugins als Aktion aufrufen, nur `*_lib_*`-Hilfsmodule importieren
 - [ ] Alle variablen Werte in FetchXML mit `escape_xml_value()` (oder `ElementTree`)
 - [ ] Keine Tabellen- oder Feldnamen aus Eingaben, sonst gegen eine feste Liste geprüft
 - [ ] Eingaben auf Pflichtfelder, Typ, Wertebereich und Länge geprüft

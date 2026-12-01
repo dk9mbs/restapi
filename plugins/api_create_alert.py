@@ -1,9 +1,7 @@
-from config import CONFIG
-from core.appinfo import AppInfo
-from core.plugin import Plugin
+import datetime
+
 from core import log
-from services.table_info import TableInfo
-from services.activity import Activity
+from shared.model import api_activity
 
 logger=log.create_logger(__name__)
 
@@ -21,6 +19,28 @@ def _validate(params):
 
     return True
 
+#
+# Legt einen Alarm (Aktivität mit type_id 4) mit diesem Tag und Status an
+# oder aktualisiert msg_text eines vorhandenen. Gibt die id zurück.
+#
+def _create_alert_if_not_exists(context, subject, msg_text, tag, status_id):
+    activity=api_activity.objects(context).select().where(api_activity.tag==tag) \
+        .where(api_activity.status_id==status_id).to_entity()
+
+    if activity==None:
+        activity=api_activity()
+        activity.tag.value=tag
+        activity.status_id.value=status_id
+        activity.subject.value=subject
+        activity.msg_text.value=msg_text
+        activity.type_id.value=4
+        activity.due_date.value=datetime.datetime.now()
+        return activity.insert(context)
+
+    activity.msg_text.value=msg_text
+    activity.update(context)
+    return activity.id.value
+
 def config():
       return {"raise_exception": True}
 
@@ -29,13 +49,11 @@ def execute(context, plugin_context, params):
         logger.warning(f"Missings params {params}")
         raise Exception(f"Missings params {params}")
         
-    activity=Activity(context)
-
     subject=params['input']['subject']
     msg_text=params['input']['msg_text']
     tag=params['input']['tag']
     status_id=params['input']['status_id']
 
-    id=activity.create_alert_if_not_exists(subject,msg_text,tag,status_id)    
+    id=_create_alert_if_not_exists(context,subject,msg_text,tag,status_id)
 
     params['output']['id']=id

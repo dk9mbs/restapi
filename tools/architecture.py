@@ -18,8 +18,8 @@ LAYERS=['core', 'services', 'shared', 'plugins', 'api', 'ui']
 # layer -> layers it may import from (R1, R2)
 ALLOWED_IMPORTS={
     'core': ['core'],
-    'services': ['core', 'services', 'shared'],
-    'shared': ['services'],
+    'services': ['core', 'services'],
+    'shared': ['core', 'services'],
     'plugins': ['core', 'services', 'shared', 'plugins'],
     'api': ['core', 'services', 'shared', 'api'],
     'ui': ['core', 'services', 'shared', 'ui'],
