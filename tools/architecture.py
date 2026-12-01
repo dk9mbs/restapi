@@ -9,6 +9,7 @@ Only the standard library is used: no config, no core, no AppInfo.
 import ast
 import os
 import subprocess
+import sys
 import warnings
 
 # layer -> top level directory
@@ -223,3 +224,100 @@ def check_tree(root, rules=ALL_RULES):
         result+=check_file(layer, os.path.join(root, path), path=path, rules=rules)
 
     return sorted(result, key=Violation.sort_key)
+
+
+def _collect_files(path):
+    """
+    Returns the *.py files of path (a file or a directory, recursively, without __pycache__).
+    """
+    if os.path.isfile(path):
+        return [path]
+
+    files=[]
+    for dir_name, dirs, names in os.walk(path):
+        dirs[:]=sorted([d for d in dirs if d!='__pycache__'])
+        for name in sorted(names):
+            if name.endswith('.py'):
+                files.append(os.path.join(dir_name, name))
+    return files
+
+
+def _layer_of(root, file_name):
+    """
+    Returns the layer of a file below root (first directory), otherwise None.
+    """
+    rel=os.path.relpath(os.path.abspath(file_name), root).replace(os.sep, '/')
+    layer=rel.split('/')[0]
+    if rel.startswith('../') or layer not in LAYERS:
+        return None
+    return layer
+
+
+def check_paths(root, paths, layer=None, rules=ALL_RULES):
+    """
+    Checks the given files and directories. Without layer, the layer is taken
+    from the first directory below root (e.g. plugins/foo.py -> plugins).
+    Raises ValueError for a file without a known layer.
+    """
+    result=[]
+    for path in paths:
+        if not os.path.exists(path):
+            raise ValueError(f"not found: {path}")
+
+        for file_name in _collect_files(path):
+            file_layer=layer or _layer_of(root, file_name)
+            if file_layer==None:
+                raise ValueError(f"unknown layer for {file_name}, use --layer")
+
+            rel=os.path.relpath(os.path.abspath(file_name), root).replace(os.sep, '/')
+            name=file_name if rel.startswith('../') else rel
+            result+=check_file(file_layer, file_name, path=name, rules=rules)
+
+    return sorted(result, key=Violation.sort_key)
+
+
+def main(argv=None):
+    import argparse
+
+    default_root=os.path.abspath(os.path.join(os.path.dirname(__file__), '..'))
+
+    parser=argparse.ArgumentParser(
+        description='Checks the layering of the restapi (see docs/architecture-test.md).',
+        epilog='Without paths, all git-tracked files of all layers are checked. Exit code: 0 OK, 1 violations, 2 usage error.')
+    parser.add_argument('paths', nargs='*', help='files or directories to check (default: the whole repository)')
+    parser.add_argument('--root', '-r', type=str, default=default_root, help=f'restapi root (default: {default_root})')
+    parser.add_argument('--layer', '-L', type=str, choices=LAYERS, help='layer of the given paths, needed for files outside the root (e.g. plugins of a solution)')
+    parser.add_argument('--rules', type=str, default=",".join(ALL_RULES), help='comma separated rules (default: %(default)s)')
+    parser.add_argument('--quiet', '-q', action='store_true', help='print nothing, only set the exit code')
+    args=parser.parse_args(argv)
+
+    rules=[r.strip().upper() for r in args.rules.split(',') if r.strip()!='']
+    unknown=[r for r in rules if r not in ALL_RULES]
+    if unknown!=[] or rules==[]:
+        parser.error(f"unknown rules: {', '.join(unknown) or args.rules} (allowed: {', '.join(ALL_RULES)})")
+
+    root=os.path.abspath(args.root)
+
+    try:
+        if args.paths==[]:
+            if args.layer!=None:
+                parser.error('--layer needs paths')
+            violations=check_tree(root, rules=rules)
+        else:
+            violations=check_paths(root, args.paths, layer=args.layer, rules=rules)
+    except ValueError as err:
+        parser.error(str(err))
+
+    if not args.quiet:
+        for violation in violations:
+            print(violation)
+        if violations==[]:
+            print("architecture check:OK")
+        else:
+            print(f"architecture check: {len(violations)} violation(s)", file=sys.stderr)
+
+    return 0 if violations==[] else 1
+
+
+if __name__ == '__main__':
+    sys.exit(main())

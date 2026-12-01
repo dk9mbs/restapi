@@ -140,6 +140,23 @@ Entschieden am 29.11.2026: `tools/solution.py` wendet R3 und R4 auf die Plugins 
 - **Nur R3 und R4.** R1 und R2 sind für Plugins einer Lösung kaum verletzbar: Plugins dürfen `core`, `services`, `shared` und `plugins` importieren, und `api`/`ui` importiert ohnehin niemand.
 - **Syntaxfehler** in einem Plugin der Lösung sind ebenfalls nur eine Warnung. Der Fehler zeigt sich sonst erst beim ersten Laden des Plugins.
 
+### 7.6 Aufruf von der Kommandozeile
+
+`tools/architecture.py` lässt sich auch direkt starten, ohne Datenbank, ohne `config.py` und ohne `PYTHONPATH`:
+
+```bash
+python tools/architecture.py                              # ganzes Repository, wie test_repository
+python tools/architecture.py plugins/bank_import.py api/  # nur diese Dateien bzw. Verzeichnisse
+python tools/architecture.py -L plugins /tmp/demosolution/restapi/plugins   # Plugins einer Lösung
+python tools/architecture.py --rules R3,R4 -q             # nur R3 und R4, keine Ausgabe
+```
+
+- Ohne Pfade prüft es wie der Test alle Dateien unter Versionskontrolle. Angegebene Pfade werden immer geprüft, auch wenn sie nicht unter Versionskontrolle stehen.
+- Die Schicht ergibt sich aus dem ersten Verzeichnis unterhalb des Hauptverzeichnisses (`plugins/foo.py` → `plugins`). Für Dateien außerhalb, z. B. die Plugins einer Lösung, ist `--layer` (`-L`) nötig.
+- `--root` (`-r`) setzt das Hauptverzeichnis (Standard: das Verzeichnis über `tools/`), `--rules` wählt Regeln aus (Standard: alle), `--quiet` (`-q`) unterdrückt die Ausgabe.
+- Ausgabe im Format aus 7.2, ohne Treffer `architecture check:OK`.
+- Rückgabewert: `0` ohne Verstoß, `1` bei Verstößen, `2` bei falschem Aufruf. Damit eignet sich das Skript auch für einen Git-Hook.
+
 ## 8. Offene Fragen
 
 1. **R3 und R4 auch für `api/` und `ui/`?** Entschieden am 29.11.2026: ja (siehe 4.3).

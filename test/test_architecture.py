@@ -2,10 +2,13 @@
 Architecture test for the layering (see docs/architecture-test.md).
 Needs no database, no config.py and no AppInfo.
 """
+import contextlib
+import io
 import os
+import tempfile
 import unittest
 
-from tools.architecture import check_source, check_tree
+from tools.architecture import check_source, check_tree, main
 
 ROOT=os.path.abspath(os.path.join(os.path.dirname(__file__), '..'))
 
@@ -72,6 +75,33 @@ class TestArchitecture(unittest.TestCase):
         source="from api.data import x\nimport pymysql\ncontext.get_connection()\n"
         rules=[v.rule for v in check_source('plugins', 'plugins/foo.py', source, rules=['R3', 'R4'])]
         self.assertEqual(rules, ['R4', 'R3'])
+
+    def _main(self, argv):
+        out=io.StringIO()
+        with contextlib.redirect_stdout(out), contextlib.redirect_stderr(io.StringIO()):
+            try:
+                code=main(argv)
+            except SystemExit as err:
+                code=err.code
+        return (code, out.getvalue())
+
+    def test_cli(self):
+        self.assertEqual(self._main(['--root', ROOT]), (0, "architecture check:OK\n"))
+
+        with tempfile.TemporaryDirectory() as tmp:
+            with open(os.path.join(tmp, 'p.py'), 'w') as f:
+                f.write("import pymysql\nx=context.get_connection()\n")
+
+            code, out=self._main(['--root', ROOT, '--layer', 'plugins', tmp])
+            self.assertEqual(code, 1)
+            self.assertEqual([line.split(' ')[0] for line in out.splitlines()], ['R4', 'R3'])
+
+            code, out=self._main(['--root', ROOT, '--layer', 'plugins', '--rules', 'r3', '-q', tmp])
+            self.assertEqual((code, out), (1, ""))
+
+            # unknown layer outside the root, unknown rule
+            self.assertEqual(self._main(['--root', ROOT, tmp])[0], 2)
+            self.assertEqual(self._main(['--root', ROOT, '--rules', 'R9'])[0], 2)
 
 
 if __name__ == '__main__':
