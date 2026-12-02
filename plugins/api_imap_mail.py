@@ -5,12 +5,7 @@ import re, getpass
 import imaplib, email
 from email.header import decode_header
 
-from core.fetchxmlparser import FetchXmlParser
-from services.database import DatabaseServices
-from core import log, jsontools, file as restapi_file
 from shared.model import *
-
-logger=log.create_logger(__name__)
 
 class _FileProxy:
     def __init__(self, part):
@@ -29,16 +24,16 @@ class _FileProxy:
                 value=value.decode(encoding=encoding)
         return value
 
-def execute(context, plugin_context, params):
-    postboxes=api_email_mailbox.objects(context).select().where(api_email_mailbox.type_id=='IMAP'). \
+def execute(context, plugin_context, params, api):
+    postboxes=api.db.objects(api_email_mailbox).select().where(api_email_mailbox.type_id=='IMAP'). \
         where(api_email_mailbox.is_enabled==-1).to_list()
 
     for postbox in postboxes:
-        process_imap(context, postbox.id.value, postbox.imap_server.value, 
+        process_imap(api, postbox.id.value, postbox.imap_server.value, 
             postbox.imap_folder.value,postbox.imap_imported_folder.value, postbox.imap_error_folder.value, 
             postbox.imap_delete.value, postbox.username.value, postbox.password.value)
 
-def process_imap(context, mailbox_id, imap_server, folder,folder_archive, folder_error, delete, username, password):
+def process_imap(api, mailbox_id, imap_server, folder,folder_archive, folder_error, delete, username, password):
     now=datetime.datetime.now()
 
     def clean(text):
@@ -128,7 +123,7 @@ def process_imap(context, mailbox_id, imap_server, folder,folder_archive, folder
                     if content_type == "text/html":
                         pass
 
-                mail = api_email.objects(context).select().where(api_email.message_id==msg_id).to_entity()
+                mail = api.db.objects(api_email).select().where(api_email.message_id==msg_id).to_entity()
 
                 if mail==None:
                     mail=api_email()
@@ -141,22 +136,21 @@ def process_imap(context, mailbox_id, imap_server, folder,folder_archive, folder
                     mail.content_type.value=content_type
                     mail.folder.value=folder
                     mail.message_uid.value=i
-                    inserted_id=mail.insert(context)
+                    inserted_id=api.db.insert(mail)
 
                     for key in msg.keys():
                         header=api_email_header()
                         header.email_id.value=inserted_id
                         header.header_key.value=key
                         header.header_value.value=_get_header_value(msg, key)
-                        header.insert(context)
+                        api.db.insert(header)
 
                     for email_part in email_parts:
                         email_part.email_id.value=inserted_id
-                        email_part.insert(context)
+                        api.db.insert(email_part)
 
                     for part in files:
-                        file=restapi_file.File()
-                        file.create_file(context, part, f"email/{inserted_id}", 
+                        api.file.create(part, f"email/{inserted_id}",
                             reference_field_name="email_id", reference_id=inserted_id, from_table_alias='api_email', from_record_id=inserted_id)
 
                     result = imap.uid('COPY', str(i), folder_archive)

@@ -1,17 +1,11 @@
-import datetime
-import requests
-import json
-
-import plugins.iot_action_gw
-import plugins.iot_action_shelly_mqtt
-import plugins.iot_action_dk9mbs_mqtt
-
-from core.fetchxmlparser import FetchXmlParser
-from services.database import DatabaseServices
-from core import log, jsontools
 from shared.model import *
 
-logger=log.create_logger(__name__)
+# vendor -> action that switches the device (api_event_handler: publisher=<action>, event=execute)
+VENDOR_ACTIONS={
+    'tuya': 'iot_action_gw',
+    'shelly': 'iot_action_shelly_mqtt',
+    'dk9mbs': 'iot_action_dk9mbs_mqtt',
+}
 
 def __validate(params):
     if 'input' not in params:
@@ -30,23 +24,20 @@ def __validate(params):
 def config():
     return {"raise_exception": True}
 
-def execute(context, plugin_context, params):
+def execute(context, plugin_context, params, api):
     if not __validate(params):
-        logger.warning(f"Missings params")
+        api.log.warning(f"Missings params")
         return
 
-    routing=iot_device_routing.objects(context).select().where(iot_device_routing.internal_device_id==params['input']['device']). \
+    routing=api.db.objects(iot_device_routing).select().where(iot_device_routing.internal_device_id==params['input']['device']). \
         to_entity()
 
     if routing==None:
         raise Exception(f"Routing not found for device: {params['input']['device']}")
-    device=iot_device.objects(context).select().where(iot_device.id==routing.external_device_id.value).to_entity()
+    device=api.db.objects(iot_device).select().where(iot_device.id==routing.external_device_id.value).to_entity()
 
-    #logger.info(f"Vendor: {device.vendor_id.value}")
-    if device.vendor_id.value=='tuya':
-        plugins.iot_action_gw.execute(context, plugin_context, params)
-    elif device.vendor_id.value=='shelly':
-        plugins.iot_action_shelly_mqtt.execute(context, plugin_context, params)
-    elif device.vendor_id.value=='dk9mbs':
-        plugins.iot_action_dk9mbs_mqtt.execute(context, plugin_context, params)
+    action=VENDOR_ACTIONS.get(device.vendor_id.value)
+    if action!=None:
+        output=api.action.call(action, params['input'])
+        params['output'].update(output or {})
 

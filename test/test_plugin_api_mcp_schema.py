@@ -2,6 +2,9 @@ import unittest
 
 from config import CONFIG
 from core.appinfo import AppInfo
+from core.context import ContextProxy
+from core.plugin import Plugin
+from services.plugin_api import PluginApi
 from core.fetchsqlparser import FetchSqlParser
 from services.database import DatabaseServices
 import api_mcp_schema
@@ -15,12 +18,14 @@ MCP_USER_ID=101
 
 def _execute(context, input):
     params={"input": input, "output": {}}
-    api_mcp_schema.execute(context, None, params)
+    proxy=ContextProxy(context)
+    api_mcp_schema.execute(proxy, None, params, PluginApi(context, proxy, {}, "api_mcp_schema"))
     return params['output']
 
 class TestPluginApiMcpSchema(unittest.TestCase):
     def setUp(self):
         AppInfo.init(__name__, CONFIG['default'])
+        Plugin.register_api(PluginApi)
         session_id=AppInfo.login("root","password")
         self.context=AppInfo.create_context(session_id)
 

@@ -1,6 +1,6 @@
 # Spezifikation: Plugin-Fassade (`api`) und Context-Proxy
 
-Stand: 02.12.2026 · Status: Stufe 1 (Core) umgesetzt, Stufen 2 bis 5 offen (siehe 10) · Repository: restapi (Core)
+Stand: 02.12.2026 · Status: Stufen 1 bis 3 umgesetzt, Stufen 4 und 5 offen (siehe 10) · Repository: restapi (Core)
 
 ## 1. Problem
 
@@ -715,6 +715,17 @@ Festlegungen bei der Umsetzung:
 - **`api.errors`** enthält `NotAllowed`, `BadRequest`, `NotFound`, `ActionNotRegistered`, `WrongFetchMode`, `FileNotFoundInDatabase` und `TableMetaDataNotFound`.
 - **`/v1.0/action/<action>`** verlangt ein JSON-Objekt als Body. Ein JSON-Array oder ein Body ohne JSON ergibt 400. `NameError` aus einem Plugin ergab dort bisher 400 mit dem Text der Exception, jetzt wie jede andere Exception 500 mit einer allgemeinen Meldung (8.6).
 - **`raise_exception: True`:** Gibt der Wrapper eine Exception weiter, schreibt er wie bisher keinen Endstatus in `api_process_log` (der Eintrag bleibt bei `status_id=0`). Das gilt für beide Formen und ist unverändert.
+
+**Stufe 2 ist umgesetzt** (02.12.2026). Alle Plugins dieses Repositorys haben die neue Form, mit zwei Ausnahmen:
+
+- `api_xml_generic_import` bleibt in der alten Form, weil `XmlReader` nicht in der Fassade ist (offene Frage 12.1). Der Aufruf `XmlReader(context, format, xml)` passt außerdem nicht zur heutigen Signatur von `XmlReader` und ist schon vor der Umstellung nicht lauffähig.
+- `api_action_set_record_meta` ruft die Geräte-Aktionen nicht mehr direkt auf, sondern über `api.action.call` (8.2), gesteuert über die Tabelle `VENDOR_ACTIONS` im Modul. Die Aktionen `iot_action_gw`, `iot_action_shelly_mqtt` und `iot_action_dk9mbs_mqtt` müssen deshalb in `api_event_handler` als Aktion eingetragen sein (`publisher=<modulname>`, `event=execute`, `type=before`). Fehlt der Eintrag, endet der Aufruf mit `ActionNotRegistered`. Das betrifft die Lösung IoTSensorNet.
+
+Weitere Punkte der Umstellung:
+
+- `api_send_ntfy` hat einen Timeout von 10 Sekunden für den Request bekommen (Checkliste in [plugins.md](plugins.md)).
+- `api_mqtt_endpoint` serialisiert die Nutzlast mit `api.json.dumps` (also auch Datum und `Decimal`).
+- Alle Tests mit `AppInfo.init` registrieren die Fassade, weil Tabellen-Plugins der neuen Form (z. B. `api_exec_inline_code`, `api_send_ntfy`) auch in Tests laufen, die sie nicht direkt aufrufen.
 
 ## 11. Dokumentation
 

@@ -296,7 +296,7 @@ Die restapi läuft unter uWSGI mit mehreren Prozessen und Threads (`lazy-apps`).
 
 Kleine Logik kann direkt in `api_event_handler.inline_code` stehen, ohne eigenes Modul. Dafür trägst du als `plugin_module_name` das Plugin `api_exec_inline_code` ein. Es führt den Code aus `inline_code` aus. Alle anderen Spalten (`publisher`, `event`, `type`, `run_async`, ...) gelten wie bei jedem Plugin. Im UI hat das Feld einen Python-Editor.
 
-Im Code verfügbar sind `params`, `context`, `plugin_context`, `print` und `dir`.
+Im Code verfügbar sind `params`, `context` (der Context-Proxy), `plugin_context`, `api` (die Fassade, siehe [Die Fassade `api`](#die-fassade-api)), `print` und `dir`. Daten liest und schreibt der Code über `api.db`, z. B. `rs=api.db.fetchxml(xml, fetch_mode=1)`. Gibt der Code `context` an Funktionen aus `core/` oder `services/` weiter (z. B. `FetchXmlParser(xml, context)`), endet er mit `PluginApiMisuse`.
 
 Beispiel für `publisher=<tabelle>`, `event=insert`, `type=before`, das ein Rufzeichen vor dem Speichern in Großbuchstaben umwandelt:
 
@@ -305,7 +305,7 @@ if 'call' in params['data'] and params['data']['call']['value']:
     params['data']['call']['value']=params['data']['call']['value'].strip().upper()
 ```
 
-- **Funktionen:** Eine im Inline-Code definierte Funktion sieht `context` und `plugin_context` nicht. Übergib sie als Parameter, z. B. `def check(context, data): ...` und `check(context, params['data'])`.
+- **Funktionen:** Eine im Inline-Code definierte Funktion sieht `context`, `plugin_context` und `api` nicht. Übergib sie als Parameter, z. B. `def check(api, data): ...` und `check(api, params['data'])`.
 - **Fehler:** `api_exec_inline_code` hat `raise_exception: True`. Ein Fehler im Code bricht den auslösenden Vorgang ab, z. B. das Speichern des Datensatzes.
 - **Ausgaben:** `print()` schreibt in das Log des Dienstes (`journalctl -u restapi.<instance>.service`).
 - **Gleiche Regeln:** Für Inline-Code gilt alles aus diesem Leitfaden, auch kein direktes SQL und das Escapen von Werten in FetchXML.

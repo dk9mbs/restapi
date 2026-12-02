@@ -3,6 +3,8 @@ from unittest import mock
 
 from config import CONFIG
 from core.appinfo import AppInfo
+from core.plugin import Plugin
+from services.plugin_api import PluginApi
 
 """
 One database connection per request: login, create_context, save_context
@@ -11,6 +13,7 @@ and logoff share the connection instead of opening an own one each.
 class TestAppInfoConnection(unittest.TestCase):
     def setUp(self):
         AppInfo.init(__name__, CONFIG['default'])
+        Plugin.register_api(PluginApi)
         self._create_connection=AppInfo.create_connection
         self.counter=mock.patch.object(AppInfo, 'create_connection', side_effect=self._create_connection)
         self.mock=self.counter.start()

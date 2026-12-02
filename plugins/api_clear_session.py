@@ -1,13 +1,4 @@
-import datetime
-import requests
-
-from core.fetchxmlparser import FetchXmlParser
-from services.database import DatabaseServices
-from core import log
-
-logger=log.create_logger(__name__)
-
-def execute(context, plugin_context, params):
+def execute(context, plugin_context, params, api):
     xml=f"""
     <restapi type="delete">
         <table name="api_session"/>
@@ -16,6 +7,4 @@ def execute(context, plugin_context, params):
         </filter>
     </restapi>
     """
-    fetch=FetchXmlParser(xml,context)
-    DatabaseServices.exec(fetch,context,run_as_system=True)
-
+    api.db.fetchxml(xml, run_as_system=True)

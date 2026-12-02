@@ -4,6 +4,8 @@ from core.database import CommandBuilderFactory
 from core.database import FetchXmlParser
 from config import CONFIG
 from core.appinfo import AppInfo
+from core.plugin import Plugin
+from services.plugin_api import PluginApi
 from core.fetchxmlparser import FetchXmlParser
 from services.database import DatabaseServices
 from core.sql import exec_raw_sql
@@ -13,6 +15,7 @@ ROWS=[(900401,'case_a',10),(900402,'case_a',20),(900403,'case_b',7)]
 class TestFetchxmlParser(unittest.TestCase):
     def setUp(self):
         AppInfo.init(__name__, CONFIG['default'])
+        Plugin.register_api(PluginApi)
         session_id=AppInfo.login("root","password")
         self.context=AppInfo.create_context(session_id)
 
