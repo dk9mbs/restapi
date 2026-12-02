@@ -727,6 +727,10 @@ Weitere Punkte der Umstellung:
 - `api_mqtt_endpoint` serialisiert die Nutzlast mit `api.json.dumps` (also auch Datum und `Decimal`).
 - Alle Tests mit `AppInfo.init` registrieren die Fassade, weil Tabellen-Plugins der neuen Form (z. B. `api_exec_inline_code`, `api_send_ntfy`) auch in Tests laufen, die sie nicht direkt aufrufen.
 
+**Stufe 3 ist umgesetzt** (02.12.2026): R5 und R6 in `tools/architecture.py` (`plugin_form()`, `plugin_modules()`, Parameter `plugin_modules` von `check_source`/`check_file`), Tests in `test/test_architecture.py` (9.6), Warnungen in `tools/solution.py`. Das Repository ist ohne Treffer. In den Lösungen trifft R6 die direkten Aufrufe aus 8.5 (`iot_action_device_switch`, `iot_app_start`, `iot_endpoint_device`). `api_action_set_record_meta` ist kein Treffer mehr, es wurde in Stufe 2 umgestellt.
+
+**Stufen 4 und 5** betreffen die Repositorys der Lösungen (IoTSensorNet, tuxlog, restapi.bank) und sind hier nicht umsetzbar.
+
 ## 11. Dokumentation
 
 - [plugins.md](plugins.md): Aufbau mit vier Argumenten als Standard, die Regel „kein eigener Commit“ ersetzt durch einen Abschnitt zu `api.db.commit()` mit Tabelle und Regeln aus 5.6, Abschnitt „Eigene Endpunkte“ neu nach 8.6, Abschnitt „Daten lesen und schreiben“ mit `api.db`, „Andere Plugins aufrufen“ mit `api.action.call`, Aktionen mit `before` und `after` (5.5, auch in der Tabelle der Auslöser), Inline-Code mit Context-Proxy und `api`, Checkliste. Die alte Form bleibt beschrieben, als weiterhin gültig.

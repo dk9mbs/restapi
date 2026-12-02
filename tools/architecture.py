@@ -42,7 +42,10 @@ FORBIDDEN_FUNCTIONS=['exec_raw_sql']
 # R4: database packages
 FORBIDDEN_PACKAGES=['pymysql', 'flaskext.mysql']
 
-ALL_RULES=['R1', 'R2', 'R3', 'R4']
+# R5: layers a plugin of the new form (execute with four arguments) must not import
+FACADE_LAYERS=['core', 'services']
+
+ALL_RULES=['R1', 'R2', 'R3', 'R4', 'R5', 'R6']
 
 
 class Violation:
@@ -87,6 +90,69 @@ def _imported_modules(node):
         return (modules, modules+[f"{node.module}.{alias.name}" for alias in node.names if alias.name!='*'])
 
     return ([], [])
+
+
+def plugin_form(tree):
+    """
+    Returns the form of a module in plugins/ (docs/plugin-api.md, 4.2 and 8.5):
+    None: helper module (no execute() at the top level)
+    'new': execute() can be called with four positional arguments
+    'old': any other execute()
+    """
+    for node in tree.body:
+        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)) and node.name=='execute':
+            args=node.args
+            positional=len(args.posonlyargs)+len(args.args)
+            required=positional-len(args.defaults)
+            kwonly_required=[d for d in args.kw_defaults if d==None]
+            if required<=4 and (positional>=4 or args.vararg!=None) and kwonly_required==[]:
+                return 'new'
+            return 'old'
+
+    return None
+
+
+def _plugin_names(node):
+    """
+    Returns the module names of an import node that could be modules in plugins/:
+    'import x', 'from x import y' and 'from plugins.x import y' -> x, 'from plugins import x' -> x
+    """
+    if isinstance(node, ast.Import):
+        modules=[alias.name for alias in node.names]
+    elif isinstance(node, ast.ImportFrom) and node.level==0 and node.module!=None:
+        if node.module=='plugins':
+            return [alias.name for alias in node.names if alias.name!='*']
+        modules=[node.module]
+    else:
+        return []
+
+    names=[]
+    for module in modules:
+        parts=module.split('.')
+        if parts[0]=='plugins':
+            parts=parts[1:]
+        if parts!=[]:
+            names.append(parts[0])
+    return names
+
+
+def _check_plugin_import(path, node, rules, form, plugin_modules):
+    result=[]
+
+    if 'R5' in rules and form=='new':
+        modules, r4_modules=_imported_modules(node)
+        for module in modules:
+            if module.split('.')[0] in FACADE_LAYERS:
+                result.append(Violation('R5', path, node.lineno,
+                    f"imports {module} (a plugin with execute(context, plugin_context, params, api) uses api instead)"))
+
+    if 'R6' in rules and plugin_modules!=None:
+        for name in _plugin_names(node):
+            if plugin_modules.get(name)==True:
+                result.append(Violation('R6', path, node.lineno,
+                    f"imports plugin {name} (call it with api.action.call, only helper modules without execute() may be imported)"))
+
+    return result
 
 
 def _check_import(layer, path, node, rules):
@@ -135,11 +201,13 @@ def _check_call(layer, path, node, rules):
         f"calls {name}() (no direct SQL in {layer}, use DatabaseServices.exec)")]
 
 
-def check_source(layer, path, source, rules=ALL_RULES):
+def check_source(layer, path, source, rules=ALL_RULES, plugin_modules=None):
     """
     Checks the source code of one file of the given layer.
     layer: one of LAYERS
     path: file name used in the messages (relative to the restapi root)
+    plugin_modules: module name -> True if the module in plugins/ defines execute()
+        (see plugin_modules()). Without it, R6 is not checked.
     Returns a list of Violation, sorted by line.
     """
     if layer not in ALLOWED_IMPORTS:
@@ -153,17 +221,21 @@ def check_source(layer, path, source, rules=ALL_RULES):
     except SyntaxError as err:
         return [Violation('SYNTAX', path, err.lineno or 0, f"syntax error: {err.msg}")]
 
+    form=plugin_form(tree) if layer=='plugins' else None
+
     result=[]
     for node in ast.walk(tree):
         if isinstance(node, (ast.Import, ast.ImportFrom)):
             result+=_check_import(layer, path, node, rules)
+            if layer=='plugins':
+                result+=_check_plugin_import(path, node, rules, form, plugin_modules)
         elif isinstance(node, ast.Call):
             result+=_check_call(layer, path, node, rules)
 
     return sorted(result, key=Violation.sort_key)
 
 
-def check_file(layer, file_name, path=None, rules=ALL_RULES):
+def check_file(layer, file_name, path=None, rules=ALL_RULES, plugin_modules=None):
     """
     Reads and checks one file. path is the name used in the messages (default: file_name).
     """
@@ -173,7 +245,27 @@ def check_file(layer, file_name, path=None, rules=ALL_RULES):
     with open(file_name, 'r', encoding='utf-8') as f:
         source=f.read()
 
-    return check_source(layer, path, source, rules=rules)
+    return check_source(layer, path, source, rules=rules, plugin_modules=plugin_modules)
+
+
+def plugin_modules(file_names):
+    """
+    Returns module name -> True if the file defines execute() (plugin) or False
+    (helper module) for the given *.py files of plugins/. Unreadable files and
+    files with syntax errors are left out.
+    """
+    result={}
+    for file_name in file_names:
+        name=os.path.splitext(os.path.basename(file_name))[0]
+        try:
+            with open(file_name, 'r', encoding='utf-8') as f:
+                with warnings.catch_warnings():
+                    warnings.simplefilter('ignore')
+                    tree=ast.parse(f.read(), filename=file_name)
+        except (OSError, UnicodeDecodeError, SyntaxError):
+            continue
+        result[name]=plugin_form(tree)!=None
+    return result
 
 
 def _list_files_git(root):
@@ -218,10 +310,13 @@ def check_tree(root, rules=ALL_RULES):
     """
     Checks all files of all layers below root. Returns a sorted list of Violation.
     """
+    files=list_files(root)
+    modules=plugin_modules([os.path.join(root, f) for f in files if f.startswith('plugins/')])
+
     result=[]
-    for path in list_files(root):
+    for path in files:
         layer=path.split('/')[0]
-        result+=check_file(layer, os.path.join(root, path), path=path, rules=rules)
+        result+=check_file(layer, os.path.join(root, path), path=path, rules=rules, plugin_modules=modules)
 
     return sorted(result, key=Violation.sort_key)
 
@@ -259,11 +354,18 @@ def check_paths(root, paths, layer=None, rules=ALL_RULES):
     from the first directory below root (e.g. plugins/foo.py -> plugins).
     Raises ValueError for a file without a known layer.
     """
-    result=[]
     for path in paths:
         if not os.path.exists(path):
             raise ValueError(f"not found: {path}")
 
+    # R6: the checked plugins and the plugins of the restapi
+    checked=[f for path in paths for f in _collect_files(path)]
+    restapi_plugins=[os.path.join(root, f) for f in list_files(root) if f.startswith('plugins/')]
+    modules=plugin_modules(restapi_plugins)
+    modules.update(plugin_modules([f for f in checked if (layer or _layer_of(root, f))=='plugins']))
+
+    result=[]
+    for path in paths:
         for file_name in _collect_files(path):
             file_layer=layer or _layer_of(root, file_name)
             if file_layer==None:
@@ -271,7 +373,7 @@ def check_paths(root, paths, layer=None, rules=ALL_RULES):
 
             rel=os.path.relpath(os.path.abspath(file_name), root).replace(os.sep, '/')
             name=file_name if rel.startswith('../') else rel
-            result+=check_file(file_layer, file_name, path=name, rules=rules)
+            result+=check_file(file_layer, file_name, path=name, rules=rules, plugin_modules=modules)
 
     return sorted(result, key=Violation.sort_key)
 
