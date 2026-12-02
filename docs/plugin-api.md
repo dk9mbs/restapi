@@ -512,7 +512,7 @@ Plugins schreiben keine `flask_restx.Resource`-Klassen mehr. **Ein Endpunkt ist 
 
 **Allgemeine `Resource`-Klasse `ActionEndpoint`** (`services/action_endpoint.py`, siehe 7): `api.endpoint.register` hängt sie mit der URL und dem Aktionsnamen an den Blueprint.
 
-**Aktionsname und Endpoint-Name:** Es gibt nur eine Klasse `ActionEndpoint` für alle Registrierungen. Die URL enthält den Aktionsnamen nicht. `register` gibt ihn deshalb über `resource_class_kwargs` an die Instanz weiter, flask-restx reicht diese Werte an `__init__` durch. Ohne `endpoint=` leitet flask-restx den Endpoint-Namen aus dem Klassennamen ab, dann bekämen alle Registrierungen denselben Namen. Jede Registrierung bekommt deshalb einen eigenen Namen aus Aktion, URL und Methoden:
+**Aktionsname und Endpoint-Name:** Es gibt nur eine Klasse `ActionEndpoint` für alle Registrierungen. Die URL enthält den Aktionsnamen nicht. `register` gibt ihn deshalb über `resource_class_kwargs` an die Instanz weiter, flask-restx reicht diese Werte an `__init__` durch. Ohne `endpoint=` leitet flask-restx den Endpoint-Namen aus dem Klassennamen ab, dann bekämen alle Registrierungen denselben Namen. Jede Registrierung bekommt deshalb einen eigenen Namen aus Aktion, URL und Methoden. Der Name darf keinen Punkt enthalten: Flask trennt am Punkt den Blueprint vom Endpoint (`solution.<endpoint>`), und URLs wie `/iot/v1.0/...` enthalten Punkte. Der Name ist deshalb ein Hash. Ein bloßes Ersetzen der Sonderzeichen könnte zwei URLs denselben Namen geben (`/a.b` und `/a_b`):
 
 ```python
 # services/action_endpoint.py
@@ -528,9 +528,10 @@ class ActionEndpoint(Resource):
 # services/plugin_api.py, Bereich endpoint
 def register(self, url, action, methods=['POST'], blueprint="solution"):
     methods=sorted(m.upper() for m in methods)
+    key=f"{action}|{url}|{','.join(methods)}"
+    endpoint="action_"+hashlib.sha1(key.encode("utf-8")).hexdigest()[:16]
     AppInfo.get_api(blueprint).add_resource(ActionEndpoint, url, methods=methods,
-        endpoint=f"action:{action}:{url}:{','.join(methods)}",
-        resource_class_kwargs={"action": action})
+        endpoint=endpoint, resource_class_kwargs={"action": action})
 ```
 
 - `ActionEndpoint` definiert `get`, `post`, `put` und `delete`, alle mit demselben Ablauf. Welche Methode erreichbar ist, bestimmt `methods` bei der Registrierung.
@@ -540,8 +541,17 @@ def register(self, url, action, methods=['POST'], blueprint="solution"):
 Bei einem Request:
 
 - **Anmeldung:** wie bei allen Endpunkten in `before_request`. Die Klasse nutzt den `Context` aus `g.context`. Plugins greifen nie auf `flask.g` oder `flask.request` zu.
-- **Eingabe:** `input` setzt sich aus Pfadparametern, Query-Argumenten und JSON-Body zusammen. Bei gleichem Namen gewinnt der Pfadparameter vor dem Query-Argument und das Query-Argument vor dem Body. Ein Pfadparameter lässt sich so nicht über Query oder Body verändern. Ist der Body kein JSON-Objekt (z. B. ein Array oder eine Zahl), antwortet der Endpunkt mit 400, ohne die Aktion aufzurufen. Ein leerer Body ist erlaubt und zählt als leeres Objekt.
-- **Dateien:** Hochgeladene Dateien kommen nicht nach `input`, denn `params` wird bei jedem Plugin-Lauf als JSON in `api_process_log` gespeichert. Die Aktion liest sie mit `api.request.files()` (siehe 5.2).
+- **Eingabe:** `input` setzt sich aus Pfadparametern, Query-Argumenten und Body zusammen. Bei gleichem Namen gewinnt der Pfadparameter vor dem Query-Argument und das Query-Argument vor dem Body. Ein Pfadparameter lässt sich so nicht über Query oder Body verändern. Kommt ein Name in Query oder Formular mehrfach vor, gilt der erste Wert. Der Body hängt vom `Content-Type` ab:
+
+  | Body | Beitrag zu `input` |
+  |---|---|
+  | leer | nichts (wie ein leeres Objekt) |
+  | `application/json` | das JSON-Objekt. Ist es kein Objekt (Array, Zahl, Text), oder ist das JSON ungültig: 400 |
+  | `multipart/form-data`, `application/x-www-form-urlencoded` | die Formularfelder (`request.form`). Dateien nicht, siehe unten |
+  | jeder andere `Content-Type` | 400 |
+
+  Bei 400 wird die Aktion nicht aufgerufen.
+- **Dateien:** Hochgeladene Dateien (`multipart/form-data`) kommen nicht nach `input`, denn `params` wird bei jedem Plugin-Lauf als JSON in `api_process_log` gespeichert. Die Aktion liest sie mit `api.request.files()` (siehe 5.2). Die übrigen Formularfelder desselben Uploads stehen in `input`.
 - **Aufruf:** wie `POST /v1.0/action/<action>` über `Plugin.execute_action(context, action, input)`, also erst `before`, dann `after` (siehe 5.5). Ist für die Aktion kein Plugin registriert, antwortet der Endpunkt mit 404.
 - **Gleiches Verhalten in `/v1.0/action/<action>`:** Der vorhandene Action-Endpunkt (`api/action/__init__.py`) antwortet heute auch ohne registriertes Plugin mit 200 und leerem `output`. Er wird ebenfalls auf `Plugin.execute_action` und damit auf 404 und den Ablauf `before`/`after` umgestellt. Dabei darf das `except Exception` dort die `HTTPException` aus `abort()` nicht abfangen, sonst wird aus 404 (und aus dem heutigen 400 bei fehlendem JSON) ein 500.
 - **Antwort:** `params['output']` als JSON mit Status 200.
@@ -640,7 +650,10 @@ Zwei Tests ohne Datenbank sichern, dass die Fassade nicht still wächst oder sic
 - `POST /v1.0/action/<action>` ohne JSON-Body ergibt weiterhin 400, nicht 500.
 - `POST /v1.0/action/<action>` führt `before` und danach `after` aus, `output` enthält die Werte beider.
 - Eine Aktion mit einem synchronen Plugin ohne `raise_exception: True` erzeugt beim Registrieren eine Warnung im Log. Ein asynchrones Plugin ohne `raise_exception` und eine Aktion ohne eingetragenes Plugin erzeugen keine.
-- Ein JSON-Body, der kein Objekt ist (Array, Zahl), ergibt 400, ohne dass die Aktion läuft. Ein leerer Body ergibt ein leeres `input` bzw. nur Pfad- und Query-Werte.
+- Ein JSON-Body, der kein Objekt ist (Array, Zahl), und ungültiges JSON ergeben 400, ohne dass die Aktion läuft. Ein leerer Body ergibt ein leeres `input` bzw. nur Pfad- und Query-Werte.
+- Ein Upload (`multipart/form-data`) mit Datei und Formularfeld: Das Formularfeld steht in `input`, die Datei nicht. Sie ist über `api.request.files()` erreichbar. Ein Formular (`application/x-www-form-urlencoded`) liefert seine Felder in `input`. Ein Body mit `text/plain` ergibt 400.
+- Pfadparameter gewinnen auch gegen ein gleichnamiges Formularfeld.
+- Eine URL mit Punkt (`/test/v1.0/...`) lässt sich registrieren und aufrufen. Der Endpoint-Name enthält keinen Punkt.
 - `api.request.files()` liefert hochgeladene Dateien, auch in einer Aktion, die per `api.action.call` aus der Endpunkt-Aktion aufgerufen wird. `files(name)` liefert nur die Dateien dieses Felds. In einem asynchronen Plugin und außerhalb eines Endpunkts liefert es eine leere Liste. Nach dem Request ist `$request_files` am `Context` wieder leer, auch wenn die Aktion eine Exception auslöst. Dateiinhalte stehen nicht in `api_process_log`.
 - Dieselbe URL mit zwei Methoden, die auf verschiedene Aktionen zeigen.
 - Zwei URLs mit verschiedenen Aktionen: Jede ruft ihre eigene Aktion auf (`ActionEndpoint` bekommt den Aktionsnamen über `resource_class_kwargs`, eigener Endpoint-Name je Registrierung).
