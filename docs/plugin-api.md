@@ -67,9 +67,9 @@ Das Ergebnis ist eine reine Funktion des Moduls. Die Kosten von `inspect.signatu
 
 ### 4.3 Änderungen in `core/plugin.py`
 
-- `SyncWrapper.start()` und `AsyncWrapper.run()` rufen je nach Form `fn(context, plugin_context, params)` oder `fn(ContextProxy(context), plugin_context, params, api)` auf.
+- `SyncWrapper.start()` und `AsyncWrapper.run()` rufen je nach Form `fn(context, plugin_context, params)` oder `fn(proxy, plugin_context, params, api)` auf. Bei der neuen Form erzeugt der Wrapper den Proxy einmal je Lauf (`proxy=ContextProxy(context)`) und gibt ihn an `create_api` weiter. So ist `api.context` derselbe Proxy wie das erste Argument (siehe 6.2).
 - **Fassade erst im Wrapper erzeugen** (`Plugin.create_api(...)`, siehe 4.4), **mit dem Context, mit dem das Plugin läuft.** `AsyncWrapper` meldet sich in `__init__` mit einem eigenen System-Context an. Die Fassade muss in `run()` mit genau diesem Context erzeugt werden, nicht mit dem des Aufrufers.
-- **Modulname für `create_api`:** Die Wrapper bekommen nur die Funktion (`mod.execute`), nicht das Modul. Den Modulnamen liefert die Funktion selbst: `Plugin.create_api(context, plugin_context, self._fn.__module__)`. Eine zusätzliche Übergabe an die Wrapper ist nicht nötig.
+- **Modulname für `create_api`:** Die Wrapper bekommen nur die Funktion (`mod.execute`), nicht das Modul. Den Modulnamen liefert die Funktion selbst: `Plugin.create_api(context, proxy, plugin_context, self._fn.__module__)`. Eine zusätzliche Übergabe an die Wrapper ist nicht nötig.
 - Fehler beim Erzeugen der Fassade behandelt der Wrapper wie eine Exception im Plugin: Protokoll mit `status_id=20` und `error_text`, `raise_exception` gilt wie bisher.
 - Die Warteschlange des Timer-Dienstes (`run_queue=-1`) und `msgservice.py` laufen über `Plugin.execute()` und brauchen keine eigene Änderung.
 
@@ -87,10 +87,10 @@ class Plugin:
         cls._api_class=api_class
 
     @classmethod
-    def create_api(cls, context, plugin_context, module_name):
+    def create_api(cls, context, proxy, plugin_context, module_name):
         if cls._api_class==None:
             raise Exception("plugin api not registered, call Plugin.register_api(PluginApi)")
-        return cls._api_class(context, plugin_context, module_name)
+        return cls._api_class(context, proxy, plugin_context, module_name)
 ```
 
 Jeder Einstiegspunkt, der Plugins ausführt, registriert die Klasse direkt nach `AppInfo.init()` und vor dem ersten Plugin (`$app_start`):
@@ -116,7 +116,7 @@ Das gilt für `restapi.py`, `timerservice.py`, `msgservice.py`, die Skripte in `
 
 ### 5.1 Aufbau
 
-Klasse `PluginApi` in `services/plugin_api.py`. Eine Instanz gilt für genau einen Plugin-Lauf. Sie hält den echten `Context`, den `plugin_context` und den Modulnamen des Plugins. Den echten `Context` gibt sie nicht heraus.
+Klasse `PluginApi` in `services/plugin_api.py`. Eine Instanz gilt für genau einen Plugin-Lauf. Sie hält den echten `Context`, den Context-Proxy des Laufs, den `plugin_context` und den Modulnamen des Plugins. Den echten `Context` gibt sie nicht heraus, den Proxy als `api.context`.
 
 Die Funktionen sind nach Bereichen gruppiert, jeder Bereich ist ein Attribut: `api.db`, `api.setting`, `api.log` usw. Alle Bereiche reichen intern den echten `Context` weiter. Plugins übergeben nirgends einen Context.
 
@@ -179,7 +179,7 @@ Ohne `username` gilt der angemeldete Benutzer des Plugin-Laufs.
 | `api.action.call(name, input, required=True)` → `output` | `Plugin(context, name, "execute").execute('before', {"input": input, "output": {}})`, künftig `Plugin.execute_action(...)` (siehe 5.5) |
 
 - `call` führt erst die `before`- und dann die `after`-Plugins der Aktion aus (siehe 5.5).
-- Ist keine Aktion registriert und `required=True`, löst `call` eine Exception aus. Mit `required=False` gibt es `None` zurück. Damit entfällt die Prüfung, die heute jeder Aufrufer selbst schreibt (siehe [plugins.md](plugins.md), „Andere Plugins aufrufen“).
+- Ist keine Aktion registriert und `required=True`, löst `call` `ActionNotRegistered` aus (`api.errors.ActionNotRegistered`, siehe 5.5). Mit `required=False` gibt es `None` zurück. Damit entfällt die Prüfung, die heute jeder Aufrufer selbst schreibt (siehe [plugins.md](plugins.md), „Andere Plugins aufrufen“).
 - Direkte Aufrufe wie `plugins.iot_action_shelly_mqtt.execute(context, plugin_context, params)`, die es in Lösungen gibt, werden durch `api.action.call` ersetzt (siehe 8.2).
 
 **`api.process`: Status des Plugin-Laufs**
@@ -281,7 +281,7 @@ Die Instanz-ID (`AppInfo.get_current_config("instance", "id", "_")`). Einen allg
 
 **`api.errors`: Exceptions**
 
-`api.errors.NotAllowed` (`RestApiNotAllowed`) und die übrigen Exceptions aus `core/exceptions.py`, die Plugins auslösen oder abfangen. Neu dazu kommen `api.errors.BadRequest` und `api.errors.NotFound` (in `core/exceptions.py` als `RestApiBadRequest` und `RestApiNotFound`). Hinter einem Endpunkt bestimmen diese Exceptions den HTTP-Status (siehe 8.6).
+`api.errors.NotAllowed` (`RestApiNotAllowed`) und die übrigen Exceptions aus `core/exceptions.py`, die Plugins auslösen oder abfangen. Neu dazu kommen `api.errors.BadRequest`, `api.errors.NotFound` und `api.errors.ActionNotRegistered` (in `core/exceptions.py` als `RestApiBadRequest`, `RestApiNotFound` und `ActionNotRegistered`). Hinter einem Endpunkt bestimmen diese Exceptions den HTTP-Status (siehe 8.6).
 
 **`api.context`**
 
@@ -337,7 +337,7 @@ Damit die Wege nicht auseinanderlaufen, liegt der Ablauf an einer Stelle in `cor
 def execute_action(context, action, input):
     handler=Plugin(context, action, "execute")
     if not handler.has_plugins():
-        raise RestApiNotFound(f"action {action} not registered")
+        raise ActionNotRegistered(action)
 
     params={"input": input, "output": {}}
     cancelled=handler.execute('before', params)
@@ -347,8 +347,11 @@ def execute_action(context, action, input):
     return params['output']
 ```
 
-- **Wer es nutzt:** `POST /v1.0/action/<action>` (`api/action/__init__.py`), `ActionEndpoint` (8.6) und `api.action.call` (5.2). `api.action.call` mit `required=False` fängt `RestApiNotFound` ab und gibt `None` zurück.
-- **Registriert** ist eine Aktion, wenn es mindestens einen `before`- oder `after`-Eintrag gibt (`Plugin.has_plugins()`). Sonst `RestApiNotFound`, hinter einem Endpunkt 404.
+- **Wer es nutzt:** `POST /v1.0/action/<action>` (`api/action/__init__.py`), `ActionEndpoint` (8.6) und `api.action.call` (5.2).
+- **Registriert** ist eine Aktion, wenn es mindestens einen `before`- oder `after`-Eintrag gibt (`Plugin.has_plugins()`). Sonst löst `execute_action` `ActionNotRegistered` aus. Die Exception trägt den Namen der Aktion (`err.action`).
+- **Eigene Exception statt `RestApiNotFound`:** `RestApiNotFound` (`api.errors.NotFound`) lösen Plugins selbst aus, z. B. „Gerät nicht gefunden“. Mit derselben Klasse ließe sich eine fehlende Aktion davon nicht unterscheiden.
+- **404 nur für die eigene Aktion:** `ActionEndpoint` und `/v1.0/action/<action>` antworten mit 404, wenn `ActionNotRegistered` für ihre eigene Aktion kommt (`err.action==action`). Kommt sie für eine andere Aktion, hat eine Aktion intern über `api.action.call` eine fehlende Aktion aufgerufen. Das ist ein Fehler der Installation, kein unbekannter Pfad, und ergibt 500. Der Vergleich über den Namen reicht: Läuft die eigene Aktion, ist sie registriert, sie kann also nicht selbst die fehlende sein.
+- **`required=False`:** `api.action.call` fängt `ActionNotRegistered` nur für die aufgerufene Aktion ab (`err.action==name`) und gibt `None` zurück. Fehlt eine Aktion weiter unten in der Kette, geht die Exception weiter.
 - **`after` entfällt** wie bei Tabellenänderungen (siehe [plugins.md](plugins.md)), wenn ein `before`-Plugin `cancel` setzt oder eine Exception weitergibt (`raise_exception: True`). Eine Exception, die der Wrapper abfängt (`raise_exception: False`), hält `after` nicht auf.
 - **Asynchrone Plugins** (`run_async=1`) laufen wie bisher in einem eigenen Thread. Sie können `output` nicht mehr beeinflussen und `after` nicht verhindern.
 - **Vor der Umstellung** prüfen, ob es in den Instanzen schon `after`-Einträge für Aktionen gibt. Sie liefen bisher nie und laufen danach bei jedem Aufruf.
@@ -359,14 +362,14 @@ def execute_action(context, action, input):
 
 Committet wird nicht nur die Arbeit des Plugins, sondern alles, was auf derselben Verbindung bisher geschrieben wurde:
 
-**Heutiger Stand:** Die Tabelle beschreibt die Folgen für den Fall, dass die Transaktion des Requests bis zum Plugin offen ist. Das ist erst so, wenn Issue #169 gelöst ist. Heute committet `ProcessTools.create_process` die Verbindung vor jedem Plugin-Lauf (siehe 5.2, `api.process`). Was der Request vor dem Plugin geschrieben hat, ist dann schon committet, auch ohne `api.db.commit()`. Die Regeln unten gelten trotzdem schon jetzt, damit Plugins nach #169 nicht angepasst werden müssen.
-
 | Lauf | Was `api.db.commit()` committet | Risiko |
 |---|---|---|
 | Asynchrones Plugin (`run_async=1`, auch über die Warteschlange) | Nur die Arbeit dieses Plugins. Es hat einen eigenen System-Context. | Gering. Der übliche Fall für Zwischen-Commits bei langen Importen. |
 | Synchrones `before`-Plugin einer Tabellenänderung | Alles, was der Request vor dem Plugin geschrieben hat. Die auslösende Anweisung läuft erst danach. | Schlägt die Anweisung fehl oder setzt ein späteres Plugin `cancel`, bleibt der bereits committete Teil stehen. |
 | Synchrones `after`-Plugin einer Tabellenänderung | Die auslösende Anweisung und alles davor. | Scheitert der Request danach noch, lässt sich nichts mehr zurückrollen. |
 | Synchrone Aktion (`/v1.0/action`, Endpunkt, `api.action.call`) | Alles im Request des Aufrufers, bei `api.action.call` auch die bisherige Arbeit des aufrufenden Plugins. | Der Aufrufer weiß nicht, dass die aufgerufene Aktion committet. |
+
+**Heutiger Stand:** Die Tabelle beschreibt die Folgen für den Fall, dass die Transaktion des Requests bis zum Plugin offen ist. Das ist erst so, wenn Issue #169 gelöst ist. Heute committet `ProcessTools.create_process` die Verbindung vor jedem Plugin-Lauf (siehe 5.2, `api.process`). Was der Request vor dem Plugin geschrieben hat, ist dann schon committet, auch ohne `api.db.commit()`. Die Regeln unten gelten trotzdem schon jetzt, damit Plugins nach #169 nicht angepasst werden müssen.
 
 Regeln für die Dokumentation in [plugins.md](plugins.md):
 
@@ -383,7 +386,7 @@ Plugins der neuen Form bekommen statt des echten `Context` einen `ContextProxy`.
 
 ### 6.2 Ort
 
-`core/context.py`, Klasse `ContextProxy`. Der Proxy braucht nur den `Context`, also gehört er nach `core/`. `core/plugin.py` erzeugt ihn, die Fassade gibt denselben Proxy als `api.context` heraus.
+`core/context.py`, Klasse `ContextProxy`. Der Proxy braucht nur den `Context`, also gehört er nach `core/`. Der Wrapper in `core/plugin.py` erzeugt ihn einmal je Lauf und übergibt ihn an `Plugin.create_api()` (siehe 4.3). Die Fassade gibt denselben Proxy als `api.context` heraus, sie erzeugt keinen eigenen.
 
 ### 6.3 Methoden
 
@@ -400,11 +403,13 @@ Die Grundlage sind die Methoden, die Plugins heute am `context` aufrufen (`get_u
 ### 6.4 Verhalten
 
 - **Positivliste:** Der Proxy definiert die erlaubten Methoden ausdrücklich. Er leitet nicht per `__getattr__` alles weiter. Neue Methoden am `Context` sind damit für Plugins erst sichtbar, wenn sie bewusst in den Proxy aufgenommen werden.
-- **Klare Meldung:** Der Zugriff auf eine der gesperrten Methoden aus 6.3 (rechte Spalte) löst `RestApiNotAllowed` aus, mit Hinweis auf die Fassade, z. B. `get_connection() is not available in plugins, use api.db` oder `commit() is not available in plugins, use api.db.commit()`. Das trifft auch Plugins der neuen Form, die den Proxy an eine `core`-Funktion weitergeben (z. B. `FetchXmlParser(xml, context)` oder `entity.insert(context)`). Diese Funktionen rufen intern `get_connection()` auf. Der richtige Weg ist dann `api.db`.
+- **Klare Meldung:** Der Zugriff auf eine der gesperrten Methoden aus 6.3 (rechte Spalte) löst `PluginApiMisuse` aus (neu in `core/exceptions.py`), mit Hinweis auf die Fassade, z. B. `get_connection() is not available in plugins, use api.db` oder `commit() is not available in plugins, use api.db.commit()`. Das trifft auch Plugins der neuen Form, die den Proxy an eine `core`-Funktion weitergeben (z. B. `FetchXmlParser(xml, context)` oder `entity.insert(context)`). Diese Funktionen rufen intern `get_connection()` auf. Der richtige Weg ist dann `api.db`.
+- **Programmierfehler, kein Rechteproblem:** `PluginApiMisuse` ist bewusst nicht `RestApiNotAllowed`. Hinter einem Endpunkt würde `NotAllowed` zu 403 mit dem Text der Exception, obwohl der Fehler im Plugin liegt. `PluginApiMisuse` ergibt 500 (siehe 8.6) und steht nicht in `api.errors`, denn Plugins lösen sie weder aus noch fangen sie sie ab.
 - **Unbekannte Namen:** Jeder andere Name, der weder erlaubt noch gesperrt ist, löst den normalen `AttributeError` aus. So funktionieren `hasattr(context, name)` und `getattr(context, name, default)` wie erwartet, auch in Bibliotheken wie `copy`, Jinja oder Debuggern, die Attribute auf diese Weise abfragen.
 - **Eigenes `__repr__`/`__str__`:** Der Proxy zeigt sich als `<ContextProxy user=<username> session=<session_id>>` und gibt dabei nichts vom echten `Context` preis.
 - **Kein Weg zurück:** Der Proxy hat keine öffentliche Methode oder Eigenschaft, die den echten `Context` liefert. Die Fassade bekommt den echten `Context` von `core/plugin.py` direkt, nicht über den Proxy.
 - **Kein eigener Zustand:** Der Proxy hält nur die Referenz auf den `Context`. `set_userdata` schreibt in den echten `Context`, damit Daten wie bisher zwischen Plugins desselben Requests geteilt werden.
+- **Reservierte Schlüssel:** Schlüssel in den Userdata, die mit `$` beginnen, gehören dem Core (z. B. `$request_files`, siehe 5.2). Plugins lesen und schreiben sie nicht über `get_userdata`/`set_userdata`, sondern über die Fassade (`api.request.files()`). Das ist eine Konvention, der Proxy prüft sie nicht.
 
 ## 7. Schichten
 
@@ -431,7 +436,7 @@ def execute(context, plugin_context, params, api):
     exec(code, globals, locals)
 ```
 
-- **Bruch:** Inline-Code, der `context` an `core`- oder `services`-Funktionen weitergibt (z. B. `FetchXmlParser(xml, context)` und `DatabaseServices.exec(..., context)`), läuft danach nicht mehr und muss auf `api` umgestellt werden (`api.db.fetchxml(xml, ...)`). Der Proxy meldet das mit `RestApiNotAllowed` und dem Hinweis auf `api.db` (siehe 6.4).
+- **Bruch:** Inline-Code, der `context` an `core`- oder `services`-Funktionen weitergibt (z. B. `FetchXmlParser(xml, context)` und `DatabaseServices.exec(..., context)`), läuft danach nicht mehr und muss auf `api` umgestellt werden (`api.db.fetchxml(xml, ...)`). Der Proxy meldet das mit `PluginApiMisuse` und dem Hinweis auf `api.db` (siehe 6.4).
 - **Vor der Umstellung** in jeder Instanz die Einträge in `api_event_handler` mit gefülltem `inline_code` ansehen und anpassen. Inline-Code steht nur in der Datenbank, der Architekturtest sieht ihn nicht.
 - **Keine Ausnahme mehr:** `api_exec_inline_code` ist ein normales Plugin der neuen Form. R5 gilt auch für das Modul selbst.
 
@@ -552,10 +557,10 @@ Bei einem Request:
 
   Bei 400 wird die Aktion nicht aufgerufen.
 - **Dateien:** Hochgeladene Dateien (`multipart/form-data`) kommen nicht nach `input`, denn `params` wird bei jedem Plugin-Lauf als JSON in `api_process_log` gespeichert. Die Aktion liest sie mit `api.request.files()` (siehe 5.2). Die übrigen Formularfelder desselben Uploads stehen in `input`.
-- **Aufruf:** wie `POST /v1.0/action/<action>` über `Plugin.execute_action(context, action, input)`, also erst `before`, dann `after` (siehe 5.5). Ist für die Aktion kein Plugin registriert, antwortet der Endpunkt mit 404.
+- **Aufruf:** wie `POST /v1.0/action/<action>` über `Plugin.execute_action(context, action, input)`, also erst `before`, dann `after` (siehe 5.5). Ist für die Aktion kein Plugin registriert, antwortet der Endpunkt mit 404. Fehlt eine Aktion, die diese Aktion über `api.action.call` aufruft, antwortet er mit 500 (siehe 5.5).
 - **Gleiches Verhalten in `/v1.0/action/<action>`:** Der vorhandene Action-Endpunkt (`api/action/__init__.py`) antwortet heute auch ohne registriertes Plugin mit 200 und leerem `output`. Er wird ebenfalls auf `Plugin.execute_action` und damit auf 404 und den Ablauf `before`/`after` umgestellt. Dabei darf das `except Exception` dort die `HTTPException` aus `abort()` nicht abfangen, sonst wird aus 404 (und aus dem heutigen 400 bei fehlendem JSON) ein 500.
 - **Antwort:** `params['output']` als JSON mit Status 200.
-- **Fehler:** `api.errors.BadRequest` → 400, `api.errors.NotAllowed` → 403, `api.errors.NotFound` → 404, jede andere Exception → 500. Bei 400, 403 und 404 geht der Text der Exception an den Client, bei 500 nur eine allgemeine Meldung. Die Details stehen im Log und in `api_process_log` (siehe [plugins.md](plugins.md), „Eigene Endpunkte“).
+- **Fehler:** `api.errors.BadRequest` → 400, `api.errors.NotAllowed` → 403, `api.errors.NotFound` → 404, `ActionNotRegistered` für die eigene Aktion → 404 (siehe 5.5), jede andere Exception → 500, ausdrücklich auch `ActionNotRegistered` für eine andere Aktion und `PluginApiMisuse` (siehe 6.4). Bei 400, 403 und 404 geht der Text der Exception an den Client, bei 500 nur eine allgemeine Meldung. Die Details stehen im Log und in `api_process_log` (siehe [plugins.md](plugins.md), „Eigene Endpunkte“).
 - **`raise_exception: True`:** Eine Aktion hinter einem Endpunkt muss Fehler weitergeben. Sonst fängt der Wrapper die Exception ab, und der Client bekommt 200 mit leerem `output`. `api.endpoint.register` warnt beim Registrieren im Log, wenn eines der synchronen Plugins der Aktion (`before` oder `after`, `run_async=0`) `raise_exception` nicht auf `True` setzt. Asynchrone Plugins zählen nicht, sie können die Antwort ohnehin nicht beeinflussen. Ist für die Aktion beim Registrieren noch kein Plugin eingetragen, gibt es keine Warnung: Der Endpunkt antwortet dann mit 404, bis eines eingetragen ist.
 
 **Folgen:**
@@ -595,8 +600,8 @@ Braucht ein Endpunkt wirklich die volle Kontrolle über Flask, gehört er nicht 
 **Ohne Datenbank** (`test/test_plugin_api_unit.py`):
 
 - Erkennung der Form: drei Parameter → alt; vier Parameter, `*args` → neu; `execute(context, plugin_context, params, api=None)` → neu; fünf Parameter, der fünfte mit Vorgabewert → neu; fünf Pflichtparameter → alt (der Aufruf scheitert mit `TypeError`).
-- `ContextProxy`: Erlaubte Methoden reichen an eine Attrappe des `Context` weiter. Alle gesperrten Methoden aus 6.3, z. B. `get_connection()`, `commit()` und `close()`, lösen `RestApiNotAllowed` aus. Ein unbekannter Name löst `AttributeError` aus, `hasattr` liefert dafür `False` und `getattr(..., default)` den Vorgabewert. `repr()` und `str()` zeigen Benutzer und Session, nicht den echten `Context`. Es gibt kein Attribut, das den echten `Context` liefert.
-- `Plugin.create_api()` ohne Registrierung löst die Exception aus 4.4 aus, mit Registrierung entsteht bei jedem Aufruf ein neues Objekt.
+- `ContextProxy`: Erlaubte Methoden reichen an eine Attrappe des `Context` weiter. Alle gesperrten Methoden aus 6.3, z. B. `get_connection()`, `commit()` und `close()`, lösen `PluginApiMisuse` aus, nicht `RestApiNotAllowed`. Ein unbekannter Name löst `AttributeError` aus, `hasattr` liefert dafür `False` und `getattr(..., default)` den Vorgabewert. `repr()` und `str()` zeigen Benutzer und Session, nicht den echten `Context`. Es gibt kein Attribut, das den echten `Context` liefert.
+- `Plugin.create_api()` ohne Registrierung löst die Exception aus 4.4 aus, mit Registrierung entsteht bei jedem Aufruf ein neues Objekt. Das Objekt bekommt den echten `Context` und den übergebenen Proxy.
 
 **Mit Datenbank** (`test/test_plugin_api.py`, Plugins als Module in `/tmp` wie in `integrationtest.sh`):
 
@@ -620,7 +625,7 @@ Jede Zeile ist mindestens ein Test. „Unit“ steht für `test/test_plugin_api_
 | `api.log` | Logger trägt den Modulnamen des Plugins | – |
 | `api.meta.*` | Weiterreichen aller Parameter | Metadaten einer bekannten Tabelle; unbekannte Tabelle → Fehler wie bei `read_table_meta` |
 | `api.permission.*` | ohne `username` gilt der angemeldete Benutzer | Admin und Nicht-Admin (wie `test_plugin_api_mcp_schema`) |
-| `api.action.call` | – | Rückgabe von `output`; fehlende Aktion mit `required=True` → Exception, mit `required=False` → `None`; Exception der Aktion mit `raise_exception: True` kommt beim Aufrufer an; aufgerufene Aktion der alten und der neuen Form; `after` läuft nach `before` und sieht dessen `output`; `after` entfällt nach `cancel` und nach weitergegebener Exception; Aktion nur mit `after`-Eintrag läuft |
+| `api.action.call` | – | Rückgabe von `output`; fehlende Aktion mit `required=True` → `ActionNotRegistered` mit `err.action`, mit `required=False` → `None`; fehlt eine Aktion weiter unten in der Kette, gibt auch `required=False` die Exception weiter; `api.errors.NotFound` aus der aufgerufenen Aktion kommt unverändert beim Aufrufer an; Exception der Aktion mit `raise_exception: True` kommt beim Aufrufer an; aufgerufene Aktion der alten und der neuen Form; `after` läuft nach `before` und sieht dessen `output`; `after` entfällt nach `cancel` und nach weitergegebener Exception; Aktion nur mit `after`-Eintrag läuft |
 | `api.db.commit` | ruft `commit()` am echten Context auf, nicht am Proxy | eingefügter Datensatz ist nach `commit()` über eine zweite Verbindung sichtbar, vorher nicht; im synchronen und im asynchronen Plugin. Die Testtabelle hat keine registrierten Plugins, sonst committet `ProcessTools.create_process` schon vorher (siehe 5.6) |
 | `api.process.set_status_info`, `cancel` | `cancel()` setzt `plugin_context['cancel']` | Statustext in `api_process_log`, über eine zweite Verbindung sofort lesbar; ein vorher im selben Plugin-Lauf eingefügter, noch nicht committeter Datensatz ist danach über eine zweite Verbindung nicht sichtbar; `cancel()` in einem synchronen `before`-Plugin verwirft ein `insert` |
 | `api.file.*` | Weiterreichen an `File` | Datei anlegen, prüfen, lesen, ändern, danach löschen |
@@ -647,6 +652,8 @@ Zwei Tests ohne Datenbank sichern, dass die Fassade nicht still wächst oder sic
 - `output` kommt als JSON mit 200 zurück.
 - `BadRequest`, `NotAllowed`, `NotFound` und eine andere Exception ergeben 400, 403, 404 und 500, bei 500 ohne Details.
 - Eine Aktion ohne registriertes Plugin ergibt 404, über `api.endpoint.register` und über `POST /v1.0/action/<action>`.
+- Ruft die Aktion hinter dem Endpunkt mit `api.action.call` eine nicht registrierte Aktion auf, ergibt das 500 ohne Details, nicht 404. Löst die aufgerufene Aktion `api.errors.NotFound` aus, ergibt das 404.
+- Ein Plugin, das `context.get_connection()` am Proxy aufruft, ergibt 500 ohne Details, nicht 403.
 - `POST /v1.0/action/<action>` ohne JSON-Body ergibt weiterhin 400, nicht 500.
 - `POST /v1.0/action/<action>` führt `before` und danach `after` aus, `output` enthält die Werte beider.
 - Eine Aktion mit einem synchronen Plugin ohne `raise_exception: True` erzeugt beim Registrieren eine Warnung im Log. Ein asynchrones Plugin ohne `raise_exception` und eine Aktion ohne eingetragenes Plugin erzeugen keine.
