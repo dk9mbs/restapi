@@ -557,7 +557,7 @@ Bei einem Request:
 
   Bei 400 wird die Aktion nicht aufgerufen.
 - **Dateien:** Hochgeladene Dateien (`multipart/form-data`) kommen nicht nach `input`, denn `params` wird bei jedem Plugin-Lauf als JSON in `api_process_log` gespeichert. Die Aktion liest sie mit `api.request.files()` (siehe 5.2). Die übrigen Formularfelder desselben Uploads stehen in `input`.
-- **Aufruf:** wie `POST /v1.0/action/<action>` über `Plugin.execute_action(context, action, input)`, also erst `before`, dann `after` (siehe 5.5). Ist für die Aktion kein Plugin registriert, antwortet der Endpunkt mit 404. Fehlt eine Aktion, die diese Aktion über `api.action.call` aufruft, antwortet er mit 500 (siehe 5.5).
+- **Aufruf:** wie `POST /v1.0/action/<action>` über `Plugin.execute_action(context, action, input)`, also erst `before`, dann `after` (siehe 5.5). Ist für die Aktion kein Plugin registriert, antwortet der Endpunkt mit 404. Fehlt eine Aktion, die von dieser Aktion über `api.action.call` aufgerufen wird, antwortet er mit 500 (siehe 5.5).
 - **Gleiches Verhalten in `/v1.0/action/<action>`:** Der vorhandene Action-Endpunkt (`api/action/__init__.py`) antwortet heute auch ohne registriertes Plugin mit 200 und leerem `output`. Er wird ebenfalls auf `Plugin.execute_action` und damit auf 404 und den Ablauf `before`/`after` umgestellt. Dabei darf das `except Exception` dort die `HTTPException` aus `abort()` nicht abfangen, sonst wird aus 404 (und aus dem heutigen 400 bei fehlendem JSON) ein 500.
 - **Antwort:** `params['output']` als JSON mit Status 200.
 - **Fehler:** `api.errors.BadRequest` → 400, `api.errors.NotAllowed` → 403, `api.errors.NotFound` → 404, `ActionNotRegistered` für die eigene Aktion → 404 (siehe 5.5), jede andere Exception → 500, ausdrücklich auch `ActionNotRegistered` für eine andere Aktion und `PluginApiMisuse` (siehe 6.4). Bei 400, 403 und 404 geht der Text der Exception an den Client, bei 500 nur eine allgemeine Meldung. Die Details stehen im Log und in `api_process_log` (siehe [plugins.md](plugins.md), „Eigene Endpunkte“).
@@ -643,6 +643,16 @@ Zwei Tests ohne Datenbank sichern, dass die Fassade nicht still wächst oder sic
 
 - **Schnittstellentest:** Der Test liest mit `inspect` alle öffentlichen Bereiche und Funktionen von `PluginApi` samt Parametern und vergleicht sie mit einer festen Liste im Test (`EXPECTED_API`). Jede Abweichung (neue, entfernte oder geänderte Funktion, geänderter Parameter oder Vorgabewert) lässt ihn fehlschlagen. Wer die Liste anpasst, ändert bewusst die öffentliche Schnittstelle und passt 5.2 an. Entfernen oder Umbenennen bricht Plugins in Lösungen und braucht eine eigene Entscheidung.
 - **Vollständigkeitstest:** Für jede Funktion in `EXPECTED_API` muss es in `test/test_plugin_api_unit.py` oder `test/test_plugin_api.py` eine Testmethode mit dem Namen `test_<bereich>_<funktion>` geben (z. B. `test_db_fetchxml`, `test_setting_get_value`). Der Test prüft das über die Testklassen (`unittest.TestLoader().getTestCaseNames`). Eine neue Funktion ohne Test lässt ihn fehlschlagen.
+
+Nicht jeder Bereich besteht aus Funktionen. Für diese gilt in `EXPECTED_API` und im Vollständigkeitstest:
+
+| Bereich | In `EXPECTED_API` | Testmethode |
+|---|---|---|
+| `api.log` (ein `logging.Logger`) | nur `debug`, `info`, `warning`, `error`, `exception`. Die übrigen Methoden des Loggers (`addHandler`, `setLevel` usw.) gehören nicht zur Schnittstelle und werden nicht verglichen | `test_log` |
+| `api.errors` | die Namen der Exception-Klassen | `test_errors` |
+| `api.instance_id` | Attribut ohne Parameter | `test_instance_id` |
+| `api.context` | Attribut ohne Parameter | `test_context` |
+| `api.json.serial` | Funktion wie die übrigen in `api.json` | `test_json_serial` |
 
 ### 9.5 Endpunkte
 
