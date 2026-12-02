@@ -107,6 +107,7 @@ Das gilt für `restapi.py`, `timerservice.py`, `msgservice.py`, die Skripte in `
 - **Klasse, kein Objekt:** Registriert wird die Klasse `PluginApi`, nicht ein fertiges Objekt. Ein `api`-Objekt gehört zu genau einem Plugin-Lauf: zu dessen `Context` (Benutzer, Rechte, Transaktion), `plugin_context` und Modulnamen. Ein beim Start erzeugtes Objekt hätte keinen Context und würde zwischen Requests und Threads geteilt. Die Wrapper erzeugen deshalb mit `Plugin.create_api(...)` für jeden Lauf ein neues Objekt (siehe 4.3).
 - **Name:** `register_api` statt `register`, weil „Plugin registrieren“ in der restapi schon den Eintrag in `api_event_handler` meint.
 - **Kein Zustand im Betrieb:** `_api_class` wird einmal beim Start gesetzt und danach nur gelesen. Das ist Konfiguration, kein veränderlicher Zustand.
+- **Kein Nachladen:** `core/plugin.py` lädt die Fassade bei fehlender Registrierung nicht selbst nach (etwa mit `importlib.import_module("services.plugin_api")`). Das wäre robuster gegen einen vergessenen Einstiegspunkt, würde aber die Schichtung `core` → `services` auf eine Weise umgehen, die der Architekturtest nicht sieht.
 - **Fehlende Registrierung:** Ist keine Klasse registriert und ein Plugin hat die neue Form, schlägt nur dieses Plugin fehl, mit der Meldung aus `create_api` und `status_id=20`. Plugins der alten Form sind nicht betroffen.
 
 ## 5. Die Fassade `api`
@@ -284,7 +285,7 @@ Derselbe Context-Proxy, den das Plugin als ersten Parameter bekommt (siehe 6). P
 
 ### 5.3 Nicht in der Fassade
 
-- `XmlReader` und `get_file_content` (je 2 Verwendungen in Lösungen): Die Aufrufer werden bei der Umstellung angesehen. Erst danach wird entschieden, ob die Fassade dafür etwas braucht (offene Frage 12.3).
+- `XmlReader` und `get_file_content` (je 2 Verwendungen in Lösungen): Die Aufrufer werden bei der Umstellung angesehen. Erst danach wird entschieden, ob die Fassade dafür etwas braucht (offene Frage 12.1).
 - Alles, was es heute für Plugins nicht gibt. Die Fassade wächst nur bei Bedarf, damit sie kein Durchreicher für ganz `core/` und `services/` wird.
 
 ### 5.4 Beispiel
@@ -414,7 +415,19 @@ Die Reihenfolge `core → services → shared → plugins/api/ui` aus [architect
 
 ### 8.1 Inline-Code (`api_exec_inline_code`)
 
-`api_exec_inline_code` stellt dem Inline-Code zusätzlich die Variable `api` bereit. Damit vorhandener Inline-Code in `api_event_handler.inline_code` weiterläuft, bekommt er weiterhin den echten `Context` als `context`. Deshalb bleibt `api_exec_inline_code` bei der alten Form mit drei Argumenten und erzeugt die Fassade selbst mit `PluginApi(context, plugin_context, ...)`, was für ein Plugin erlaubt ist (`plugins` → `services`). Es ist damit die einzige Ausnahme von Stufe 2 (siehe 10). R5 betrifft es nicht, denn R5 gilt nur für Plugins der neuen Form. Ob `context` im Inline-Code später auf den Proxy umgestellt wird, ist offene Frage 12.2.
+`api_exec_inline_code` wird in Stufe 2 wie die anderen Plugins auf die neue Form umgestellt. Der Inline-Code bekommt dann `context` als Context-Proxy und zusätzlich die Variable `api`, also dasselbe wie ein Plugin der neuen Form:
+
+```python
+def execute(context, plugin_context, params, api):
+    code=plugin_context['inline_code']
+    globals={'params': params}
+    locals={'context': context, 'plugin_context': plugin_context, 'api': api, ...}
+    exec(code, globals, locals)
+```
+
+- **Bruch:** Inline-Code, der `context` an `core`- oder `services`-Funktionen weitergibt (z. B. `FetchXmlParser(xml, context)` und `DatabaseServices.exec(..., context)`), läuft danach nicht mehr und muss auf `api` umgestellt werden (`api.db.fetchxml(xml, ...)`). Der Proxy meldet das mit `RestApiNotAllowed` und dem Hinweis auf `api.db` (siehe 6.4).
+- **Vor der Umstellung** in jeder Instanz die Einträge in `api_event_handler` mit gefülltem `inline_code` ansehen und anpassen. Inline-Code steht nur in der Datenbank, der Architekturtest sieht ihn nicht.
+- **Keine Ausnahme mehr:** `api_exec_inline_code` ist ein normales Plugin der neuen Form. R5 gilt auch für das Modul selbst.
 
 ### 8.2 Plugins, die `execute()` eines anderen Plugins direkt aufrufen
 
@@ -512,7 +525,7 @@ Plugins schreiben keine `flask_restx.Resource`-Klassen mehr. **Ein Endpunkt ist 
 
 | Bisher mit `Resource`-Klasse | Mit `api.endpoint.register` |
 |---|---|
-| Antworten, die kein JSON sind (Text, Datei-Download, Streaming, HTML) | Nicht vorgesehen. Heute braucht das keiner der vorhandenen Endpunkte (`iot_endpoint_device` antwortet mit `"OK"`). Kommt ein Fall, wird `ActionEndpoint` gezielt erweitert (offene Frage 12.4). |
+| Antworten, die kein JSON sind (Text, Datei-Download, Streaming, HTML) | Nicht vorgesehen. Heute braucht das keiner der vorhandenen Endpunkte (`iot_endpoint_device` antwortet mit `"OK"`). Kommt ein Fall, wird `ActionEndpoint` gezielt erweitert (offene Frage 12.2). |
 | Eigene HTTP-Header pro Antwort | Wie oben. Die global konfigurierten Header aus `api_http_header` gelten weiter. |
 | Swagger-Doku mit `@api.doc(parser=...)` | Nur eine allgemeine Beschreibung. Parameter könnten später wie bei `api_mcp_tool` als JSON Schema hinterlegt werden. |
 | Mehrere HTTP-Methoden in einer Klasse (`get`, `post`, `delete`) | Dieselbe URL einmal je Methode registrieren, mit derselben oder verschiedenen Aktionen. |
@@ -609,14 +622,14 @@ Alle bestehenden Tests laufen unverändert weiter. Das ist zugleich der Nachweis
 ## 10. Einführung in Stufen
 
 1. **Core:** `ContextProxy`, Erkennung der Form, `register_api()` und `create_api()` in `core/plugin.py`, `services/plugin_api.py`, `Plugin.register_api(PluginApi)` in den Einstiegspunkten, `Plugin.execute_action` (5.5) mit `before`/`after` und 404 in `/v1.0/action/<action>` (8.6), Statustext mit eigener Verbindung (5.2, `api.process`), Tests aus 9.2 bis 9.5 einschließlich Schnittstellen- und Vollständigkeitstest. Es muss kein Plugin geändert werden.
-2. **Eigene Plugins:** die Plugins dieses Repositorys auf die neue Form umstellen. Dazu `api_exec_inline_code` nach 8.1.
+2. **Eigene Plugins:** die Plugins dieses Repositorys auf die neue Form umstellen, einschließlich `api_exec_inline_code` (8.1). Vorher den Inline-Code in `api_event_handler` jeder Instanz prüfen und auf `api` umstellen.
 3. **Neue Regeln R5 und R6 im Architekturtest** (siehe 8.5): Ein Plugin der neuen Form importiert nichts aus `core` oder `services` (R5). Kein Modul importiert ein Plugin mit `execute()` (R6). Für Lösungen warnt `tools/solution.py` wie bei R3 und R4.
 4. **Lösungen:** IoTSensorNet, tuxlog, restapi.bank umstellen, zuerst die direkten `execute()`-Aufrufe (8.2), dann die Hilfsmodule (8.3). Die `Resource`-Endpunkte werden zu Aktionen mit `api.endpoint.register` (8.6).
 5. **R1 verschärfen:** Wenn alle Plugins und Hilfsmodule umgestellt sind, dürfen Plugins nur noch `shared` und `plugins` importieren (das Folgethema in [architecture-test.md](architecture-test.md), Abschnitt 9). Erst ab dann ist die Form mit drei Argumenten veraltet. Entfernt wird sie nicht ohne eigene Entscheidung.
 
 ## 11. Dokumentation
 
-- [plugins.md](plugins.md): Aufbau mit vier Argumenten als Standard, die Regel „kein eigener Commit“ ersetzt durch einen Abschnitt zu `api.db.commit()` mit Tabelle und Regeln aus 5.6, Abschnitt „Eigene Endpunkte“ neu nach 8.6, Abschnitt „Daten lesen und schreiben“ mit `api.db`, „Andere Plugins aufrufen“ mit `api.action.call`, Aktionen mit `before` und `after` (5.5, auch in der Tabelle der Auslöser), Inline-Code mit `api`, Checkliste. Die alte Form bleibt beschrieben, als weiterhin gültig.
+- [plugins.md](plugins.md): Aufbau mit vier Argumenten als Standard, die Regel „kein eigener Commit“ ersetzt durch einen Abschnitt zu `api.db.commit()` mit Tabelle und Regeln aus 5.6, Abschnitt „Eigene Endpunkte“ neu nach 8.6, Abschnitt „Daten lesen und schreiben“ mit `api.db`, „Andere Plugins aufrufen“ mit `api.action.call`, Aktionen mit `before` und `after` (5.5, auch in der Tabelle der Auslöser), Inline-Code mit Context-Proxy und `api`, Checkliste. Die alte Form bleibt beschrieben, als weiterhin gültig.
 - [architecture-test.md](architecture-test.md): Begriff Hilfsmodul, R5 und R6 (Stufe 3, siehe 8.5), später die Verschärfung von R1 (Stufe 5).
 - [solutions.md](solutions.md): Hinweis auf die neue Form für Plugins in Lösungen.
 - `CLAUDE.md`: Abschnitt „Plugin/event system“.
@@ -624,8 +637,6 @@ Alle bestehenden Tests laufen unverändert weiter. Das ist zugleich der Nachweis
 
 ## 12. Offene Fragen
 
-1. **Registrierung:** Reicht der Aufruf von `Plugin.register_api(PluginApi)` in den Einstiegspunkten (4.4), oder soll `core/plugin.py` die Fassade bei fehlender Registrierung selbst nachladen (`importlib.import_module("services.plugin_api")`)? Das Nachladen ist robuster gegen vergessene Einstiegspunkte, umgeht aber die Schichtung auf eine Weise, die der Architekturtest nicht sieht. Empfehlung: Registrierung, mit der klaren Fehlermeldung aus 4.4.
-2. **Inline-Code:** Soll `context` im Inline-Code nach Stufe 2 der Proxy werden? Das bricht vorhandenen Inline-Code, der `context` an `core`-Funktionen weitergibt.
-3. **`XmlReader`, `get_file_content`:** in die Fassade aufnehmen oder die zwei Aufrufer anders lösen (5.3)?
-4. **Endpunkte mit anderen Antwortarten:** Wie werden Antworten, die kein JSON sind (Datei-Download, Text, HTML), und eigene Header pro Antwort unterstützt, wenn der erste Fall kommt? Zum Beispiel über einen Bereich `api.response` oder einen reservierten Schlüssel in `output`. Bis dahin nur JSON (8.6).
-5. **`set_session_value` im Proxy:** Heute nutzt kein Plugin diese Methode. Sie fehlt deshalb im Proxy (6.3). Bei Bedarf wird sie aufgenommen.
+1. **`XmlReader`, `get_file_content`:** in die Fassade aufnehmen oder die zwei Aufrufer anders lösen (5.3)?
+2. **Endpunkte mit anderen Antwortarten:** Wie werden Antworten, die kein JSON sind (Datei-Download, Text, HTML), und eigene Header pro Antwort unterstützt, wenn der erste Fall kommt? Zum Beispiel über einen Bereich `api.response` oder einen reservierten Schlüssel in `output`. Bis dahin nur JSON (8.6).
+3. **`set_session_value` im Proxy:** Heute nutzt kein Plugin diese Methode. Sie fehlt deshalb im Proxy (6.3). Bei Bedarf wird sie aufgenommen.
