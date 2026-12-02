@@ -35,7 +35,7 @@ Daraus folgt:
 
 - **Keine Sandbox.** Python verhindert `import core.x` zur Laufzeit nicht. Fassade und Proxy machen den vorgesehenen Weg einfach und den falschen auffällig. Durchgesetzt wird die Regel weiterhin über den Architekturtest und die Warnung in `tools/solution.py`.
 - **ORM-Modelle bleiben in `shared/`.** Plugins importieren sie weiter mit `from shared.model import ...`. Die Fassade liegt in `services/` und darf `shared` nicht importieren (siehe [architecture-test.md](architecture-test.md), 4.2). Sie bekommt die Modellklassen deshalb vom Plugin übergeben.
-- **Eigene Endpunkte** (`flask_restx.Resource` aus `$app_start`-Plugins) laufen nicht über `execute()`. Sie bekommen in dieser Ausbaustufe keine Fassade (siehe offene Frage 12.4).
+- **Eigene Endpunkte** schreiben Plugins nicht mehr als `flask_restx.Resource`-Klassen. Ein Endpunkt ist eine URL, die auf eine Aktion zeigt (siehe 8.6). Wer die volle Kontrolle über Flask braucht, schreibt den Endpunkt im Core unter `api/`.
 - **Keine Änderung an `params` und `plugin_context`.** Beide bleiben, wie sie sind.
 
 ## 4. Aufruf von `execute()`
@@ -212,7 +212,17 @@ Ohne `username` gilt der angemeldete Benutzer des Plugin-Laufs.
 
 | Aufruf | Bisher |
 |---|---|
-| `api.endpoint.register(resource, url, blueprint="solution", methods=None)` | `AppInfo.get_api(blueprint).add_resource(resource, url, methods=...)` |
+| `api.endpoint.register(url, action, methods=['POST'], blueprint="solution")` | `AppInfo.get_api(blueprint).add_resource(<Resource-Klasse>, url, methods=...)` |
+
+Verbindet eine URL mit einer Aktion. Es wird keine `Resource`-Klasse übergeben. Details in 8.6.
+
+**`api.request`: Daten des HTTP-Requests (nur in Aktionen hinter einem Endpunkt)**
+
+| Aufruf | Bisher |
+|---|---|
+| `api.request.files(name='file')` → Liste von Dateien mit `filename`, `content_type` und `read()` | `request.files.getlist('file')` |
+
+Leer, wenn die Aktion nicht über einen Endpunkt aufgerufen wurde (z. B. über `api.action.call`, einen Timer oder MCP). Dateiinhalte stehen bewusst nicht in `params`, siehe 8.6.
 
 **`api.json`: JSON**
 
@@ -228,7 +238,7 @@ Die Instanz-ID (`AppInfo.get_current_config("instance", "id", "_")`). Einen allg
 
 **`api.errors`: Exceptions**
 
-`api.errors.NotAllowed` (`RestApiNotAllowed`) und die übrigen Exceptions aus `core/exceptions.py`, die Plugins auslösen oder abfangen.
+`api.errors.NotAllowed` (`RestApiNotAllowed`) und die übrigen Exceptions aus `core/exceptions.py`, die Plugins auslösen oder abfangen. Neu dazu kommen `api.errors.BadRequest` und `api.errors.NotFound` (in `core/exceptions.py` als `RestApiBadRequest` und `RestApiNotFound`). Hinter einem Endpunkt bestimmen diese Exceptions den HTTP-Status (siehe 8.6).
 
 **`api.context`**
 
@@ -308,8 +318,9 @@ Die Grundlage sind die Methoden, die Plugins heute am `context` aufrufen (`get_u
 | `ContextProxy` | `core/context.py` | core | core |
 | `Plugin.register_api()`, `Plugin.create_api()`, Aufruf mit 3 oder 4 Argumenten | `core/plugin.py` | core | core |
 | `PluginApi` und Bereiche | `services/plugin_api.py` | services | core, services |
+| `ActionEndpoint`: allgemeine `Resource`-Klasse für `api.endpoint.register` (8.6) | `services/action_endpoint.py` | services | core, services |
 
-Die Reihenfolge `core → services → shared → plugins/api/ui` aus [architecture-test.md](architecture-test.md) bleibt unverändert. `PluginApi` importiert nichts aus `shared`.
+Die Reihenfolge `core → services → shared → plugins/api/ui` aus [architecture-test.md](architecture-test.md) bleibt unverändert. `PluginApi` importiert nichts aus `shared`. `ActionEndpoint` liegt nicht in `api/`, weil außer `restapi.py` niemand `api/` importieren darf (R2), die Fassade die Klasse aber zum Registrieren braucht. Flask wird in `services/` schon heute genutzt (`services/httpresponse.py`).
 
 ## 8. Sonderfälle
 
@@ -342,7 +353,7 @@ Heute unterscheidet `tools/architecture.py` in `plugins/` nicht zwischen Plugins
 
 Andere Merkmale scheiden aus:
 
-- **Namenskonvention** (`*_lib_*`): Viel genutzte Hilfsmodule halten sich nicht daran, z. B. `iot_common` (8 Nutzer), `dxcallinfo`, `iot_endpoint_device`, `tuxlog_endpoint_*`.
+- **Namenskonvention** (`*_lib_*`): Viel genutzte Hilfsmodule halten sich nicht daran, z. B. `iot_common` (8 Nutzer) oder `dxcallinfo`.
 - **Eintrag in `api_event_handler`**: Der Architekturtest läuft ohne Datenbank.
 
 **Regeln:**
@@ -359,14 +370,67 @@ Andere Merkmale scheiden aus:
 | Importiertes Plugin | importiert von |
 |---|---|
 | `iot_action_shelly_mqtt`, `iot_action_dk9mbs_mqtt`, `iot_action_gw` | `api_action_set_record_meta`, `iot_action_device_switch` |
-| `iot_action_device_switch` | `iot_endpoint_device`, `iot_app_start` |
+| `iot_action_device_switch` | `iot_endpoint_device` (`Resource`-Klasse, entfällt nach 8.6), `iot_app_start` |
 
 **Einschränkungen:**
 
 - **Lösungen:** Der Test prüft nur Dateien unter Versionskontrolle (siehe [architecture-test.md](architecture-test.md), 7.1). Für Lösungen wendet `tools/solution.py` R5 und R6 als Warnung an, wie R3 und R4. Für R6 baut es die Liste aus den Plugins der Lösung und denen in `<restapi>/plugins/`, sonst lassen sich Importe zwischen beiden nicht auflösen.
-- **Endpunkte:** `iot_endpoint_device` ist eine `Resource`-Klasse ohne Fassade (offene Frage 12.4) und hat deshalb kein `api.action.call`. Solche Treffer lassen sich erst beheben, wenn diese Frage entschieden ist. Sie liegen heute nur in Lösungen, wo R6 ohnehin nur warnt. Im Architekturtest dieses Repositorys ist R6 wie alle Regeln ein Fehler, ohne Ausnahmeliste (siehe [architecture-test.md](architecture-test.md), 7.3).
+- **Endpunkte:** Die heutigen `Resource`-Klassen in Lösungen (z. B. `iot_endpoint_device`) haben kein `execute()` und gelten damit als Hilfsmodule. Nach der Umstellung auf 8.6 gibt es sie nicht mehr. In `plugins/` bleiben dann nur Plugins und Hilfsmodule. Im Architekturtest dieses Repositorys ist R6 wie alle Regeln ein Fehler, ohne Ausnahmeliste (siehe [architecture-test.md](architecture-test.md), 7.3).
 - **Plugin mit Hilfsfunktionen:** Importiert ein Modul ein Plugin nur wegen dessen Hilfsfunktionen, ist das ein Treffer. Die Hilfsfunktionen gehören dann in ein eigenes Hilfsmodul. Das ist gewollt.
 - **Dynamische Importe** (`importlib.import_module(name)`) erkennt der Test wie bisher nicht (siehe [architecture-test.md](architecture-test.md), 6).
+
+### 8.6 Endpunkte
+
+Plugins schreiben keine `flask_restx.Resource`-Klassen mehr. **Ein Endpunkt ist eine zweite Adresse für eine Aktion.** Er besteht aus zwei Teilen:
+
+1. **Registrierung** in einem `$app_start`-Plugin:
+
+   ```python
+   def execute(context, plugin_context, params, api):
+       api.endpoint.register("/iot/v1.0/device/<device>/<value>/<command>", action="iot_device_switch", methods=['POST'])
+       api.endpoint.register("/iot/v1.0/device/<device>/<value>/<port>/<command>", action="iot_device_switch", methods=['POST'])
+   ```
+
+2. **Aktion**, ein normales Plugin (`api_event_handler`: `publisher=iot_device_switch`, `event=execute`, `type=before`):
+
+   ```python
+   def config():
+       return {"raise_exception": True}
+
+   def execute(context, plugin_context, params, api):
+       device=params['input']['device']
+       ...
+       params['output']['status']="ok"
+   ```
+
+**Allgemeine `Resource`-Klasse `ActionEndpoint`** (`services/action_endpoint.py`, siehe 7): `api.endpoint.register` hängt sie mit der URL und dem Aktionsnamen an den Blueprint. Bei einem Request:
+
+- **Anmeldung:** wie bei allen Endpunkten in `before_request`. Die Klasse nutzt den `Context` aus `g.context`. Plugins greifen nie auf `flask.g` oder `flask.request` zu.
+- **Eingabe:** `input` setzt sich aus Pfadparametern, Query-Argumenten und JSON-Body zusammen. Bei gleichem Namen gewinnt der Pfadparameter vor dem Query-Argument und das Query-Argument vor dem Body. Ein Pfadparameter lässt sich so nicht über Query oder Body verändern.
+- **Dateien:** Hochgeladene Dateien kommen nicht nach `input`, denn `params` wird bei jedem Plugin-Lauf als JSON in `api_process_log` gespeichert. Die Aktion liest sie mit `api.request.files()` (siehe 5.2).
+- **Aufruf:** wie `POST /v1.0/action/<action>` über `Plugin(context, action, "execute").execute('before', params)`. Ist die Aktion nicht registriert, antwortet der Endpunkt mit 404.
+- **Antwort:** `params['output']` als JSON mit Status 200.
+- **Fehler:** `api.errors.BadRequest` → 400, `api.errors.NotAllowed` → 403, `api.errors.NotFound` → 404, jede andere Exception → 500. Bei 400, 403 und 404 geht der Text der Exception an den Client, bei 500 nur eine allgemeine Meldung. Die Details stehen im Log und in `api_process_log` (siehe [plugins.md](plugins.md), „Eigene Endpunkte“).
+- **`raise_exception: True`:** Eine Aktion hinter einem Endpunkt muss Fehler weitergeben. Sonst fängt der Wrapper die Exception ab, und der Client bekommt 200 mit leerem `output`. `ActionEndpoint` warnt beim Registrieren im Log, wenn die Aktion `raise_exception` nicht gesetzt hat.
+
+**Folgen:**
+
+- In `plugins/` gibt es nur noch **Plugins** (mit `execute()`) und **Hilfsmodule** (ohne). Für beide gelten die Regeln aus 8.5 ohne Sonderfall.
+- Dieselbe Logik ist über den Endpunkt, über `/v1.0/action/<action>`, als MCP-Tool (`api_mcp_tool`) und über `api.action.call` erreichbar.
+- Plugins importieren nichts mehr aus Flask (`Resource`, `g`, `request`, `abort`, `make_response`).
+
+**Was dabei wegfällt:**
+
+| Bisher mit `Resource`-Klasse | Mit `api.endpoint.register` |
+|---|---|
+| Antworten, die kein JSON sind (Text, Datei-Download, Streaming, HTML) | Nicht vorgesehen. Heute braucht das keiner der vorhandenen Endpunkte (`iot_endpoint_device` antwortet mit `"OK"`). Kommt ein Fall, wird `ActionEndpoint` gezielt erweitert (offene Frage 12.4). |
+| Eigene HTTP-Header pro Antwort | Wie oben. Die global konfigurierten Header aus `api_http_header` gelten weiter. |
+| Swagger-Doku mit `@api.doc(parser=...)` | Nur eine allgemeine Beschreibung. Parameter könnten später wie bei `api_mcp_tool` als JSON Schema hinterlegt werden. |
+| Mehrere HTTP-Methoden in einer Klasse (`get`, `post`, `delete`) | Dieselbe URL einmal je Methode registrieren, mit derselben oder verschiedenen Aktionen. |
+
+Braucht ein Endpunkt wirklich die volle Kontrolle über Flask, gehört er nicht in ein Plugin, sondern als `Resource`-Klasse nach `api/` im Core.
+
+**Übergang:** Vorhandene `Resource`-Endpunkte in Lösungen (`iot_endpoint_device`, `tuxlog_endpoint_adif`, `tuxlog_endpoint_cty`, `tuxlog_adif`) und die Registrierung über `AppInfo.get_api(...).add_resource(...)` in `$app_start`-Plugins der alten Form laufen unverändert weiter. Sie werden in Stufe 4 umgestellt (siehe 10).
 
 ## 9. Tests
 
@@ -385,6 +449,7 @@ Andere Merkmale scheiden aus:
 - `api.setting.get_value`, `api.process.set_status_info`, `api.process.cancel` (verwirft wie `plugin_context['cancel']`).
 - Asynchrones Plugin der neuen Form: Die Fassade arbeitet mit dem System-Context des Threads.
 - Ohne `Plugin.register_api()`: Ein Plugin der neuen Form endet mit `status_id=20`, eines der alten Form läuft.
+- Endpunkte (8.6), über den Flask-Testclient: Pfad-, Query- und Body-Werte kommen in `input` an, ein Pfadparameter lässt sich nicht über Query oder Body überschreiben. `output` kommt als JSON mit 200 zurück. `BadRequest`, `NotAllowed`, `NotFound` und eine andere Exception ergeben 400, 403, 404 und 500, bei 500 ohne Details. Eine nicht registrierte Aktion ergibt 404. `api.request.files()` liefert hochgeladene Dateien, außerhalb eines Endpunkts eine leere Liste.
 
 **Architekturtest** (in `test/test_architecture.py`, Schnipsel wie in [architecture-test.md](architecture-test.md), 7.4):
 
@@ -398,12 +463,12 @@ Alle bestehenden Tests laufen unverändert weiter. Das ist zugleich der Nachweis
 1. **Core:** `ContextProxy`, Erkennung der Form, `register_api()` und `create_api()` in `core/plugin.py`, `services/plugin_api.py`, `Plugin.register_api(PluginApi)` in den Einstiegspunkten, Tests aus 9. Es muss kein Plugin geändert werden.
 2. **Eigene Plugins:** die Plugins dieses Repositorys auf die neue Form umstellen. Dazu `api_exec_inline_code` nach 8.1.
 3. **Neue Regeln R5 und R6 im Architekturtest** (siehe 8.5): Ein Plugin der neuen Form importiert nichts aus `core` oder `services` (R5). Kein Modul importiert ein Plugin mit `execute()` (R6). Für Lösungen warnt `tools/solution.py` wie bei R3 und R4.
-4. **Lösungen:** IoTSensorNet, tuxlog, restapi.bank umstellen, zuerst die direkten `execute()`-Aufrufe (8.2), dann die Hilfsmodule (8.3).
+4. **Lösungen:** IoTSensorNet, tuxlog, restapi.bank umstellen, zuerst die direkten `execute()`-Aufrufe (8.2), dann die Hilfsmodule (8.3). Die `Resource`-Endpunkte werden zu Aktionen mit `api.endpoint.register` (8.6).
 5. **R1 verschärfen:** Wenn alle Plugins und Hilfsmodule umgestellt sind, dürfen Plugins nur noch `shared` und `plugins` importieren (das Folgethema in [architecture-test.md](architecture-test.md), Abschnitt 9). Erst ab dann ist die Form mit drei Argumenten veraltet. Entfernt wird sie nicht ohne eigene Entscheidung.
 
 ## 11. Dokumentation
 
-- [plugins.md](plugins.md): Aufbau mit vier Argumenten als Standard, Abschnitt „Daten lesen und schreiben“ mit `api.db`, „Andere Plugins aufrufen“ mit `api.action.call`, Inline-Code mit `api`, Checkliste. Die alte Form bleibt beschrieben, als weiterhin gültig.
+- [plugins.md](plugins.md): Aufbau mit vier Argumenten als Standard, Abschnitt „Eigene Endpunkte“ neu nach 8.6, Abschnitt „Daten lesen und schreiben“ mit `api.db`, „Andere Plugins aufrufen“ mit `api.action.call`, Inline-Code mit `api`, Checkliste. Die alte Form bleibt beschrieben, als weiterhin gültig.
 - [architecture-test.md](architecture-test.md): Begriff Hilfsmodul, R5 und R6 (Stufe 3, siehe 8.5), später die Verschärfung von R1 (Stufe 5).
 - [solutions.md](solutions.md): Hinweis auf die neue Form für Plugins in Lösungen.
 - `CLAUDE.md`: Abschnitt „Plugin/event system“.
@@ -414,5 +479,5 @@ Alle bestehenden Tests laufen unverändert weiter. Das ist zugleich der Nachweis
 1. **Registrierung:** Reicht der Aufruf von `Plugin.register_api(PluginApi)` in den Einstiegspunkten (4.4), oder soll `core/plugin.py` die Fassade bei fehlender Registrierung selbst nachladen (`importlib.import_module("services.plugin_api")`)? Das Nachladen ist robuster gegen vergessene Einstiegspunkte, umgeht aber die Schichtung auf eine Weise, die der Architekturtest nicht sieht. Empfehlung: Registrierung, mit der klaren Fehlermeldung aus 4.4.
 2. **Inline-Code:** Soll `context` im Inline-Code nach Stufe 2 der Proxy werden? Das bricht vorhandenen Inline-Code, der `context` an `core`-Funktionen weitergibt.
 3. **`XmlReader`, `get_file_content`:** in die Fassade aufnehmen oder die zwei Aufrufer anders lösen (5.3)?
-4. **Eigene Endpunkte:** Brauchen `Resource`-Klassen aus Lösungen eine Fassade, z. B. `PluginApi.for_request()` mit `g.context`? Heute nutzen sie `g.context` und importieren direkt.
+4. **Endpunkte mit anderen Antwortarten:** Wie werden Antworten, die kein JSON sind (Datei-Download, Text, HTML), und eigene Header pro Antwort unterstützt, wenn der erste Fall kommt? Zum Beispiel über einen Bereich `api.response` oder einen reservierten Schlüssel in `output`. Bis dahin nur JSON (8.6).
 5. **`set_session_value` im Proxy:** Heute nutzt kein Plugin diese Methode. Sie fehlt deshalb im Proxy (6.3). Bei Bedarf wird sie aufgenommen.
