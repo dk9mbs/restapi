@@ -1,6 +1,6 @@
 # Spezifikation: Plugin-Fassade (`api`) und Context-Proxy
 
-Stand: 01.12.2026 · Status: Entwurf, nicht umgesetzt · Repository: restapi (Core)
+Stand: 02.12.2026 · Status: Entwurf, nicht umgesetzt · Repository: restapi (Core)
 
 ## 1. Problem
 
@@ -319,15 +319,54 @@ Die Reihenfolge `core → services → shared → plugins/api/ui` aus [architect
 
 ### 8.2 Plugins, die `execute()` eines anderen Plugins direkt aufrufen
 
-In Lösungen gibt es Aufrufe wie `plugins.iot_action_shelly_mqtt.execute(context, plugin_context, params)`. Wird das aufgerufene Plugin auf die neue Form umgestellt, fehlt beim direkten Aufruf das vierte Argument. Deshalb gilt: **erst die Aufrufer auf `api.action.call` umstellen, dann das aufgerufene Plugin.** Ein Standardwert `api=None` ist kein Ersatz. Das Plugin liefe dann ohne Fassade weiter und schlüge erst beim ersten Zugriff auf `api` fehl.
+In Lösungen gibt es Aufrufe wie `plugins.iot_action_shelly_mqtt.execute(context, plugin_context, params)`. Wird das aufgerufene Plugin auf die neue Form umgestellt, fehlt beim direkten Aufruf das vierte Argument. Deshalb gilt: **erst die Aufrufer auf `api.action.call` umstellen, dann das aufgerufene Plugin.** Ein Standardwert `api=None` ist kein Ersatz. Das Plugin liefe dann ohne Fassade weiter und schlüge erst beim ersten Zugriff auf `api` fehl. Solche Importe findet R6 (siehe 8.5).
 
-### 8.3 Hilfsmodule (`*_lib_*`)
+### 8.3 Hilfsmodule
 
-Hilfsmodule haben kein `execute()` und bekommen die Fassade nicht automatisch. Sie bekommen sie vom aufrufenden Plugin als Parameter, z. B. `AccountTools(api)` statt `AccountTools(context)`. Bis ein Hilfsmodul umgestellt ist, darf es weiter aus `core` und `services` importieren (siehe 10).
+Ein **Hilfsmodul** ist ein Modul in `plugins/` ohne Funktion `execute()` auf oberster Ebene, z. B. `bank_lib_account_tools`, `iot_common` oder `dxcallinfo`. Der Dateiname ist dafür nicht entscheidend (siehe 8.5). Hilfsmodule werden von Plugins direkt importiert.
+
+Hilfsmodule bekommen die Fassade nicht automatisch. Sie bekommen sie vom aufrufenden Plugin als Parameter, z. B. `AccountTools(api)` statt `AccountTools(context)`. Bis ein Hilfsmodul umgestellt ist, darf es weiter aus `core` und `services` importieren (siehe 10).
 
 ### 8.4 Asynchrone Plugins
 
 Siehe 4.3: Die Fassade gehört zum Context des Threads, nicht zu dem des Aufrufers. Ein asynchrones Plugin darf die Fassade nicht in Modulvariablen ablegen, wie jeden anderen Zustand auch.
+
+### 8.5 Plugins und Hilfsmodule im Architekturtest
+
+Heute unterscheidet `tools/architecture.py` in `plugins/` nicht zwischen Plugins und Hilfsmodulen. Importe ohne Paketnamen wie `import bank_lib_account_tools` prüft er gar nicht, weil der Name keine Schicht ist.
+
+**Erkennung:** Mit `ast` wird geprüft, ob die Datei auf oberster Ebene eine Funktion `execute` definiert.
+
+- Mit `execute()`: **Plugin**. Hat `execute` mindestens vier positionale Parameter oder `*args`, ist es ein Plugin der **neuen Form** (wie 4.2).
+- Ohne `execute()`: **Hilfsmodul**.
+
+Andere Merkmale scheiden aus:
+
+- **Namenskonvention** (`*_lib_*`): Viel genutzte Hilfsmodule halten sich nicht daran, z. B. `iot_common` (8 Nutzer), `dxcallinfo`, `iot_endpoint_device`, `tuxlog_endpoint_*`.
+- **Eintrag in `api_event_handler`**: Der Architekturtest läuft ohne Datenbank.
+
+**Regeln:**
+
+| Regel | Inhalt |
+|---|---|
+| **R5** | Ein Plugin der neuen Form importiert nichts aus `core` oder `services`. Hilfsmodule und Plugins der alten Form fallen nicht darunter. |
+| **R6** | Kein Modul in `plugins/` importiert ein anderes Modul aus `plugins/`, das `execute()` definiert. Plugins rufen sich über `api.action.call` auf (siehe 5.2 und 8.2), Hilfsmodule dürfen importiert werden. |
+
+**Auflösung der Importe für R6:** Der Test bildet aus allen geprüften Dateien in `plugins/` eine Liste „Modulname → hat `execute()`“. Ein Import wird mit seinem ersten Namensteil dagegen geprüft. `import x`, `from x import y` und `from plugins.x import y` werden gleich behandelt. Ein Name, der nicht in der Liste steht (Standardbibliothek, fremde Pakete, Module aus `plugin.root`), ist kein Treffer.
+
+**Treffer heute:** In den Plugins dieses Repositorys gibt es keine. In den Lösungen (Stand 02.12.2026) trifft R6 genau die direkten Aufrufe aus 8.2:
+
+| Importiertes Plugin | importiert von |
+|---|---|
+| `iot_action_shelly_mqtt`, `iot_action_dk9mbs_mqtt`, `iot_action_gw` | `api_action_set_record_meta`, `iot_action_device_switch` |
+| `iot_action_device_switch` | `iot_endpoint_device`, `iot_app_start` |
+
+**Einschränkungen:**
+
+- **Lösungen:** Der Test prüft nur Dateien unter Versionskontrolle (siehe [architecture-test.md](architecture-test.md), 7.1). Für Lösungen wendet `tools/solution.py` R5 und R6 als Warnung an, wie R3 und R4. Für R6 baut es die Liste aus den Plugins der Lösung und denen in `<restapi>/plugins/`, sonst lassen sich Importe zwischen beiden nicht auflösen.
+- **Endpunkte:** `iot_endpoint_device` ist eine `Resource`-Klasse ohne Fassade (offene Frage 12.4) und hat deshalb kein `api.action.call`. Solche Treffer lassen sich erst beheben, wenn diese Frage entschieden ist. Sie liegen heute nur in Lösungen, wo R6 ohnehin nur warnt. Im Architekturtest dieses Repositorys ist R6 wie alle Regeln ein Fehler, ohne Ausnahmeliste (siehe [architecture-test.md](architecture-test.md), 7.3).
+- **Plugin mit Hilfsfunktionen:** Importiert ein Modul ein Plugin nur wegen dessen Hilfsfunktionen, ist das ein Treffer. Die Hilfsfunktionen gehören dann in ein eigenes Hilfsmodul. Das ist gewollt.
+- **Dynamische Importe** (`importlib.import_module(name)`) erkennt der Test wie bisher nicht (siehe [architecture-test.md](architecture-test.md), 6).
 
 ## 9. Tests
 
@@ -347,20 +386,25 @@ Siehe 4.3: Die Fassade gehört zum Context des Threads, nicht zu dem des Aufrufe
 - Asynchrones Plugin der neuen Form: Die Fassade arbeitet mit dem System-Context des Threads.
 - Ohne `Plugin.register_api()`: Ein Plugin der neuen Form endet mit `status_id=20`, eines der alten Form läuft.
 
+**Architekturtest** (in `test/test_architecture.py`, Schnipsel wie in [architecture-test.md](architecture-test.md), 7.4):
+
+- Datei mit `def execute(context, plugin_context, params, api)` und `from core.x import y` → R5. Dieselbe Datei mit drei Parametern → kein Treffer. Datei ohne `execute()` mit `from core.x import y` → kein Treffer.
+- `import p` bzw. `from plugins.p import x`, wenn `p` ein `execute()` hat → R6. Hat `p` kein `execute()` → kein Treffer. Unbekannter Name → kein Treffer.
+
 Alle bestehenden Tests laufen unverändert weiter. Das ist zugleich der Nachweis für Ziel 3.
 
 ## 10. Einführung in Stufen
 
 1. **Core:** `ContextProxy`, Erkennung der Form, `register_api()` und `create_api()` in `core/plugin.py`, `services/plugin_api.py`, `Plugin.register_api(PluginApi)` in den Einstiegspunkten, Tests aus 9. Es muss kein Plugin geändert werden.
 2. **Eigene Plugins:** die Plugins dieses Repositorys auf die neue Form umstellen. Dazu `api_exec_inline_code` nach 8.1.
-3. **Neue Regel R5 im Architekturtest:** Ein Plugin der neuen Form importiert nichts aus `core` oder `services`. Die Form erkennt `tools/architecture.py` mit `ast` an der Signatur von `execute`. Für Lösungen warnt `tools/solution.py` wie bei R3 und R4.
+3. **Neue Regeln R5 und R6 im Architekturtest** (siehe 8.5): Ein Plugin der neuen Form importiert nichts aus `core` oder `services` (R5). Kein Modul importiert ein Plugin mit `execute()` (R6). Für Lösungen warnt `tools/solution.py` wie bei R3 und R4.
 4. **Lösungen:** IoTSensorNet, tuxlog, restapi.bank umstellen, zuerst die direkten `execute()`-Aufrufe (8.2), dann die Hilfsmodule (8.3).
 5. **R1 verschärfen:** Wenn alle Plugins und Hilfsmodule umgestellt sind, dürfen Plugins nur noch `shared` und `plugins` importieren (das Folgethema in [architecture-test.md](architecture-test.md), Abschnitt 9). Erst ab dann ist die Form mit drei Argumenten veraltet. Entfernt wird sie nicht ohne eigene Entscheidung.
 
 ## 11. Dokumentation
 
 - [plugins.md](plugins.md): Aufbau mit vier Argumenten als Standard, Abschnitt „Daten lesen und schreiben“ mit `api.db`, „Andere Plugins aufrufen“ mit `api.action.call`, Inline-Code mit `api`, Checkliste. Die alte Form bleibt beschrieben, als weiterhin gültig.
-- [architecture-test.md](architecture-test.md): R5 (Stufe 3), später die Verschärfung von R1 (Stufe 5).
+- [architecture-test.md](architecture-test.md): Begriff Hilfsmodul, R5 und R6 (Stufe 3, siehe 8.5), später die Verschärfung von R1 (Stufe 5).
 - [solutions.md](solutions.md): Hinweis auf die neue Form für Plugins in Lösungen.
 - `CLAUDE.md`: Abschnitt „Plugin/event system“.
 - `docs/index.md`: diese Spezifikation unter „Änderungen“.
