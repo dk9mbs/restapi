@@ -434,33 +434,89 @@ Braucht ein Endpunkt wirklich die volle Kontrolle über Flask, gehört er nicht 
 
 ## 9. Tests
 
-**Ohne Datenbank** (neu, z. B. `test/test_plugin_api_unit.py`):
+### 9.1 Grundsätze
+
+- **Die Fassade ist eine öffentliche Schnittstelle.** Plugins in fremden Repositories hängen von ihr ab. Jede Funktion der Fassade hat deshalb mindestens einen Test, und jede Änderung an Namen oder Parametern fällt in einem Test auf (9.4).
+- **Zwei Ebenen:**
+  - *Ohne Datenbank* prüfen Tests mit `unittest.mock` (Standardbibliothek), dass jede Funktion an die richtige Funktion in `core`/`services` weiterreicht, mit dem **echten** `Context` (nicht dem Proxy) und den richtigen Parametern und Voreinstellungen (z. B. `run_as_system=False`). Diese Tests laufen schnell und auch ohne `config.py`.
+  - *Mit Datenbank* prüfen Tests das Zusammenspiel: Rechte, Transaktion, Protokoll in `api_process_log`. Wie alle Tests der restapi gegen die Test-Datenbank aus `config.py`, ohne Attrappen.
+- **Erweitern der Fassade:** Wer eine Funktion ergänzt, ergänzt im selben Commit die Tabelle in 5.2, die Tests aus 9.3 und die Liste aus 9.4. Fehlt einer der Tests, schlägt der Vollständigkeitstest fehl (9.4).
+- **Aufräumen:** Tests, die globalen Zustand ändern (`Plugin.register_api()`, Jinja-Funktionen, Datensätze), stellen ihn in `tearDown` wieder her.
+
+### 9.2 Mechanik: Aufruf, Proxy, Registrierung
+
+**Ohne Datenbank** (`test/test_plugin_api_unit.py`):
 
 - Erkennung der Form: drei Parameter → alt; vier Parameter, `*args` → neu; `execute(context, plugin_context, params, api=None)` → neu.
 - `ContextProxy`: Erlaubte Methoden reichen an eine Attrappe des `Context` weiter. `get_connection()`, `commit()`, `close()` und ein beliebiger anderer Name lösen `RestApiNotAllowed` aus. Es gibt kein Attribut, das den echten `Context` liefert.
+- `Plugin.create_api()` ohne Registrierung löst die Exception aus 4.4 aus, mit Registrierung entsteht bei jedem Aufruf ein neues Objekt.
 
-**Mit Datenbank** (neu, `test/test_plugin_api.py`, Plugins als Module in `/tmp` wie in `integrationtest.sh`):
+**Mit Datenbank** (`test/test_plugin_api.py`, Plugins als Module in `/tmp` wie in `integrationtest.sh`):
 
 - Ein Plugin der alten Form bekommt den echten `Context` und kein viertes Argument.
 - Ein Plugin der neuen Form bekommt einen `ContextProxy` und eine `PluginApi`.
-- `api.db.fetchxml` prüft die Rechte des Benutzers (`run_as_system=False`), mit `run_as_system=True` nicht.
-- `api.db.objects`, `api.db.insert`, `api.db.update` mit einem Modell aus `shared.model`.
-- `api.action.call`: Rückgabe von `output`; fehlende Aktion mit `required=True` → Exception, mit `required=False` → `None`.
-- `api.setting.get_value`, `api.process.set_status_info`, `api.process.cancel` (verwirft wie `plugin_context['cancel']`).
-- Asynchrones Plugin der neuen Form: Die Fassade arbeitet mit dem System-Context des Threads.
+- Asynchrones Plugin der neuen Form: Die Fassade arbeitet mit dem System-Context des Threads, nicht mit dem des Aufrufers.
 - Ohne `Plugin.register_api()`: Ein Plugin der neuen Form endet mit `status_id=20`, eines der alten Form läuft.
-- Endpunkte (8.6), über den Flask-Testclient: Pfad-, Query- und Body-Werte kommen in `input` an, ein Pfadparameter lässt sich nicht über Query oder Body überschreiben. `output` kommt als JSON mit 200 zurück. `BadRequest`, `NotAllowed`, `NotFound` und eine andere Exception ergeben 400, 403, 404 und 500, bei 500 ohne Details. Eine nicht registrierte Aktion ergibt 404. `api.request.files()` liefert hochgeladene Dateien, außerhalb eines Endpunkts eine leere Liste.
+- Eine Exception in einem Plugin der neuen Form wird wie bisher protokolliert, `raise_exception` gilt unverändert.
 
-**Architekturtest** (in `test/test_architecture.py`, Schnipsel wie in [architecture-test.md](architecture-test.md), 7.4):
+### 9.3 Fassade je Bereich
+
+Jede Zeile ist mindestens ein Test. „Unit“ steht für `test/test_plugin_api_unit.py` (ohne Datenbank), „DB“ für `test/test_plugin_api.py`.
+
+| Bereich | Unit (Weiterreichen, Voreinstellungen) | DB (Zusammenspiel) |
+|---|---|---|
+| `api.db.fetchxml`, `fetchsql` | Parser und `DatabaseServices.exec` mit echtem Context, `run_as_system=False`, `fetch_mode=0`, `page`/`page_size` | Ergebnis lesen; ohne Recht auf die Tabelle → `RestApiNotAllowed`, mit `run_as_system=True` erlaubt |
+| `api.db.by_alias`, `lookup`, `build_by_alias` | Parameter an `build_fetchxml_*` | Datensatz anlegen und lesen über `by_alias` |
+| `api.db.escape` | Sonderzeichen (`<`, `&`, `"`) wie `escape_xml_value` | – |
+| `api.db.objects`, `insert`, `update` | Modellklasse bekommt den echten Context | Insert liefert die id, Update ändert den Datensatz, Select über `objects` findet ihn; Rechte wie bei `fetchxml` |
+| `api.setting.get_value` | Weiterreichen mit Vorgabewert | vorhandene Einstellung und Vorgabewert bei fehlender |
+| `api.log` | Logger trägt den Modulnamen des Plugins | – |
+| `api.meta.*` | Weiterreichen aller Parameter | Metadaten einer bekannten Tabelle; unbekannte Tabelle → Fehler wie bei `read_table_meta` |
+| `api.permission.*` | ohne `username` gilt der angemeldete Benutzer | Admin und Nicht-Admin (wie `test_plugin_api_mcp_schema`) |
+| `api.action.call` | – | Rückgabe von `output`; fehlende Aktion mit `required=True` → Exception, mit `required=False` → `None`; Exception der Aktion mit `raise_exception: True` kommt beim Aufrufer an; aufgerufene Aktion der alten und der neuen Form |
+| `api.process.set_status_info`, `cancel` | `cancel()` setzt `plugin_context['cancel']` | Statustext in `api_process_log`; `cancel()` in einem synchronen `before`-Plugin verwirft ein `insert` |
+| `api.file.*` | Weiterreichen an `File` | Datei anlegen, prüfen, lesen, ändern, danach löschen |
+| `api.mqtt.client`, `publish` | `MqttClient` als Attrappe: Topic mit ersetztem `$instance`, Payload, `retain`, Verbindung wird geschlossen. Ohne Broker, deshalb nur Unit | – |
+| `api.template.*` | `register_function`/`register_filter` registrieren und werden in `tearDown` entfernt | `from_string` rendert mit einer registrierten Funktion |
+| `api.endpoint.register`, `api.request.files` | – | siehe 9.5 |
+| `api.json.*` | `dumps` mit Datum und `Decimal`, `merge` | – |
+| `api.instance_id` | Wert aus `get_current_config("instance", "id", "_")` | – |
+| `api.errors.*` | Klassen sind die aus `core/exceptions.py` | – |
+| `api.context` | ist derselbe Proxy wie das erste Argument | – |
+
+### 9.4 Vollständigkeit und Schnittstelle
+
+Zwei Tests ohne Datenbank sichern, dass die Fassade nicht still wächst oder sich ändert:
+
+- **Schnittstellentest:** Der Test liest mit `inspect` alle öffentlichen Bereiche und Funktionen von `PluginApi` samt Parametern und vergleicht sie mit einer festen Liste im Test (`EXPECTED_API`). Jede Abweichung (neue, entfernte oder geänderte Funktion, geänderter Parameter oder Vorgabewert) lässt ihn fehlschlagen. Wer die Liste anpasst, ändert bewusst die öffentliche Schnittstelle und passt 5.2 an. Entfernen oder Umbenennen bricht Plugins in Lösungen und braucht eine eigene Entscheidung.
+- **Vollständigkeitstest:** Für jede Funktion in `EXPECTED_API` muss es in `test/test_plugin_api_unit.py` oder `test/test_plugin_api.py` eine Testmethode mit dem Namen `test_<bereich>_<funktion>` geben (z. B. `test_db_fetchxml`, `test_setting_get_value`). Der Test prüft das über die Testklassen (`unittest.TestLoader().getTestCaseNames`). Eine neue Funktion ohne Test lässt ihn fehlschlagen.
+
+### 9.5 Endpunkte
+
+Über den Flask-Testclient, mit Datenbank:
+
+- Pfad-, Query- und Body-Werte kommen in `input` an. Ein Pfadparameter lässt sich nicht über Query oder Body überschreiben.
+- `output` kommt als JSON mit 200 zurück.
+- `BadRequest`, `NotAllowed`, `NotFound` und eine andere Exception ergeben 400, 403, 404 und 500, bei 500 ohne Details.
+- Eine nicht registrierte Aktion ergibt 404.
+- Eine Aktion ohne `raise_exception: True` erzeugt beim Registrieren eine Warnung im Log.
+- `api.request.files()` liefert hochgeladene Dateien. Außerhalb eines Endpunkts liefert es eine leere Liste. Dateiinhalte stehen nicht in `api_process_log`.
+- Dieselbe URL mit zwei Methoden, die auf verschiedene Aktionen zeigen.
+
+### 9.6 Architekturtest
+
+In `test/test_architecture.py`, Schnipsel wie in [architecture-test.md](architecture-test.md), 7.4:
 
 - Datei mit `def execute(context, plugin_context, params, api)` und `from core.x import y` → R5. Dieselbe Datei mit drei Parametern → kein Treffer. Datei ohne `execute()` mit `from core.x import y` → kein Treffer.
 - `import p` bzw. `from plugins.p import x`, wenn `p` ein `execute()` hat → R6. Hat `p` kein `execute()` → kein Treffer. Unbekannter Name → kein Treffer.
+
+### 9.7 Bestehende Tests
 
 Alle bestehenden Tests laufen unverändert weiter. Das ist zugleich der Nachweis für Ziel 3.
 
 ## 10. Einführung in Stufen
 
-1. **Core:** `ContextProxy`, Erkennung der Form, `register_api()` und `create_api()` in `core/plugin.py`, `services/plugin_api.py`, `Plugin.register_api(PluginApi)` in den Einstiegspunkten, Tests aus 9. Es muss kein Plugin geändert werden.
+1. **Core:** `ContextProxy`, Erkennung der Form, `register_api()` und `create_api()` in `core/plugin.py`, `services/plugin_api.py`, `Plugin.register_api(PluginApi)` in den Einstiegspunkten, Tests aus 9.2 bis 9.5 einschließlich Schnittstellen- und Vollständigkeitstest. Es muss kein Plugin geändert werden.
 2. **Eigene Plugins:** die Plugins dieses Repositorys auf die neue Form umstellen. Dazu `api_exec_inline_code` nach 8.1.
 3. **Neue Regeln R5 und R6 im Architekturtest** (siehe 8.5): Ein Plugin der neuen Form importiert nichts aus `core` oder `services` (R5). Kein Modul importiert ein Plugin mit `execute()` (R6). Für Lösungen warnt `tools/solution.py` wie bei R3 und R4.
 4. **Lösungen:** IoTSensorNet, tuxlog, restapi.bank umstellen, zuerst die direkten `execute()`-Aufrufe (8.2), dann die Hilfsmodule (8.3). Die `Resource`-Endpunkte werden zu Aktionen mit `api.endpoint.register` (8.6).
