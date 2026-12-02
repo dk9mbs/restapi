@@ -58,8 +58,10 @@ Bei der neuen Form ist `context` der Context-Proxy (siehe 6), `api` die Fassade 
 
 `core/plugin.py` ermittelt die Form beim Aufruf mit `inspect.signature(mod.execute)`:
 
-- **Neue Form**, wenn `execute` mindestens vier positionale Parameter hat oder `*args` annimmt.
+- **Neue Form**, wenn `execute` mit vier positionalen Argumenten aufrufbar ist: mindestens vier positionale Parameter, von denen höchstens die ersten vier keinen Vorgabewert haben, oder `*args`.
 - **Alte Form** sonst.
+
+Eine Signatur, die zu keiner der beiden Formen passt (z. B. fünf Pflichtparameter), gilt als alte Form. Der Aufruf mit drei Argumenten scheitert dann wie heute mit `TypeError`, das Plugin endet mit `status_id=20`.
 
 Das Ergebnis ist eine reine Funktion des Moduls. Die Kosten von `inspect.signature` sind gegenüber einem Plugin-Lauf (Protokoll in `api_process_log`) vernachlässigbar, ein Cache ist deshalb nicht nötig. Kommt einer hinzu, dann ohne veränderlichen Zustand auf Modulebene, der zwischen Threads geteilt wird (siehe [plugins.md](plugins.md), „Threads, Prozesse und Modul-Code“), z. B. als Attribut am Plugin-Modul selbst.
 
@@ -218,6 +220,8 @@ Ohne `username` gilt der angemeldete Benutzer des Plugin-Laufs.
 | `api.template.register_function(alias, fn)` | `JinjaEnvironment.register_template_function(alias, fn)` |
 | `api.template.register_filter(alias, fn)` | `JinjaEnvironment.register_filter_function(alias, fn)` |
 
+- **`register_function` und `register_filter` nur in `$app_start`:** Beide ändern die Jinja-Umgebung des Prozesses, nicht nur den Plugin-Lauf. Wie bei `api.endpoint.register` ist das eine Konvention ohne Prüfung. Ein Aufruf während eines Requests gilt nur in dem einen uwsgi-Prozess.
+
 **`api.endpoint`: eigene Endpunkte (nur in `$app_start`)**
 
 | Aufruf | Bisher |
@@ -355,6 +359,8 @@ def execute_action(context, action, input):
 
 Committet wird nicht nur die Arbeit des Plugins, sondern alles, was auf derselben Verbindung bisher geschrieben wurde:
 
+**Heutiger Stand:** Die Tabelle beschreibt die Folgen für den Fall, dass die Transaktion des Requests bis zum Plugin offen ist. Das ist erst so, wenn Issue #169 gelöst ist. Heute committet `ProcessTools.create_process` die Verbindung vor jedem Plugin-Lauf (siehe 5.2, `api.process`). Was der Request vor dem Plugin geschrieben hat, ist dann schon committet, auch ohne `api.db.commit()`. Die Regeln unten gelten trotzdem schon jetzt, damit Plugins nach #169 nicht angepasst werden müssen.
+
 | Lauf | Was `api.db.commit()` committet | Risiko |
 |---|---|---|
 | Asynchrones Plugin (`run_async=1`, auch über die Warteschlange) | Nur die Arbeit dieses Plugins. Es hat einen eigenen System-Context. | Gering. Der übliche Fall für Zwischen-Commits bei langen Importen. |
@@ -449,7 +455,7 @@ Heute unterscheidet `tools/architecture.py` in `plugins/` nicht zwischen Plugins
 
 **Erkennung:** Mit `ast` wird geprüft, ob die Datei auf oberster Ebene eine Funktion `execute` definiert.
 
-- Mit `execute()`: **Plugin**. Hat `execute` mindestens vier positionale Parameter oder `*args`, ist es ein Plugin der **neuen Form** (wie 4.2).
+- Mit `execute()`: **Plugin**. Erfüllt `execute` die Regel aus 4.2 für die neue Form, ist es ein Plugin der **neuen Form**.
 - Ohne `execute()`: **Hilfsmodul**.
 
 Andere Merkmale scheiden aus:
@@ -504,16 +510,43 @@ Plugins schreiben keine `flask_restx.Resource`-Klassen mehr. **Ein Endpunkt ist 
        params['output']['status']="ok"
    ```
 
-**Allgemeine `Resource`-Klasse `ActionEndpoint`** (`services/action_endpoint.py`, siehe 7): `api.endpoint.register` hängt sie mit der URL und dem Aktionsnamen an den Blueprint. Bei einem Request:
+**Allgemeine `Resource`-Klasse `ActionEndpoint`** (`services/action_endpoint.py`, siehe 7): `api.endpoint.register` hängt sie mit der URL und dem Aktionsnamen an den Blueprint.
+
+**Aktionsname und Endpoint-Name:** Es gibt nur eine Klasse `ActionEndpoint` für alle Registrierungen. Die URL enthält den Aktionsnamen nicht. `register` gibt ihn deshalb über `resource_class_kwargs` an die Instanz weiter, flask-restx reicht diese Werte an `__init__` durch. Ohne `endpoint=` leitet flask-restx den Endpoint-Namen aus dem Klassennamen ab, dann bekämen alle Registrierungen denselben Namen. Jede Registrierung bekommt deshalb einen eigenen Namen aus Aktion, URL und Methoden:
+
+```python
+# services/action_endpoint.py
+class ActionEndpoint(Resource):
+    def __init__(self, api=None, *args, action=None, **kwargs):
+        super().__init__(api, *args, **kwargs)
+        self._action=action
+
+    def post(self, **path_args):
+        ...
+        output=Plugin.execute_action(g.context, self._action, input)
+
+# services/plugin_api.py, Bereich endpoint
+def register(self, url, action, methods=['POST'], blueprint="solution"):
+    methods=sorted(m.upper() for m in methods)
+    AppInfo.get_api(blueprint).add_resource(ActionEndpoint, url, methods=methods,
+        endpoint=f"action:{action}:{url}:{','.join(methods)}",
+        resource_class_kwargs={"action": action})
+```
+
+- `ActionEndpoint` definiert `get`, `post`, `put` und `delete`, alle mit demselben Ablauf. Welche Methode erreichbar ist, bestimmt `methods` bei der Registrierung.
+- Wird dieselbe Kombination aus Aktion, URL und Methoden in einem Prozess zweimal registriert, lehnt Flask das ab. Das ist ein Fehler im `$app_start`-Plugin.
+- Keine Unterklasse je Registrierung (`type(...)`): `resource_class_kwargs` kommt ohne dynamisch erzeugte Klassen aus und lässt sich leichter testen.
+
+Bei einem Request:
 
 - **Anmeldung:** wie bei allen Endpunkten in `before_request`. Die Klasse nutzt den `Context` aus `g.context`. Plugins greifen nie auf `flask.g` oder `flask.request` zu.
-- **Eingabe:** `input` setzt sich aus Pfadparametern, Query-Argumenten und JSON-Body zusammen. Bei gleichem Namen gewinnt der Pfadparameter vor dem Query-Argument und das Query-Argument vor dem Body. Ein Pfadparameter lässt sich so nicht über Query oder Body verändern.
+- **Eingabe:** `input` setzt sich aus Pfadparametern, Query-Argumenten und JSON-Body zusammen. Bei gleichem Namen gewinnt der Pfadparameter vor dem Query-Argument und das Query-Argument vor dem Body. Ein Pfadparameter lässt sich so nicht über Query oder Body verändern. Ist der Body kein JSON-Objekt (z. B. ein Array oder eine Zahl), antwortet der Endpunkt mit 400, ohne die Aktion aufzurufen. Ein leerer Body ist erlaubt und zählt als leeres Objekt.
 - **Dateien:** Hochgeladene Dateien kommen nicht nach `input`, denn `params` wird bei jedem Plugin-Lauf als JSON in `api_process_log` gespeichert. Die Aktion liest sie mit `api.request.files()` (siehe 5.2).
 - **Aufruf:** wie `POST /v1.0/action/<action>` über `Plugin.execute_action(context, action, input)`, also erst `before`, dann `after` (siehe 5.5). Ist für die Aktion kein Plugin registriert, antwortet der Endpunkt mit 404.
 - **Gleiches Verhalten in `/v1.0/action/<action>`:** Der vorhandene Action-Endpunkt (`api/action/__init__.py`) antwortet heute auch ohne registriertes Plugin mit 200 und leerem `output`. Er wird ebenfalls auf `Plugin.execute_action` und damit auf 404 und den Ablauf `before`/`after` umgestellt. Dabei darf das `except Exception` dort die `HTTPException` aus `abort()` nicht abfangen, sonst wird aus 404 (und aus dem heutigen 400 bei fehlendem JSON) ein 500.
 - **Antwort:** `params['output']` als JSON mit Status 200.
 - **Fehler:** `api.errors.BadRequest` → 400, `api.errors.NotAllowed` → 403, `api.errors.NotFound` → 404, jede andere Exception → 500. Bei 400, 403 und 404 geht der Text der Exception an den Client, bei 500 nur eine allgemeine Meldung. Die Details stehen im Log und in `api_process_log` (siehe [plugins.md](plugins.md), „Eigene Endpunkte“).
-- **`raise_exception: True`:** Eine Aktion hinter einem Endpunkt muss Fehler weitergeben. Sonst fängt der Wrapper die Exception ab, und der Client bekommt 200 mit leerem `output`. `ActionEndpoint` warnt beim Registrieren im Log, wenn die Aktion `raise_exception` nicht gesetzt hat.
+- **`raise_exception: True`:** Eine Aktion hinter einem Endpunkt muss Fehler weitergeben. Sonst fängt der Wrapper die Exception ab, und der Client bekommt 200 mit leerem `output`. `api.endpoint.register` warnt beim Registrieren im Log, wenn eines der synchronen Plugins der Aktion (`before` oder `after`, `run_async=0`) `raise_exception` nicht auf `True` setzt. Asynchrone Plugins zählen nicht, sie können die Antwort ohnehin nicht beeinflussen. Ist für die Aktion beim Registrieren noch kein Plugin eingetragen, gibt es keine Warnung: Der Endpunkt antwortet dann mit 404, bis eines eingetragen ist.
 
 **Folgen:**
 
@@ -534,6 +567,8 @@ Braucht ein Endpunkt wirklich die volle Kontrolle über Flask, gehört er nicht 
 
 **Übergang:** Vorhandene `Resource`-Endpunkte in Lösungen (`iot_endpoint_device`, `tuxlog_endpoint_adif`, `tuxlog_endpoint_cty`, `tuxlog_adif`) und die Registrierung über `AppInfo.get_api(...).add_resource(...)` in `$app_start`-Plugins der alten Form laufen unverändert weiter. Sie werden in Stufe 4 umgestellt (siehe 10).
 
+**Antwortformat beim Umstellen:** Ein umgestellter Endpunkt antwortet mit `output` als JSON. Bisherige Antworten können anders aussehen, z. B. antwortet `iot_endpoint_device` heute mit `"OK"`. Vor dem Umstellen prüfen, welche Clients (Geräte, Skripte) den Endpunkt aufrufen und ob sie die Antwort auswerten. Wenn ja, entweder die Clients anpassen oder den Endpunkt erst umstellen, wenn 12.2 entschieden ist.
+
 ## 9. Tests
 
 ### 9.1 Grundsätze
@@ -549,7 +584,7 @@ Braucht ein Endpunkt wirklich die volle Kontrolle über Flask, gehört er nicht 
 
 **Ohne Datenbank** (`test/test_plugin_api_unit.py`):
 
-- Erkennung der Form: drei Parameter → alt; vier Parameter, `*args` → neu; `execute(context, plugin_context, params, api=None)` → neu.
+- Erkennung der Form: drei Parameter → alt; vier Parameter, `*args` → neu; `execute(context, plugin_context, params, api=None)` → neu; fünf Parameter, der fünfte mit Vorgabewert → neu; fünf Pflichtparameter → alt (der Aufruf scheitert mit `TypeError`).
 - `ContextProxy`: Erlaubte Methoden reichen an eine Attrappe des `Context` weiter. Alle gesperrten Methoden aus 6.3, z. B. `get_connection()`, `commit()` und `close()`, lösen `RestApiNotAllowed` aus. Ein unbekannter Name löst `AttributeError` aus, `hasattr` liefert dafür `False` und `getattr(..., default)` den Vorgabewert. `repr()` und `str()` zeigen Benutzer und Session, nicht den echten `Context`. Es gibt kein Attribut, das den echten `Context` liefert.
 - `Plugin.create_api()` ohne Registrierung löst die Exception aus 4.4 aus, mit Registrierung entsteht bei jedem Aufruf ein neues Objekt.
 
@@ -576,7 +611,7 @@ Jede Zeile ist mindestens ein Test. „Unit“ steht für `test/test_plugin_api_
 | `api.meta.*` | Weiterreichen aller Parameter | Metadaten einer bekannten Tabelle; unbekannte Tabelle → Fehler wie bei `read_table_meta` |
 | `api.permission.*` | ohne `username` gilt der angemeldete Benutzer | Admin und Nicht-Admin (wie `test_plugin_api_mcp_schema`) |
 | `api.action.call` | – | Rückgabe von `output`; fehlende Aktion mit `required=True` → Exception, mit `required=False` → `None`; Exception der Aktion mit `raise_exception: True` kommt beim Aufrufer an; aufgerufene Aktion der alten und der neuen Form; `after` läuft nach `before` und sieht dessen `output`; `after` entfällt nach `cancel` und nach weitergegebener Exception; Aktion nur mit `after`-Eintrag läuft |
-| `api.db.commit` | ruft `commit()` am echten Context auf, nicht am Proxy | eingefügter Datensatz ist nach `commit()` über eine zweite Verbindung sichtbar, vorher nicht; im synchronen und im asynchronen Plugin |
+| `api.db.commit` | ruft `commit()` am echten Context auf, nicht am Proxy | eingefügter Datensatz ist nach `commit()` über eine zweite Verbindung sichtbar, vorher nicht; im synchronen und im asynchronen Plugin. Die Testtabelle hat keine registrierten Plugins, sonst committet `ProcessTools.create_process` schon vorher (siehe 5.6) |
 | `api.process.set_status_info`, `cancel` | `cancel()` setzt `plugin_context['cancel']` | Statustext in `api_process_log`, über eine zweite Verbindung sofort lesbar; ein vorher im selben Plugin-Lauf eingefügter, noch nicht committeter Datensatz ist danach über eine zweite Verbindung nicht sichtbar; `cancel()` in einem synchronen `before`-Plugin verwirft ein `insert` |
 | `api.file.*` | Weiterreichen an `File` | Datei anlegen, prüfen, lesen, ändern, danach löschen |
 | `api.mqtt.client`, `publish` | `MqttClient` als Attrappe: Topic mit ersetztem `$instance`, Payload, `retain`, Verbindung wird geschlossen. Ohne Broker, deshalb nur Unit | – |
@@ -604,9 +639,11 @@ Zwei Tests ohne Datenbank sichern, dass die Fassade nicht still wächst oder sic
 - Eine Aktion ohne registriertes Plugin ergibt 404, über `api.endpoint.register` und über `POST /v1.0/action/<action>`.
 - `POST /v1.0/action/<action>` ohne JSON-Body ergibt weiterhin 400, nicht 500.
 - `POST /v1.0/action/<action>` führt `before` und danach `after` aus, `output` enthält die Werte beider.
-- Eine Aktion ohne `raise_exception: True` erzeugt beim Registrieren eine Warnung im Log.
+- Eine Aktion mit einem synchronen Plugin ohne `raise_exception: True` erzeugt beim Registrieren eine Warnung im Log. Ein asynchrones Plugin ohne `raise_exception` und eine Aktion ohne eingetragenes Plugin erzeugen keine.
+- Ein JSON-Body, der kein Objekt ist (Array, Zahl), ergibt 400, ohne dass die Aktion läuft. Ein leerer Body ergibt ein leeres `input` bzw. nur Pfad- und Query-Werte.
 - `api.request.files()` liefert hochgeladene Dateien, auch in einer Aktion, die per `api.action.call` aus der Endpunkt-Aktion aufgerufen wird. `files(name)` liefert nur die Dateien dieses Felds. In einem asynchronen Plugin und außerhalb eines Endpunkts liefert es eine leere Liste. Nach dem Request ist `$request_files` am `Context` wieder leer, auch wenn die Aktion eine Exception auslöst. Dateiinhalte stehen nicht in `api_process_log`.
 - Dieselbe URL mit zwei Methoden, die auf verschiedene Aktionen zeigen.
+- Zwei URLs mit verschiedenen Aktionen: Jede ruft ihre eigene Aktion auf (`ActionEndpoint` bekommt den Aktionsnamen über `resource_class_kwargs`, eigener Endpoint-Name je Registrierung).
 
 ### 9.6 Architekturtest
 
@@ -621,7 +658,7 @@ Alle bestehenden Tests laufen unverändert weiter. Das ist zugleich der Nachweis
 
 ## 10. Einführung in Stufen
 
-1. **Core:** `ContextProxy`, Erkennung der Form, `register_api()` und `create_api()` in `core/plugin.py`, `services/plugin_api.py`, `Plugin.register_api(PluginApi)` in den Einstiegspunkten, `Plugin.execute_action` (5.5) mit `before`/`after` und 404 in `/v1.0/action/<action>` (8.6), Statustext mit eigener Verbindung (5.2, `api.process`), Tests aus 9.2 bis 9.5 einschließlich Schnittstellen- und Vollständigkeitstest. Es muss kein Plugin geändert werden.
+1. **Core:** `ContextProxy`, Erkennung der Form, `register_api()` und `create_api()` in `core/plugin.py`, `services/plugin_api.py`, `Plugin.register_api(PluginApi)` in den Einstiegspunkten, `Plugin.execute_action` (5.5) mit `before`/`after` und 404 in `/v1.0/action/<action>` (8.6), Statustext mit eigener Verbindung (5.2, `api.process`), Tests aus 9.2 bis 9.5 einschließlich Schnittstellen- und Vollständigkeitstest. Es muss kein Plugin geändert werden. **Verhalten ändert sich trotzdem:** `POST /v1.0/action/<action>` antwortet ohne registriertes Plugin mit 404 statt 200, und vorhandene `after`-Einträge für Aktionen laufen ab jetzt bei jedem Aufruf (5.5). Vorher prüfen: Clients dieses Endpunkts (`mcpservice.py` mit den Einträgen in `api_mcp_tool`, Skripte, Geräte), die sich auf 200 verlassen, und die `after`-Einträge in `api_event_handler` jeder Instanz.
 2. **Eigene Plugins:** die Plugins dieses Repositorys auf die neue Form umstellen, einschließlich `api_exec_inline_code` (8.1). Vorher den Inline-Code in `api_event_handler` jeder Instanz prüfen und auf `api` umstellen.
 3. **Neue Regeln R5 und R6 im Architekturtest** (siehe 8.5): Ein Plugin der neuen Form importiert nichts aus `core` oder `services` (R5). Kein Modul importiert ein Plugin mit `execute()` (R6). Für Lösungen warnt `tools/solution.py` wie bei R3 und R4.
 4. **Lösungen:** IoTSensorNet, tuxlog, restapi.bank umstellen, zuerst die direkten `execute()`-Aufrufe (8.2), dann die Hilfsmodule (8.3). Die `Resource`-Endpunkte werden zu Aktionen mit `api.endpoint.register` (8.6).
