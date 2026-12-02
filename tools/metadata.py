@@ -13,6 +13,8 @@ from services.outdataformatter import OutDataFormatter
 from core.fetchxmlparser import FetchXmlParser
 from services.database import DatabaseServices
 from core.meta import read_table_meta
+from core.plugin import Plugin
+from services.plugin_api import PluginApi
 import jinjainit
 
 jinjainit.init()
@@ -47,6 +49,7 @@ password=args.password
 script_dir=os.path.dirname(os.path.realpath(__file__))
 
 AppInfo.init(__name__, CONFIG['default'])
+Plugin.register_api(PluginApi)
 
 print(f"Host............:{AppInfo.get_current_config('mysql','host')}")
 print(f"Database........:{AppInfo.get_current_config('mysql','database')}")

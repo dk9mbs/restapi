@@ -1,6 +1,6 @@
 # Spezifikation: Plugin-Fassade (`api`) und Context-Proxy
 
-Stand: 02.12.2026 · Status: Entwurf, nicht umgesetzt · Repository: restapi (Core)
+Stand: 02.12.2026 · Status: Stufe 1 (Core) umgesetzt, Stufen 2 bis 5 offen (siehe 10) · Repository: restapi (Core)
 
 ## 1. Problem
 
@@ -693,6 +693,28 @@ Alle bestehenden Tests laufen unverändert weiter. Das ist zugleich der Nachweis
 3. **Neue Regeln R5 und R6 im Architekturtest** (siehe 8.5): Ein Plugin der neuen Form importiert nichts aus `core` oder `services` (R5). Kein Modul importiert ein Plugin mit `execute()` (R6). Für Lösungen warnt `tools/solution.py` wie bei R3 und R4.
 4. **Lösungen:** IoTSensorNet, tuxlog, restapi.bank umstellen, zuerst die direkten `execute()`-Aufrufe (8.2), dann die Hilfsmodule (8.3). Die `Resource`-Endpunkte werden zu Aktionen mit `api.endpoint.register` (8.6).
 5. **R1 verschärfen:** Wenn alle Plugins und Hilfsmodule umgestellt sind, dürfen Plugins nur noch `shared` und `plugins` importieren (das Folgethema in [architecture-test.md](architecture-test.md), Abschnitt 9). Erst ab dann ist die Form mit drei Argumenten veraltet. Entfernt wird sie nicht ohne eigene Entscheidung.
+
+### 10.1 Stand der Umsetzung
+
+**Stufe 1 ist umgesetzt** (02.12.2026):
+
+| Teil | Ort |
+|---|---|
+| `ContextProxy` | `core/context.py` |
+| Erkennung der Form (`is_new_form`, `call_plugin`), `Plugin.register_api()`, `Plugin.create_api()`, `Plugin.execute_action()`, `Plugin.get_plugins()`, Statustext mit eigener Verbindung | `core/plugin.py` |
+| `RestApiBadRequest`, `RestApiNotFound`, `ActionNotRegistered`, `PluginApiMisuse` | `core/exceptions.py` |
+| `PluginApi` mit allen Bereichen aus 5.2 | `services/plugin_api.py` |
+| `ActionEndpoint`, Aufbau von `input` (`read_input`), Abbildung der Fehler (`run_action`) | `services/action_endpoint.py` |
+| `/v1.0/action/<action>` über `run_action` | `api/action/__init__.py` |
+| `Plugin.register_api(PluginApi)` | `restapi.py`, `timerservice.py`, `msgservice.py`, `tools/metadata.py`, Tests mit Plugins der neuen Form |
+| Tests aus 9.2 bis 9.5 | `test/test_plugin_api_unit.py` (ohne Datenbank, mit `EXPECTED_API`), `test/test_plugin_api.py` (mit Datenbank und Flask-Testclient) |
+
+Festlegungen bei der Umsetzung:
+
+- **Erkennung der Form:** „mit vier positionalen Argumenten aufrufbar“ (4.2) prüft `inspect.signature(fn).bind(None, None, None, None)`. Das deckt alle Fälle aus 4.2 ab, auch `*args`.
+- **`api.errors`** enthält `NotAllowed`, `BadRequest`, `NotFound`, `ActionNotRegistered`, `WrongFetchMode`, `FileNotFoundInDatabase` und `TableMetaDataNotFound`.
+- **`/v1.0/action/<action>`** verlangt ein JSON-Objekt als Body. Ein JSON-Array oder ein Body ohne JSON ergibt 400. `NameError` aus einem Plugin ergab dort bisher 400 mit dem Text der Exception, jetzt wie jede andere Exception 500 mit einer allgemeinen Meldung (8.6).
+- **`raise_exception: True`:** Gibt der Wrapper eine Exception weiter, schreibt er wie bisher keinen Endstatus in `api_process_log` (der Eintrag bleibt bei `status_id=0`). Das gilt für beide Formen und ist unverändert.
 
 ## 11. Dokumentation
 

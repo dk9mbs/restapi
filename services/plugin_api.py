@@ -1,0 +1,302 @@
+"""
+Facade for plugins of the new form: execute(context, plugin_context, params, api).
+
+One PluginApi object belongs to exactly one plugin run. It holds the real
+context and passes it to core and services, the plugin only sees the
+ContextProxy (api.context). Specification: docs/plugin-api.md.
+
+Every public function is part of the interface for plugins in other
+repositories: test/test_plugin_api_unit.py (EXPECTED_API) fails on any change.
+"""
+import hashlib
+import importlib
+import json
+
+from core import log
+from core import exceptions
+from core.appinfo import AppInfo
+from core.fetchxmlparser import FetchXmlParser, escape_xml_value
+from core.fetchsqlparser import FetchSqlParser
+from core.file import File
+from core.jinjaenv import JinjaEnvironment
+from core.jsontools import json_serial, merge
+from core.meta import read_table_meta, read_table_field_meta, read_all_table_meta
+from core.permission import Permission
+from core.plugin import Plugin, ProcessTools, Config
+from core.setting import Setting
+from services.action_endpoint import ActionEndpoint, REQUEST_FILES_KEY
+from services.database import DatabaseServices
+from services.fetchxml import build_fetchxml_by_alias, build_fetchxml_lookup
+from services.jinjatemplate import JinjaTemplate
+from services.mqtt_client import MqttClient
+from services.table_info import TableInfo
+
+logger=log.create_logger(__name__)
+
+# fetch modes a plugin may use: 0 all rows as list, 1 one row (dict or None)
+ALLOWED_FETCH_MODES=[0, 1]
+
+def _check_fetch_mode(fetch_mode):
+    if fetch_mode not in ALLOWED_FETCH_MODES:
+        raise exceptions.WrongFetchMode(f"fetch_mode {fetch_mode} not allowed in plugins, use 0 or 1")
+
+
+class _Db:
+    def __init__(self, context):
+        self._context=context
+
+    def fetchxml(self, xml, run_as_system=False, fetch_mode=0, page=0, page_size=0):
+        _check_fetch_mode(fetch_mode)
+        parser=FetchXmlParser(xml, self._context, page, page_size)
+        return DatabaseServices.exec(parser, self._context, run_as_system=run_as_system, fetch_mode=fetch_mode)
+
+    def fetchsql(self, sql, run_as_system=False, fetch_mode=0, page=0, page_size=0):
+        _check_fetch_mode(fetch_mode)
+        parser=FetchSqlParser(sql, self._context, page, page_size)
+        return DatabaseServices.exec(parser, self._context, run_as_system=run_as_system, fetch_mode=fetch_mode)
+
+    def by_alias(self, alias, id=None, data=None, type="select", run_as_system=False, fetch_mode=0, **kwargs):
+        _check_fetch_mode(fetch_mode)
+        xml=build_fetchxml_by_alias(self._context, alias, id=id, data=data, type=type, **kwargs)
+        return self.fetchxml(xml, run_as_system=run_as_system, fetch_mode=fetch_mode)
+
+    def lookup(self, alias, filter_field_name=None, filter_value=None, fields_select=[], run_as_system=False, fetch_mode=0, **kwargs):
+        _check_fetch_mode(fetch_mode)
+        xml=build_fetchxml_lookup(self._context, alias, filter_field_name=filter_field_name,
+            filter_value=filter_value, fields_select=list(fields_select), **kwargs)
+        return self.fetchxml(xml, run_as_system=run_as_system, fetch_mode=fetch_mode)
+
+    def build_by_alias(self, alias, id=None, data=None, type="select", **kwargs):
+        return build_fetchxml_by_alias(self._context, alias, id=id, data=data, type=type, **kwargs)
+
+    def escape(self, value):
+        return escape_xml_value(value)
+
+    def objects(self, model):
+        return model.objects(self._context)
+
+    def insert(self, entity):
+        return entity.insert(self._context)
+
+    def update(self, entity):
+        return entity.update(self._context)
+
+    def commit(self):
+        self._context.commit()
+
+
+class _Setting:
+    def __init__(self, context):
+        self._context=context
+
+    def get_value(self, name, default_value=''):
+        return Setting.get_value(self._context, name, default_value)
+
+
+class _Meta:
+    def __init__(self, context):
+        self._context=context
+
+    def table(self, alias=None, table_name=None, table_id=None):
+        return read_table_meta(self._context, alias=alias, table_name=table_name, table_id=table_id)
+
+    def fields(self, table_alias=None, table_id=None):
+        return read_table_field_meta(self._context, table_alias=table_alias, table_id=table_id)
+
+    def all_tables(self):
+        return read_all_table_meta(self._context)
+
+    def table_info(self, table_name=None, table_alias=None, table_id=None):
+        return TableInfo(self._context, table_name=table_name, table_alias=table_alias, table_id=table_id)
+
+
+class _Permission:
+    def __init__(self, context):
+        self._context=context
+
+    def _username(self, username):
+        if username==None:
+            return self._context.get_username()
+        return username
+
+    def is_admin(self, username=None):
+        return Permission().is_admin(self._context, self._username(username))
+
+    def table_permissions(self, username=None):
+        return Permission().read_table_permissions(self._context, self._username(username))
+
+    def validate(self, mode, table, username=None):
+        return Permission().validate(self._context, mode, self._username(username), table)
+
+
+class _Action:
+    def __init__(self, context):
+        self._context=context
+
+    def call(self, name, input, required=True):
+        try:
+            return Plugin.execute_action(self._context, name, input)
+        except exceptions.ActionNotRegistered as err:
+            # only the called action may be missing, not one further down the chain
+            if not required and err.action==name:
+                return None
+            raise
+
+
+class _Process:
+    def __init__(self, context, plugin_context):
+        self._context=context
+        self._plugin_context=plugin_context
+
+    def set_status_info(self, text):
+        ProcessTools.set_process_status_info(self._context, self._plugin_context, text)
+
+    def cancel(self):
+        self._plugin_context['cancel']=True
+
+
+class _File:
+    def __init__(self, context):
+        self._context=context
+
+    def read(self, remote_path):
+        return File().read_file(self._context, remote_path)
+
+    def create(self, file, remote_path, **args):
+        return File().create_file(self._context, file, remote_path, **args)
+
+    def update(self, file, remote_path, **args):
+        return File().update_file(self._context, file, remote_path, **args)
+
+    def exists(self, remote_path):
+        return File().exists_file(self._context, remote_path)
+
+
+class _Mqtt:
+    def __init__(self, context):
+        self._context=context
+
+    #
+    # Context manager, yields the paho client:
+    # with api.mqtt.client() as client: client.publish(...)
+    #
+    def client(self):
+        return MqttClient(self._context)
+
+    def publish(self, topic, payload, retain=False):
+        topic=topic.replace("$instance", AppInfo.get_current_config("instance", "id", "_"))
+        with MqttClient(self._context) as client:
+            client.publish(topic, payload, retain=retain)
+
+
+class _Template:
+    def __init__(self, context):
+        self._context=context
+
+    def from_string(self, text):
+        return JinjaTemplate.create_string_template(self._context, text)
+
+    def from_file(self, path):
+        return JinjaTemplate.create_file_template(self._context, path)
+
+    # changes the jinja environment of the process: only in $app_start
+    def register_function(self, alias, fn):
+        JinjaEnvironment.register_template_function(alias, fn)
+
+    # changes the jinja environment of the process: only in $app_start
+    def register_filter(self, alias, fn):
+        JinjaEnvironment.register_filter_function(alias, fn)
+
+
+class _Endpoint:
+    def __init__(self, context, logger):
+        self._context=context
+        self._logger=logger
+
+    #
+    # Connects an url with an action. Only in $app_start plugins (convention, not checked).
+    #
+    def register(self, url, action, methods=['POST'], blueprint="solution"):
+        methods=sorted(m.upper() for m in methods)
+        key=f"{action}|{url}|{','.join(methods)}"
+        # no dot in the endpoint name: flask splits blueprint and endpoint at the dot
+        endpoint="action_"+hashlib.sha1(key.encode("utf-8")).hexdigest()[:16]
+
+        self._warn_without_raise_exception(action)
+
+        AppInfo.get_api(blueprint).add_resource(ActionEndpoint, url, methods=methods,
+            endpoint=endpoint, resource_class_kwargs={"action": action})
+
+    #
+    # Sync plugins behind an endpoint must raise their exceptions,
+    # otherwise the client gets 200 with an empty output.
+    #
+    def _warn_without_raise_exception(self, action):
+        handler=Plugin(self._context, action, "execute")
+        for p in handler.get_plugins():
+            if p['run_async']!=0:
+                continue
+            try:
+                mod=importlib.import_module(p['plugin_module_name'])
+            except Exception as err:
+                self._logger.warning(f"endpoint for action {action}: cannot import {p['plugin_module_name']}: {err}")
+                continue
+            if Config(mod).get_value('raise_exception', False)!=True:
+                self._logger.warning(f"endpoint for action {action}: plugin {p['plugin_module_name']} "
+                    "does not set raise_exception=True, errors are answered with 200")
+
+
+class _Request:
+    def __init__(self, context):
+        self._context=context
+
+    #
+    # Uploaded files of the request (only in actions behind an endpoint).
+    # Each file has filename, content_type and read().
+    #
+    def files(self, name='file'):
+        files=self._context.get_userdata(REQUEST_FILES_KEY) or {}
+        return files.get(name, [])
+
+
+class _Json:
+    serial=staticmethod(json_serial)
+
+    def dumps(self, obj):
+        return json.dumps(obj, default=json_serial)
+
+    def merge(self, a, b):
+        return merge(a, b)
+
+
+class _Errors:
+    NotAllowed=exceptions.RestApiNotAllowed
+    BadRequest=exceptions.RestApiBadRequest
+    NotFound=exceptions.RestApiNotFound
+    ActionNotRegistered=exceptions.ActionNotRegistered
+    WrongFetchMode=exceptions.WrongFetchMode
+    FileNotFoundInDatabase=exceptions.FileNotFoundInDatabase
+    TableMetaDataNotFound=exceptions.TableMetaDataNotFound
+
+
+class PluginApi:
+    def __init__(self, context, proxy, plugin_context, module_name):
+        self.context=proxy
+        self.log=log.create_logger(module_name)
+        self.db=_Db(context)
+        self.setting=_Setting(context)
+        self.meta=_Meta(context)
+        self.permission=_Permission(context)
+        self.action=_Action(context)
+        self.process=_Process(context, plugin_context)
+        self.file=_File(context)
+        self.mqtt=_Mqtt(context)
+        self.template=_Template(context)
+        self.endpoint=_Endpoint(context, self.log)
+        self.request=_Request(context)
+        self.json=_Json()
+        self.errors=_Errors
+        self.instance_id=AppInfo.get_current_config("instance", "id", "_")
+
+    def __repr__(self):
+        return f"<PluginApi {self.context!r}>"

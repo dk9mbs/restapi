@@ -69,3 +69,26 @@ class WrongJwtTokenType(Exception):
 
 class IdentifierNotAllowedInFetchXml(Exception):
     pass
+
+class RestApiBadRequest(Exception):
+    pass
+
+class RestApiNotFound(Exception):
+    pass
+
+#
+# No plugin (before or after) is registered for the action.
+# err.action is the name of the missing action.
+#
+class ActionNotRegistered(Exception):
+    def __init__(self, action):
+        super().__init__(f"action not registered: {action}")
+        self.action=action
+
+#
+# A plugin used something that is not available in plugins
+# (e.g. context.get_connection() on the context proxy). A programming error,
+# not a permission problem.
+#
+class PluginApiMisuse(Exception):
+    pass

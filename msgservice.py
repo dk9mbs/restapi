@@ -13,6 +13,7 @@ from core.fetchxmlparser import FetchXmlParser
 from services.database import DatabaseServices
 from core.plugin import ProcessTools
 from core.setting import Setting
+from services.plugin_api import PluginApi
 from shared.model import *
 
 class Session:
@@ -21,6 +22,7 @@ class Session:
         self._name=name
 
         AppInfo.init(__name__, CONFIG['default'])
+        Plugin.register_api(PluginApi)
         user=AppInfo.system_credentials()
         self.session_id=AppInfo.login(user['username'],user['password'])
         if self.session_id==None:

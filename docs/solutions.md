@@ -76,5 +76,5 @@ Zwischen dem Löschen und dem Neuanlegen der eigenen Zeilen in `install.sql` feh
 - [ ] IDs im eigenen Bereich
 - [ ] Neue Tabellen in `api_table` mit Rechten in `api_group_permission`, nur so weit wie nötig
 - [ ] Plugin-Dateien mit dem Präfix der Lösung, keine Unterordner
-- [ ] Plugins erfüllen die Checkliste in [plugins.md](plugins.md)
+- [ ] Plugins erfüllen die Checkliste in [plugins.md](plugins.md), neue Plugins in der Form mit vier Argumenten (`execute(context, plugin_context, params, api)`, siehe [plugin-api.md](plugin-api.md))
 - [ ] Nach dem Import: `tools/metadata.py` (bei geänderten Tabellen) und `./services.sh restart`
