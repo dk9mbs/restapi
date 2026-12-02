@@ -41,7 +41,7 @@ rc=$?
 # With the restapi venv above they are skipped.
 MCPPYTHON=../venv/mcp/bin/python
 if [ -x "$MCPPYTHON" ]; then
-    "$MCPPYTHON" -m unittest discover -v $BUFFER -p 'test_mcp_docs.py' || rc=1
+    "$MCPPYTHON" -m unittest discover -v $BUFFER -p 'test_mcp_*.py' || rc=1
 else
     echo "WARNING: $MCPPYTHON not found, MCP tests not run"
 fi

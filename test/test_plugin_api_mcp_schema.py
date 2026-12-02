@@ -3,6 +3,7 @@ import unittest
 from config import CONFIG
 from core.appinfo import AppInfo
 from core.context import ContextProxy
+from core.exceptions import RestApiNotFound
 from core.plugin import Plugin
 from services.plugin_api import PluginApi
 from core.fetchsqlparser import FetchSqlParser
@@ -63,12 +64,13 @@ class TestPluginApiMcpSchema(unittest.TestCase):
         self.assertIn("id", fields)
         self.assertIn("name", fields)
 
+    # NotFound: /v1.0/action answers 404 with the text, so the MCP client sees it
     def test_004_non_admin_describe_forbidden_table(self):
-        with self.assertRaises(Exception):
+        with self.assertRaises(RestApiNotFound):
             _execute(self.mcp_context, {"table": "api_user"})
 
     def test_005_describe_unknown_table(self):
-        with self.assertRaises(Exception):
+        with self.assertRaises(RestApiNotFound):
             _execute(self.context, {"table": "this_table_does_not_exist"})
 
 

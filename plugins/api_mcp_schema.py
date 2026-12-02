@@ -64,7 +64,7 @@ def execute(context, plugin_context, params, api):
     # nur Tabellen beschreiben, die der Benutzer auch lesen darf
     match=[t for t in tables if t['table']==table]
     if len(match)==0:
-        raise Exception(f"Tabelle '{table}' unbekannt oder keine Leseberechtigung")
+        raise api.errors.NotFound(f"Tabelle '{table}' unbekannt oder keine Leseberechtigung")
 
     params['output']['table']=match[0]
     params['output']['fields']=_read_fields(api, table)

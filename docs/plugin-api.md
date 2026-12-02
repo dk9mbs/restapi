@@ -727,6 +727,14 @@ Weitere Punkte der Umstellung:
 - `api_mqtt_endpoint` serialisiert die Nutzlast mit `api.json.dumps` (also auch Datum und `Decimal`).
 - Alle Tests mit `AppInfo.init` registrieren die Fassade, weil Tabellen-Plugins der neuen Form (z. B. `api_exec_inline_code`, `api_send_ntfy`) auch in Tests laufen, die sie nicht direkt aufrufen.
 
+**MCP-Server** (`mcpservice.py`, ruft Aktionen über `/v1.0/action/<action>` auf):
+
+- Fehler, die das Modell sehen soll, lösen Aktionen hinter einem MCP-Tool mit `api.errors.BadRequest`, `NotAllowed` oder `NotFound` aus. Eine andere Exception kommt dort nur noch als allgemeine Meldung an. `api_mcp_schema` meldet eine unbekannte oder nicht lesbare Tabelle deshalb mit `NotFound` (404).
+- `mcpservice.py` gibt bei Fehlern nur noch den Text aus `message` an das Modell weiter (`_error_text`), Tests in `test/test_mcp_action.py`.
+- Antworten mit 404 enthalten keine Liste ähnlicher URLs mehr (`ERROR_404_HELP=False` in `AppInfo.init`).
+- Das `output` einer Aktion wird mit `json_serial` serialisiert: Datum und Zeit als ISO 8601 (bisher das HTTP-Datumsformat von Flask), `Decimal` als Text (bisher ein Fehler).
+- `install/db/basedata.sql` trug die Handler von `api_mcp_schema` und `api_mcp_demo` bei jedem Lauf von `install.sh` erneut ein, weil `api_event_handler` keinen eindeutigen Schlüssel hat. Die Aktionen liefen dadurch mehrfach pro Aufruf. Die Einträge werden jetzt nur angelegt, wenn sie fehlen, und vorhandene Duplikate (samt ihren Einträgen in `api_process_log`) werden beim nächsten Lauf entfernt.
+
 **Stufe 3 ist umgesetzt** (02.12.2026): R5 und R6 in `tools/architecture.py` (`plugin_form()`, `plugin_modules()`, Parameter `plugin_modules` von `check_source`/`check_file`), Tests in `test/test_architecture.py` (9.6), Warnungen in `tools/solution.py`. Das Repository ist ohne Treffer. In den Lösungen trifft R6 die direkten Aufrufe aus 8.5 (`iot_action_device_switch`, `iot_app_start`, `iot_endpoint_device`). `api_action_set_record_meta` ist kein Treffer mehr, es wurde in Stufe 2 umgestellt.
 
 **Stufen 4 und 5** betreffen die Repositorys der Lösungen (IoTSensorNet, tuxlog, restapi.bank) und sind hier nicht umsetzbar.

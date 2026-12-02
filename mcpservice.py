@@ -4,8 +4,10 @@ MCP-Server für das dk9mbs restapi-Ökosystem.
 Core:     generische CRUD-Tools über den FetchXML-Endpunkt /v1.0/data
 Plugins:  fachliche Tools kommen aus dem bestehenden restapi-Pluginsystem.
           Jede Zeile in api_mcp_tool wird zu einem MCP-Tool, das die Action
-          /v1.0/action/<action> aufruft. Dahinter steckt ein ganz normales Plugin
-          (api_event_handler: publisher=<action>, event='execute', type='before').
+          /v1.0/action/<action> aufruft. Dahinter steckt eine ganz normale Aktion
+          (api_event_handler: publisher=<action>, event='execute', erst type='before',
+          dann type='after'). Antworten: 200 mit output, 400/403/404 mit dem Text des
+          Plugins, 404 auch ohne registriertes Plugin, 500 nur mit allgemeiner Meldung.
 
 Installation:   pip install "mcp>=2" httpx pydantic jsonschema
 Start lokal:    python mcpservice.py                                   (stdio)
@@ -105,6 +107,17 @@ def _to_xml(root: ET.Element) -> str:
     return ET.tostring(root, encoding="unicode")
 
 
+def _error_text(resp: httpx.Response) -> str:
+    """{"message": "..."} der restapi (flask-restx) als Text, sonst die Antwort selbst."""
+    try:
+        data = resp.json()
+        if isinstance(data, dict) and isinstance(data.get("message"), str):
+            return data["message"][:500]
+    except ValueError:
+        pass
+    return resp.text[:500]
+
+
 async def _request(path: str, *, xml: str | None = None, payload: Any = None) -> Any:
     headers = {"apikey": API_KEY} if API_KEY else {}
     async with httpx.AsyncClient(timeout=30) as client:
@@ -114,8 +127,9 @@ async def _request(path: str, *, xml: str | None = None, payload: Any = None) ->
         else:
             resp = await client.post(f"{API_BASE}{path}", json=payload, headers=headers)
     if resp.status_code >= 400:
-        # Fehlertext der restapi an das Modell durchreichen (z. B. fehlende Berechtigung)
-        raise ToolError(f"restapi {resp.status_code}: {resp.text[:500]}")
+        # Fehlertext der restapi an das Modell durchreichen (z. B. fehlende Berechtigung).
+        # Bei 500 ist das nur eine allgemeine Meldung, die Details stehen im Log der restapi.
+        raise ToolError(f"restapi {resp.status_code}: {_error_text(resp)}")
     try:
         return resp.json()
     except ValueError:
