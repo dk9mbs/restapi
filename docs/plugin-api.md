@@ -67,6 +67,7 @@ Das Ergebnis ist eine reine Funktion des Moduls. Die Kosten von `inspect.signatu
 
 - `SyncWrapper.start()` und `AsyncWrapper.run()` rufen je nach Form `fn(context, plugin_context, params)` oder `fn(ContextProxy(context), plugin_context, params, api)` auf.
 - **Fassade erst im Wrapper erzeugen** (`Plugin.create_api(...)`, siehe 4.4), **mit dem Context, mit dem das Plugin läuft.** `AsyncWrapper` meldet sich in `__init__` mit einem eigenen System-Context an. Die Fassade muss in `run()` mit genau diesem Context erzeugt werden, nicht mit dem des Aufrufers.
+- **Modulname für `create_api`:** Die Wrapper bekommen nur die Funktion (`mod.execute`), nicht das Modul. Den Modulnamen liefert die Funktion selbst: `Plugin.create_api(context, plugin_context, self._fn.__module__)`. Eine zusätzliche Übergabe an die Wrapper ist nicht nötig.
 - Fehler beim Erzeugen der Fassade behandelt der Wrapper wie eine Exception im Plugin: Protokoll mit `status_id=20` und `error_text`, `raise_exception` gilt wie bisher.
 - Die Warteschlange des Timer-Dienstes (`run_queue=-1`) und `msgservice.py` laufen über `Plugin.execute()` und brauchen keine eigene Änderung.
 
@@ -124,15 +125,18 @@ Die Funktionen sind nach Bereichen gruppiert, jeder Bereich ist ein Attribut: `a
 |---|---|
 | `api.db.fetchxml(xml, run_as_system=False, fetch_mode=0, page=0, page_size=0)` → `Recordset` | `DatabaseServices.exec(FetchXmlParser(xml, context, page, page_size), context, run_as_system, fetch_mode)` |
 | `api.db.fetchsql(sql, run_as_system=False, fetch_mode=0, page=0, page_size=0)` → `Recordset` | dasselbe mit `FetchSqlParser` |
-| `api.db.by_alias(alias, id=None, data=None, type="select", auto_commit=0, run_as_system=False, fetch_mode=0, **kwargs)` → `Recordset` | `build_fetchxml_by_alias(...)` + Parser + `exec` |
+| `api.db.by_alias(alias, id=None, data=None, type="select", run_as_system=False, fetch_mode=0, **kwargs)` → `Recordset` | `build_fetchxml_by_alias(...)` + Parser + `exec` |
 | `api.db.lookup(alias, filter_field_name=None, filter_value=None, fields_select=[], run_as_system=False, fetch_mode=0, **kwargs)` → `Recordset` | `build_fetchxml_lookup(...)` + Parser + `exec` |
 | `api.db.build_by_alias(...)` → FetchXML-Text | `build_fetchxml_by_alias(context, ...)`, für Plugins, die das XML vor dem Ausführen ändern |
 | `api.db.escape(value)` → `str` | `escape_xml_value(value)` aus `core/fetchxmlparser.py` |
 | `api.db.objects(model)` → Manager | `model.objects(context)` |
 | `api.db.insert(entity)` → id | `entity.insert(context)` |
 | `api.db.update(entity)` | `entity.update(context)` |
+| `api.db.commit()` | `context.commit()` (siehe 5.6) |
 
+- `api.db.by_alias` hat keinen Parameter `auto_commit`. In `build_fetchxml_by_alias` ist er wirkungslos. Committet wird ausdrücklich mit `api.db.commit()` (siehe 5.6).
 - `run_as_system` ist überall standardmäßig `False`. Systemrechte müssen ausdrücklich angefordert werden (siehe Checkliste in [plugins.md](plugins.md)).
+- `fetch_mode` ist überall standardmäßig `0` (alle Zeilen als Liste), `1` liest eine Zeile (Dict oder `None`). Andere Werte lösen vor der Ausführung `WrongFetchMode` aus (`api.errors.WrongFetchMode`). Das gilt bewusst auch für `-1`, den Standard von `DatabaseServices.exec`: Damit wird das Ergebnis nicht gelesen, `get_result()` ist `None` und `after`-Plugins eines `select` bekommen `params['data']=None`, ohne Fehlermeldung. Kein Plugin liest ein solches Recordset später nach. Bei `insert`, `update` und `delete` kostet das Lesen mit `0` nichts, das Ergebnis ist leer.
 - `api.db.objects(api_activity)` bekommt die Modellklasse vom Plugin (`from shared.model import api_activity`), siehe 3.
 - Das zurückgegebene `Recordset` ist dasselbe wie heute (`get_result()`, `get_eof()`, `get_inserted_id()`).
 
@@ -169,8 +173,9 @@ Ohne `username` gilt der angemeldete Benutzer des Plugin-Laufs.
 
 | Aufruf | Bisher |
 |---|---|
-| `api.action.call(name, input, required=True)` → `output` | `Plugin(context, name, "execute").execute('before', {"input": input, "output": {}})` |
+| `api.action.call(name, input, required=True)` → `output` | `Plugin(context, name, "execute").execute('before', {"input": input, "output": {}})`, künftig `Plugin.execute_action(...)` (siehe 5.5) |
 
+- `call` führt erst die `before`- und dann die `after`-Plugins der Aktion aus (siehe 5.5).
 - Ist keine Aktion registriert und `required=True`, löst `call` eine Exception aus. Mit `required=False` gibt es `None` zurück. Damit entfällt die Prüfung, die heute jeder Aufrufer selbst schreibt (siehe [plugins.md](plugins.md), „Andere Plugins aufrufen“).
 - Direkte Aufrufe wie `plugins.iot_action_shelly_mqtt.execute(context, plugin_context, params)`, die es in Lösungen gibt, werden durch `api.action.call` ersetzt (siehe 8.2).
 
@@ -180,6 +185,10 @@ Ohne `username` gilt der angemeldete Benutzer des Plugin-Laufs.
 |---|---|
 | `api.process.set_status_info(text)` | `ProcessTools.set_process_status_info(context, plugin_context, text)` |
 | `api.process.cancel()` | `plugin_context['cancel']=True` |
+
+- **Statustext mit eigener Verbindung:** `ProcessTools.set_process_status_info` schreibt den Text heute über die Verbindung des Plugin-Laufs und committet sie danach. Damit committet ein Plugin, das nur seinen Fortschritt meldet, nebenbei alles, was im selben Request bisher geschrieben wurde. Künftig öffnet die Funktion für den Statustext eine eigene, kurze Verbindung (`AppInfo.create_connection()`), schreibt, committet und schließt sie. Die Transaktion des Plugins bleibt unberührt, der Text ist trotzdem sofort sichtbar. Die Signatur bleibt gleich, die Änderung gilt für Plugins der alten und der neuen Form.
+- **Folge für Importe:** Plugins, die während eines Imports immer wieder einen Statustext setzen (`tuxlog_plugin_import-adif`, `tuxlog_plugin_import-cty`, `bank_plugin_import_csvmt940`, `bank_plugin_set_account_balance`), committen danach nicht mehr bei jedem Statustext. Ganz ohne Zwischen-Commit läuft ein Import trotzdem nur, wenn er keine weiteren Plugin-Läufe auslöst: `ProcessTools.create_process` und `ProcessTools.set_process_status` schreiben das Protokoll in `api_process_log` weiterhin über die Verbindung des Plugin-Laufs und committen sie. Das passiert bei jedem Schreiben in eine Tabelle mit registrierten Plugins und bei jedem `api.action.call`. Ein Request ist auch sonst keine Transaktion: `teardown_request` committet auch nach einem Fehler. Beides ist ein eigenes Thema außerhalb dieser Spezifikation (Issue #169).
+- **Zwischen-Commits** setzt ein Plugin bei Bedarf ausdrücklich mit `api.db.commit()` (siehe 5.6).
 
 **`api.file`: Dateien in `api_file`**
 
@@ -216,13 +225,42 @@ Ohne `username` gilt der angemeldete Benutzer des Plugin-Laufs.
 
 Verbindet eine URL mit einer Aktion. Es wird keine `Resource`-Klasse übergeben. Details in 8.6.
 
+- **Nur in `$app_start`:** `api.endpoint.register` wird ausschließlich in `$app_start`-Plugins aufgerufen (`before` oder `after`). `restapi.py` führt beide Phasen beim Start jedes Prozesses aus, bevor der erste Request kommt.
+- **Konvention, keine Prüfung:** Die Fassade prüft nicht, wo `register` aufgerufen wird. Für die Einhaltung ist der Entwickler des Plugins verantwortlich. Ein Aufruf an anderer Stelle hat kein festgelegtes Verhalten: Während eines Requests gilt ein neuer Endpunkt höchstens in dem einen uwsgi-Prozess, oder Flask lehnt ihn ab. Im Timer- und im Msg-Dienst gibt es keinen Webserver, der ihn bedient.
+
 **`api.request`: Daten des HTTP-Requests (nur in Aktionen hinter einem Endpunkt)**
 
 | Aufruf | Bisher |
 |---|---|
 | `api.request.files(name='file')` → Liste von Dateien mit `filename`, `content_type` und `read()` | `request.files.getlist('file')` |
 
-Leer, wenn die Aktion nicht über einen Endpunkt aufgerufen wurde (z. B. über `api.action.call`, einen Timer oder MCP). Dateiinhalte stehen bewusst nicht in `params`, siehe 8.6.
+Dateiinhalte stehen bewusst nicht in `params`, denn `params` wird bei jedem Plugin-Lauf als JSON in `api_process_log` gespeichert (siehe 8.6).
+
+**Weg der Dateien:** `ActionEndpoint` legt die hochgeladenen Dateien vor dem Aufruf der Aktion am echten `Context` ab und entfernt sie danach wieder. `api.request.files()` liest sie dort. Die Ablage ist ein Wert im Speicher des `Context`-Objekts (`set_userdata`), sie wird nirgends gespeichert und endet mit dem Request.
+
+```python
+# services/action_endpoint.py
+files={name: request.files.getlist(name) for name in request.files}
+context.set_userdata("$request_files", files)
+try:
+    output=Plugin.execute_action(context, action, input)
+finally:
+    context.set_userdata("$request_files", None)
+
+# services/plugin_api.py, Bereich request
+def files(self, name='file'):
+    files=self._context.get_userdata("$request_files") or {}
+    return files.get(name, [])
+```
+
+| Aufruf | Dateien sichtbar? | Grund |
+|---|---|---|
+| Synchrone Aktion hinter einem Endpunkt | ja | |
+| Aktion, die von dieser Aktion mit `api.action.call` aufgerufen wird | ja | Sie läuft im selben `Context`. Das ist gewollt. |
+| Asynchrones Plugin (`run_async=1`) | nein, leere Liste | `AsyncWrapper` hat einen eigenen System-Context, und der Request ist vielleicht schon beendet. |
+| Aufruf über `/v1.0/action/<action>`, Timer, Warteschlange oder MCP | nein, leere Liste | Es gibt keine Dateien. |
+
+Ein Import, der eine große Datei asynchron verarbeiten soll, legt sie im synchronen Teil mit `api.file.create(...)` in `api_file` ab und liest sie im asynchronen Plugin von dort (`api.file.read(...)`).
 
 **`api.json`: JSON**
 
@@ -282,6 +320,54 @@ def execute(context, plugin_context, params, api):
         api.action.call("api_create_alert", {...})
 ```
 
+### 5.5 Ablauf einer Aktion: `before`, dann `after`
+
+Heute führen Aufrufer einer Aktion nur die `before`-Plugins aus. Ein Eintrag mit `type='after'` (`publisher=<aktion>`, `event=execute`) läuft nie. Künftig läuft eine Aktion auf allen Wegen gleich ab: erst alle `before`-, dann alle `after`-Plugins, mit demselben `params`-Objekt. Ein `after`-Plugin sieht also das `output` der `before`-Plugins und kann es ergänzen.
+
+Damit die Wege nicht auseinanderlaufen, liegt der Ablauf an einer Stelle in `core/plugin.py`:
+
+```python
+# core/plugin.py
+@staticmethod
+def execute_action(context, action, input):
+    handler=Plugin(context, action, "execute")
+    if not handler.has_plugins():
+        raise RestApiNotFound(f"action {action} not registered")
+
+    params={"input": input, "output": {}}
+    cancelled=handler.execute('before', params)
+    if not cancelled:
+        handler.execute('after', params)
+
+    return params['output']
+```
+
+- **Wer es nutzt:** `POST /v1.0/action/<action>` (`api/action/__init__.py`), `ActionEndpoint` (8.6) und `api.action.call` (5.2). `api.action.call` mit `required=False` fängt `RestApiNotFound` ab und gibt `None` zurück.
+- **Registriert** ist eine Aktion, wenn es mindestens einen `before`- oder `after`-Eintrag gibt (`Plugin.has_plugins()`). Sonst `RestApiNotFound`, hinter einem Endpunkt 404.
+- **`after` entfällt** wie bei Tabellenänderungen (siehe [plugins.md](plugins.md)), wenn ein `before`-Plugin `cancel` setzt oder eine Exception weitergibt (`raise_exception: True`). Eine Exception, die der Wrapper abfängt (`raise_exception: False`), hält `after` nicht auf.
+- **Asynchrone Plugins** (`run_async=1`) laufen wie bisher in einem eigenen Thread. Sie können `output` nicht mehr beeinflussen und `after` nicht verhindern.
+- **Vor der Umstellung** prüfen, ob es in den Instanzen schon `after`-Einträge für Aktionen gibt. Sie liefen bisher nie und laufen danach bei jedem Aufruf.
+
+### 5.6 Commit: `api.db.commit()`
+
+`api.db.commit()` committet die Transaktion des Plugin-Laufs (`context.commit()` am echten `Context`). Es ist in jedem Plugin erlaubt, synchron und asynchron. **Für die Folgen ist der Entwickler des Plugins verantwortlich.** Ohne `commit()` committet wie bisher der Aufrufer: der Request in `teardown_request`, der `AsyncWrapper` am Ende des Threads.
+
+Committet wird nicht nur die Arbeit des Plugins, sondern alles, was auf derselben Verbindung bisher geschrieben wurde:
+
+| Lauf | Was `api.db.commit()` committet | Risiko |
+|---|---|---|
+| Asynchrones Plugin (`run_async=1`, auch über die Warteschlange) | Nur die Arbeit dieses Plugins. Es hat einen eigenen System-Context. | Gering. Der übliche Fall für Zwischen-Commits bei langen Importen. |
+| Synchrones `before`-Plugin einer Tabellenänderung | Alles, was der Request vor dem Plugin geschrieben hat. Die auslösende Anweisung läuft erst danach. | Schlägt die Anweisung fehl oder setzt ein späteres Plugin `cancel`, bleibt der bereits committete Teil stehen. |
+| Synchrones `after`-Plugin einer Tabellenänderung | Die auslösende Anweisung und alles davor. | Scheitert der Request danach noch, lässt sich nichts mehr zurückrollen. |
+| Synchrone Aktion (`/v1.0/action`, Endpunkt, `api.action.call`) | Alles im Request des Aufrufers, bei `api.action.call` auch die bisherige Arbeit des aufrufenden Plugins. | Der Aufrufer weiß nicht, dass die aufgerufene Aktion committet. |
+
+Regeln für die Dokumentation in [plugins.md](plugins.md):
+
+- **Im Zweifel nicht committen.** Der Normalfall ist ein Plugin ohne `commit()`.
+- **Zwischen-Commits** gehören in asynchrone Plugins, z. B. ein Import, der alle 500 Zeilen committet. Bricht er ab, bleiben die committeten Zeilen stehen. Er sollte deshalb wiederholbar sein, also schon importierte Zeilen erkennen.
+- **Synchron** nur committen, wenn die Folgen aus der Tabelle oben gewollt sind. Eine Aktion, die committet, sagt das in ihrer Beschreibung (`api_mcp_tool.description`, Kommentar im Modul), damit Aufrufer es wissen.
+- **Kein Rollback:** Die Fassade bietet kein `rollback()`. Ein Plugin bricht mit einer Exception ab, den Rest erledigt der Aufrufer.
+
 ## 6. Context-Proxy
 
 ### 6.1 Zweck
@@ -307,7 +393,9 @@ Die Grundlage sind die Methoden, die Plugins heute am `context` aufrufen (`get_u
 ### 6.4 Verhalten
 
 - **Positivliste:** Der Proxy definiert die erlaubten Methoden ausdrücklich. Er leitet nicht per `__getattr__` alles weiter. Neue Methoden am `Context` sind damit für Plugins erst sichtbar, wenn sie bewusst in den Proxy aufgenommen werden.
-- **Klare Meldung:** Der Aufruf einer fehlenden Methode löst `RestApiNotAllowed` aus, mit Hinweis auf die Fassade, z. B. `get_connection() is not available in plugins, use api.db`. Das trifft auch Plugins der neuen Form, die den Proxy an eine `core`-Funktion weitergeben (z. B. `FetchXmlParser(xml, context)` oder `entity.insert(context)`). Diese Funktionen rufen intern `get_connection()` auf. Der richtige Weg ist dann `api.db`.
+- **Klare Meldung:** Der Zugriff auf eine der gesperrten Methoden aus 6.3 (rechte Spalte) löst `RestApiNotAllowed` aus, mit Hinweis auf die Fassade, z. B. `get_connection() is not available in plugins, use api.db` oder `commit() is not available in plugins, use api.db.commit()`. Das trifft auch Plugins der neuen Form, die den Proxy an eine `core`-Funktion weitergeben (z. B. `FetchXmlParser(xml, context)` oder `entity.insert(context)`). Diese Funktionen rufen intern `get_connection()` auf. Der richtige Weg ist dann `api.db`.
+- **Unbekannte Namen:** Jeder andere Name, der weder erlaubt noch gesperrt ist, löst den normalen `AttributeError` aus. So funktionieren `hasattr(context, name)` und `getattr(context, name, default)` wie erwartet, auch in Bibliotheken wie `copy`, Jinja oder Debuggern, die Attribute auf diese Weise abfragen.
+- **Eigenes `__repr__`/`__str__`:** Der Proxy zeigt sich als `<ContextProxy user=<username> session=<session_id>>` und gibt dabei nichts vom echten `Context` preis.
 - **Kein Weg zurück:** Der Proxy hat keine öffentliche Methode oder Eigenschaft, die den echten `Context` liefert. Die Fassade bekommt den echten `Context` von `core/plugin.py` direkt, nicht über den Proxy.
 - **Kein eigener Zustand:** Der Proxy hält nur die Referenz auf den `Context`. `set_userdata` schreibt in den echten `Context`, damit Daten wie bisher zwischen Plugins desselben Requests geteilt werden.
 
@@ -383,7 +471,7 @@ Andere Merkmale scheiden aus:
 
 Plugins schreiben keine `flask_restx.Resource`-Klassen mehr. **Ein Endpunkt ist eine zweite Adresse für eine Aktion.** Er besteht aus zwei Teilen:
 
-1. **Registrierung** in einem `$app_start`-Plugin:
+1. **Registrierung** in einem `$app_start`-Plugin (Konvention, siehe 5.2):
 
    ```python
    def execute(context, plugin_context, params, api):
@@ -408,7 +496,8 @@ Plugins schreiben keine `flask_restx.Resource`-Klassen mehr. **Ein Endpunkt ist 
 - **Anmeldung:** wie bei allen Endpunkten in `before_request`. Die Klasse nutzt den `Context` aus `g.context`. Plugins greifen nie auf `flask.g` oder `flask.request` zu.
 - **Eingabe:** `input` setzt sich aus Pfadparametern, Query-Argumenten und JSON-Body zusammen. Bei gleichem Namen gewinnt der Pfadparameter vor dem Query-Argument und das Query-Argument vor dem Body. Ein Pfadparameter lässt sich so nicht über Query oder Body verändern.
 - **Dateien:** Hochgeladene Dateien kommen nicht nach `input`, denn `params` wird bei jedem Plugin-Lauf als JSON in `api_process_log` gespeichert. Die Aktion liest sie mit `api.request.files()` (siehe 5.2).
-- **Aufruf:** wie `POST /v1.0/action/<action>` über `Plugin(context, action, "execute").execute('before', params)`. Ist die Aktion nicht registriert, antwortet der Endpunkt mit 404.
+- **Aufruf:** wie `POST /v1.0/action/<action>` über `Plugin.execute_action(context, action, input)`, also erst `before`, dann `after` (siehe 5.5). Ist für die Aktion kein Plugin registriert, antwortet der Endpunkt mit 404.
+- **Gleiches Verhalten in `/v1.0/action/<action>`:** Der vorhandene Action-Endpunkt (`api/action/__init__.py`) antwortet heute auch ohne registriertes Plugin mit 200 und leerem `output`. Er wird ebenfalls auf `Plugin.execute_action` und damit auf 404 und den Ablauf `before`/`after` umgestellt. Dabei darf das `except Exception` dort die `HTTPException` aus `abort()` nicht abfangen, sonst wird aus 404 (und aus dem heutigen 400 bei fehlendem JSON) ein 500.
 - **Antwort:** `params['output']` als JSON mit Status 200.
 - **Fehler:** `api.errors.BadRequest` → 400, `api.errors.NotAllowed` → 403, `api.errors.NotFound` → 404, jede andere Exception → 500. Bei 400, 403 und 404 geht der Text der Exception an den Client, bei 500 nur eine allgemeine Meldung. Die Details stehen im Log und in `api_process_log` (siehe [plugins.md](plugins.md), „Eigene Endpunkte“).
 - **`raise_exception: True`:** Eine Aktion hinter einem Endpunkt muss Fehler weitergeben. Sonst fängt der Wrapper die Exception ab, und der Client bekommt 200 mit leerem `output`. `ActionEndpoint` warnt beim Registrieren im Log, wenn die Aktion `raise_exception` nicht gesetzt hat.
@@ -438,7 +527,7 @@ Braucht ein Endpunkt wirklich die volle Kontrolle über Flask, gehört er nicht 
 
 - **Die Fassade ist eine öffentliche Schnittstelle.** Plugins in fremden Repositories hängen von ihr ab. Jede Funktion der Fassade hat deshalb mindestens einen Test, und jede Änderung an Namen oder Parametern fällt in einem Test auf (9.4).
 - **Zwei Ebenen:**
-  - *Ohne Datenbank* prüfen Tests mit `unittest.mock` (Standardbibliothek), dass jede Funktion an die richtige Funktion in `core`/`services` weiterreicht, mit dem **echten** `Context` (nicht dem Proxy) und den richtigen Parametern und Voreinstellungen (z. B. `run_as_system=False`). Diese Tests laufen schnell und auch ohne `config.py`.
+  - *Ohne Datenbank* prüfen Tests mit `unittest.mock` (Standardbibliothek), dass jede Funktion an die richtige Funktion in `core`/`services` weiterreicht, mit dem **echten** `Context` (nicht dem Proxy) und den richtigen Parametern und Voreinstellungen (z. B. `run_as_system=False`). Diese Tests laufen schnell und ohne Datenbankverbindung, brauchen aber eine `config.py`: `services/database.py` und `core/appinfo.py` lesen sie schon beim Import. Ein Ersatzmodul für `config` im Test ist bewusst nicht vorgesehen. Anders als der Architekturtest laufen sie deshalb nicht in einer Umgebung ohne `config.py`.
   - *Mit Datenbank* prüfen Tests das Zusammenspiel: Rechte, Transaktion, Protokoll in `api_process_log`. Wie alle Tests der restapi gegen die Test-Datenbank aus `config.py`, ohne Attrappen.
 - **Erweitern der Fassade:** Wer eine Funktion ergänzt, ergänzt im selben Commit die Tabelle in 5.2, die Tests aus 9.3 und die Liste aus 9.4. Fehlt einer der Tests, schlägt der Vollständigkeitstest fehl (9.4).
 - **Aufräumen:** Tests, die globalen Zustand ändern (`Plugin.register_api()`, Jinja-Funktionen, Datensätze), stellen ihn in `tearDown` wieder her.
@@ -448,7 +537,7 @@ Braucht ein Endpunkt wirklich die volle Kontrolle über Flask, gehört er nicht 
 **Ohne Datenbank** (`test/test_plugin_api_unit.py`):
 
 - Erkennung der Form: drei Parameter → alt; vier Parameter, `*args` → neu; `execute(context, plugin_context, params, api=None)` → neu.
-- `ContextProxy`: Erlaubte Methoden reichen an eine Attrappe des `Context` weiter. `get_connection()`, `commit()`, `close()` und ein beliebiger anderer Name lösen `RestApiNotAllowed` aus. Es gibt kein Attribut, das den echten `Context` liefert.
+- `ContextProxy`: Erlaubte Methoden reichen an eine Attrappe des `Context` weiter. Alle gesperrten Methoden aus 6.3, z. B. `get_connection()`, `commit()` und `close()`, lösen `RestApiNotAllowed` aus. Ein unbekannter Name löst `AttributeError` aus, `hasattr` liefert dafür `False` und `getattr(..., default)` den Vorgabewert. `repr()` und `str()` zeigen Benutzer und Session, nicht den echten `Context`. Es gibt kein Attribut, das den echten `Context` liefert.
 - `Plugin.create_api()` ohne Registrierung löst die Exception aus 4.4 aus, mit Registrierung entsteht bei jedem Aufruf ein neues Objekt.
 
 **Mit Datenbank** (`test/test_plugin_api.py`, Plugins als Module in `/tmp` wie in `integrationtest.sh`):
@@ -465,7 +554,7 @@ Jede Zeile ist mindestens ein Test. „Unit“ steht für `test/test_plugin_api_
 
 | Bereich | Unit (Weiterreichen, Voreinstellungen) | DB (Zusammenspiel) |
 |---|---|---|
-| `api.db.fetchxml`, `fetchsql` | Parser und `DatabaseServices.exec` mit echtem Context, `run_as_system=False`, `fetch_mode=0`, `page`/`page_size` | Ergebnis lesen; ohne Recht auf die Tabelle → `RestApiNotAllowed`, mit `run_as_system=True` erlaubt |
+| `api.db.fetchxml`, `fetchsql` | Parser und `DatabaseServices.exec` mit echtem Context, `run_as_system=False`, `fetch_mode=0`, `page`/`page_size`; `fetch_mode=-1` und `2` → `WrongFetchMode` ohne Aufruf von `exec` | Ergebnis lesen; ohne Recht auf die Tabelle → `RestApiNotAllowed`, mit `run_as_system=True` erlaubt |
 | `api.db.by_alias`, `lookup`, `build_by_alias` | Parameter an `build_fetchxml_*` | Datensatz anlegen und lesen über `by_alias` |
 | `api.db.escape` | Sonderzeichen (`<`, `&`, `"`) wie `escape_xml_value` | – |
 | `api.db.objects`, `insert`, `update` | Modellklasse bekommt den echten Context | Insert liefert die id, Update ändert den Datensatz, Select über `objects` findet ihn; Rechte wie bei `fetchxml` |
@@ -473,8 +562,9 @@ Jede Zeile ist mindestens ein Test. „Unit“ steht für `test/test_plugin_api_
 | `api.log` | Logger trägt den Modulnamen des Plugins | – |
 | `api.meta.*` | Weiterreichen aller Parameter | Metadaten einer bekannten Tabelle; unbekannte Tabelle → Fehler wie bei `read_table_meta` |
 | `api.permission.*` | ohne `username` gilt der angemeldete Benutzer | Admin und Nicht-Admin (wie `test_plugin_api_mcp_schema`) |
-| `api.action.call` | – | Rückgabe von `output`; fehlende Aktion mit `required=True` → Exception, mit `required=False` → `None`; Exception der Aktion mit `raise_exception: True` kommt beim Aufrufer an; aufgerufene Aktion der alten und der neuen Form |
-| `api.process.set_status_info`, `cancel` | `cancel()` setzt `plugin_context['cancel']` | Statustext in `api_process_log`; `cancel()` in einem synchronen `before`-Plugin verwirft ein `insert` |
+| `api.action.call` | – | Rückgabe von `output`; fehlende Aktion mit `required=True` → Exception, mit `required=False` → `None`; Exception der Aktion mit `raise_exception: True` kommt beim Aufrufer an; aufgerufene Aktion der alten und der neuen Form; `after` läuft nach `before` und sieht dessen `output`; `after` entfällt nach `cancel` und nach weitergegebener Exception; Aktion nur mit `after`-Eintrag läuft |
+| `api.db.commit` | ruft `commit()` am echten Context auf, nicht am Proxy | eingefügter Datensatz ist nach `commit()` über eine zweite Verbindung sichtbar, vorher nicht; im synchronen und im asynchronen Plugin |
+| `api.process.set_status_info`, `cancel` | `cancel()` setzt `plugin_context['cancel']` | Statustext in `api_process_log`, über eine zweite Verbindung sofort lesbar; ein vorher im selben Plugin-Lauf eingefügter, noch nicht committeter Datensatz ist danach über eine zweite Verbindung nicht sichtbar; `cancel()` in einem synchronen `before`-Plugin verwirft ein `insert` |
 | `api.file.*` | Weiterreichen an `File` | Datei anlegen, prüfen, lesen, ändern, danach löschen |
 | `api.mqtt.client`, `publish` | `MqttClient` als Attrappe: Topic mit ersetztem `$instance`, Payload, `retain`, Verbindung wird geschlossen. Ohne Broker, deshalb nur Unit | – |
 | `api.template.*` | `register_function`/`register_filter` registrieren und werden in `tearDown` entfernt | `from_string` rendert mit einer registrierten Funktion |
@@ -498,9 +588,11 @@ Zwei Tests ohne Datenbank sichern, dass die Fassade nicht still wächst oder sic
 - Pfad-, Query- und Body-Werte kommen in `input` an. Ein Pfadparameter lässt sich nicht über Query oder Body überschreiben.
 - `output` kommt als JSON mit 200 zurück.
 - `BadRequest`, `NotAllowed`, `NotFound` und eine andere Exception ergeben 400, 403, 404 und 500, bei 500 ohne Details.
-- Eine nicht registrierte Aktion ergibt 404.
+- Eine Aktion ohne registriertes Plugin ergibt 404, über `api.endpoint.register` und über `POST /v1.0/action/<action>`.
+- `POST /v1.0/action/<action>` ohne JSON-Body ergibt weiterhin 400, nicht 500.
+- `POST /v1.0/action/<action>` führt `before` und danach `after` aus, `output` enthält die Werte beider.
 - Eine Aktion ohne `raise_exception: True` erzeugt beim Registrieren eine Warnung im Log.
-- `api.request.files()` liefert hochgeladene Dateien. Außerhalb eines Endpunkts liefert es eine leere Liste. Dateiinhalte stehen nicht in `api_process_log`.
+- `api.request.files()` liefert hochgeladene Dateien, auch in einer Aktion, die per `api.action.call` aus der Endpunkt-Aktion aufgerufen wird. `files(name)` liefert nur die Dateien dieses Felds. In einem asynchronen Plugin und außerhalb eines Endpunkts liefert es eine leere Liste. Nach dem Request ist `$request_files` am `Context` wieder leer, auch wenn die Aktion eine Exception auslöst. Dateiinhalte stehen nicht in `api_process_log`.
 - Dieselbe URL mit zwei Methoden, die auf verschiedene Aktionen zeigen.
 
 ### 9.6 Architekturtest
@@ -516,7 +608,7 @@ Alle bestehenden Tests laufen unverändert weiter. Das ist zugleich der Nachweis
 
 ## 10. Einführung in Stufen
 
-1. **Core:** `ContextProxy`, Erkennung der Form, `register_api()` und `create_api()` in `core/plugin.py`, `services/plugin_api.py`, `Plugin.register_api(PluginApi)` in den Einstiegspunkten, Tests aus 9.2 bis 9.5 einschließlich Schnittstellen- und Vollständigkeitstest. Es muss kein Plugin geändert werden.
+1. **Core:** `ContextProxy`, Erkennung der Form, `register_api()` und `create_api()` in `core/plugin.py`, `services/plugin_api.py`, `Plugin.register_api(PluginApi)` in den Einstiegspunkten, `Plugin.execute_action` (5.5) mit `before`/`after` und 404 in `/v1.0/action/<action>` (8.6), Statustext mit eigener Verbindung (5.2, `api.process`), Tests aus 9.2 bis 9.5 einschließlich Schnittstellen- und Vollständigkeitstest. Es muss kein Plugin geändert werden.
 2. **Eigene Plugins:** die Plugins dieses Repositorys auf die neue Form umstellen. Dazu `api_exec_inline_code` nach 8.1.
 3. **Neue Regeln R5 und R6 im Architekturtest** (siehe 8.5): Ein Plugin der neuen Form importiert nichts aus `core` oder `services` (R5). Kein Modul importiert ein Plugin mit `execute()` (R6). Für Lösungen warnt `tools/solution.py` wie bei R3 und R4.
 4. **Lösungen:** IoTSensorNet, tuxlog, restapi.bank umstellen, zuerst die direkten `execute()`-Aufrufe (8.2), dann die Hilfsmodule (8.3). Die `Resource`-Endpunkte werden zu Aktionen mit `api.endpoint.register` (8.6).
@@ -524,7 +616,7 @@ Alle bestehenden Tests laufen unverändert weiter. Das ist zugleich der Nachweis
 
 ## 11. Dokumentation
 
-- [plugins.md](plugins.md): Aufbau mit vier Argumenten als Standard, Abschnitt „Eigene Endpunkte“ neu nach 8.6, Abschnitt „Daten lesen und schreiben“ mit `api.db`, „Andere Plugins aufrufen“ mit `api.action.call`, Inline-Code mit `api`, Checkliste. Die alte Form bleibt beschrieben, als weiterhin gültig.
+- [plugins.md](plugins.md): Aufbau mit vier Argumenten als Standard, die Regel „kein eigener Commit“ ersetzt durch einen Abschnitt zu `api.db.commit()` mit Tabelle und Regeln aus 5.6, Abschnitt „Eigene Endpunkte“ neu nach 8.6, Abschnitt „Daten lesen und schreiben“ mit `api.db`, „Andere Plugins aufrufen“ mit `api.action.call`, Aktionen mit `before` und `after` (5.5, auch in der Tabelle der Auslöser), Inline-Code mit `api`, Checkliste. Die alte Form bleibt beschrieben, als weiterhin gültig.
 - [architecture-test.md](architecture-test.md): Begriff Hilfsmodul, R5 und R6 (Stufe 3, siehe 8.5), später die Verschärfung von R1 (Stufe 5).
 - [solutions.md](solutions.md): Hinweis auf die neue Form für Plugins in Lösungen.
 - `CLAUDE.md`: Abschnitt „Plugin/event system“.
