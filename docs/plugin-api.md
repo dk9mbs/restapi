@@ -737,6 +737,8 @@ Weitere Punkte der Umstellung:
 
 **Stufe 3 ist umgesetzt** (02.12.2026): R5 und R6 in `tools/architecture.py` (`plugin_form()`, `plugin_modules()`, Parameter `plugin_modules` von `check_source`/`check_file`), Tests in `test/test_architecture.py` (9.6), Warnungen in `tools/solution.py`. Das Repository ist ohne Treffer. In den Lösungen trifft R6 die direkten Aufrufe aus 8.5 (`iot_action_device_switch`, `iot_app_start`, `iot_endpoint_device`). `api_action_set_record_meta` ist kein Treffer mehr, es wurde in Stufe 2 umgestellt.
 
+**Produktionstest ohne Befund, Stufen 1 bis 3 in `master` gemergt** (03.12.2026).
+
 **Stufen 4 und 5** betreffen die Repositorys der Lösungen (IoTSensorNet, tuxlog, restapi.bank) und sind hier nicht umsetzbar.
 
 ## 11. Dokumentation
