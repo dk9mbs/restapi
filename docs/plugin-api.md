@@ -739,7 +739,14 @@ Weitere Punkte der Umstellung:
 
 **Produktionstest ohne Befund, Stufen 1 bis 3 in `master` gemergt** (03.12.2026).
 
-**Stufen 4 und 5** betreffen die Repositorys der Lösungen (IoTSensorNet, tuxlog, restapi.bank) und sind hier nicht umsetzbar.
+**Stufe 4, IoTSensorNet ist umgestellt** (03.12.2026, Branch `features/plugin-api` im Repository der Lösung). Alle Plugins haben die neue Form und importieren nichts aus `core` oder `services`:
+
+- `iot_action_device_switch` ruft die Aktionen der Hersteller mit `api.action.call` auf (8.2), `iot_app_start` und `iot_endpoint_device` importieren kein Plugin mehr. R6 hat in IoTSensorNet keine Treffer mehr.
+- Die `Resource`-Klasse `iot_endpoint_device` entfällt. `iot_app_start` registriert `/iot/v1.0/device/<device>/<value>[/<port>]/<command>` mit `api.endpoint.register` für die Aktion `iot_action_device_switch` (8.6). Die Antwort ist jetzt `output` als JSON statt `"OK"`. Fehler: fehlende Eingaben 400, unbekanntes Gerät 404.
+- `iot_common` ist ein Hilfsmodul mit `api` als Parameter (8.3). `iot_action_dk9mbs_mqtt` ist im `install.sql` der Lösung als Aktion eingetragen.
+- **Ausnahme `iot_jinja`:** Die Jinja-Funktionen `iot_get_sensor_value` und `iot_get_numeric_sensor_value` liegen in einem eigenen Hilfsmodul, das noch aus `core` importiert. Templates rufen sie mit der Variable `context` auf. Im Portal ist das der echte `Context`, für den `iot_jinja` mit `Plugin.create_api()` eine Fassade erzeugt. `iot_action_display` rendert mit `context=api`. Siehe offene Frage 12.4.
+
+**Stufe 4, offen:** tuxlog und restapi.bank. **Stufe 5** folgt, wenn alle Lösungen umgestellt sind.
 
 ## 11. Dokumentation
 
@@ -754,3 +761,4 @@ Weitere Punkte der Umstellung:
 1. **`XmlReader`, `get_file_content`:** in die Fassade aufnehmen oder die zwei Aufrufer anders lösen (5.3)?
 2. **Endpunkte mit anderen Antwortarten:** Wie werden Antworten, die kein JSON sind (Datei-Download, Text, HTML), und eigene Header pro Antwort unterstützt, wenn der erste Fall kommt? Zum Beispiel über einen Bereich `api.response` oder einen reservierten Schlüssel in `output`. Bis dahin nur JSON (8.6).
 3. **`set_session_value` im Proxy:** Heute nutzt kein Plugin diese Methode. Sie fehlt deshalb im Proxy (6.3). Bei Bedarf wird sie aufgenommen.
+4. **Jinja-Funktionen von Lösungen:** Templates übergeben Funktionen wie `iot_get_sensor_value(context, ...)` den echten `Context` (Portal, `ui/core/portal.py`). Eine Funktion, die damit Daten liest, braucht heute `core` (siehe `iot_jinja` in IoTSensorNet, 10.1). Vor Stufe 5 klären, wie solche Funktionen die Fassade bekommen, z. B. indem `JinjaTemplate` beim Rendern eine Variable `api` bereitstellt.

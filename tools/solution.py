@@ -158,6 +158,10 @@ def copy_plugins(source_plugin_path, target_plugin_path):
             source_file=os.path.join(source_plugin_path,plugin)
             target_file=f"{target_plugin_path}{plugin}"
 
+            # plugins/ has no subfolders (e.g. __pycache__ from local test runs)
+            if os.path.isdir(source_file):
+                continue
+
             print(f"{source_file} -> {target_file}")
             shutil.copyfile(source_file, target_file)
 

@@ -60,7 +60,7 @@ Das Skript läuft bei jedem Import erneut und muss deshalb mehrfach ausführbar 
 ## Regeln für `plugins/`
 
 - **Eindeutige Dateinamen:** Alle Lösungen landen im selben Verzeichnis `<restapi>/plugins/`, und eine Datei mit gleichem Namen wird überschrieben. Verwende deshalb ein Präfix der Lösung (`iot_`, `tuxlog_`, ...).
-- **Keine Unterordner:** Lege Hilfsmodule als eigene Dateien mit Präfix an, z. B. `iot_common.py`.
+- **Keine Unterordner:** Lege Hilfsmodule als eigene Dateien mit Präfix an, z. B. `iot_common.py`. Unterordner wie `__pycache__` überspringt `solution.py`.
 - **Umbenennen oder Löschen:** Entfernt oder umbenannt wird eine Datei nur in der Lösung, nicht in der Instanz. Lösche alte Dateien in `<restapi>/plugins/` von Hand und deaktiviere bzw. entferne die zugehörigen Zeilen in `api_event_handler`.
 - **Alternative ohne Kopieren:** `plugin.root` in `config.py` liegt ebenfalls im `PYTHONPATH`. Module dort werden ohne Kopieren gefunden.
 
