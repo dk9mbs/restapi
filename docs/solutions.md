@@ -45,12 +45,12 @@ python tools/metadata.py -u <restapi_user> -p <restapi_password>   # wenn sich T
 
 Das Skript läuft bei jedem Import erneut und muss deshalb mehrfach ausführbar sein:
 
-- **Eigene Zeilen über `solution_id` ersetzen:** Am Anfang die eigenen Zeilen löschen und danach mit `INSERT IGNORE` neu anlegen. Das betrifft die Zeilen aus `api_event_handler`, `api_table_view`, `api_ui_app` und `api_ui_app_nav_item` und die Einträge in `api_process_log`, die zu den eigenen Event-Handlern gehören:
+- **Eigene Zeilen über `solution_id` ersetzen:** Am Anfang die eigenen Zeilen löschen und danach mit `INSERT IGNORE` neu anlegen. Das betrifft die Zeilen aus `api_event_handler`, `api_table_view`, `api_ui_app` und `api_ui_app_nav_item`:
   ```sql
-  DELETE FROM api_process_log WHERE event_handler_id IN (SELECT id FROM api_event_handler WHERE solution_id=10000);
   DELETE FROM api_event_handler WHERE solution_id=10000;
   INSERT IGNORE INTO api_solution(id,name) VALUES (10000, 'IoTSensorNet');
   ```
+  Die Einträge in `api_process_log` zu den gelöschten Event-Handlern löscht die Datenbank mit (`ON DELETE CASCADE`), auch solche, die laufende Dienste während des Imports schreiben. Ein eigenes `DELETE FROM api_process_log ...` vorher ist nicht mehr nötig. Es schadet nicht und ist nur für Instanzen mit einer restapi vor dieser Änderung noch sinnvoll.
   Lösche nur Zeilen mit der eigenen `solution_id`, niemals Zeilen anderer Lösungen oder der restapi selbst.
 - **Tabellen nicht löschen:** Tabellen mit `CREATE TABLE IF NOT EXISTS` anlegen, Spalten und Schlüssel mit `ALTER TABLE ... ADD COLUMN IF NOT EXISTS` bzw. `ADD ... KEY IF NOT EXISTS` ergänzen. Kein `DROP TABLE` und kein `TRUNCATE` auf Tabellen mit Daten.
 - **Eigener ID-Bereich:** Vergib IDs in einem eigenen Bereich, z. B. `solution_id` 10000 mit IDs ab `10000001`. So kommen sich Lösungen nicht in die Quere.

@@ -622,12 +622,55 @@ CREATE TABLE IF NOT EXISTS api_process_log (
     last_retry_on datetime NULL,
     PRIMARY KEY(id),
     FOREIGN KEY(status_id) REFERENCES api_process_log_status(id),
-    FOREIGN KEY(event_handler_id) REFERENCES api_event_handler(id)
+    CONSTRAINT api_process_log_event_handler FOREIGN KEY(event_handler_id) REFERENCES api_event_handler(id) ON DELETE CASCADE
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8;
 
 /* Bugfixing api_process_log */
 ALTER TABLE api_process_log MODIFY request_msg LONGTEXT;
 ALTER TABLE api_process_log ADD COLUMN IF NOT EXISTS status_info text NULL COMMENT 'Status info set by the plugin' AFTER status_id;
+
+/*
+Deleting an event handler deletes its entries in api_process_log (ON DELETE CASCADE).
+Solutions delete and recreate their handlers on every import (docs/solutions.md);
+without cascade the running services write new entries between the two deletes
+and the import fails. Existing instances: replace the foreign key once.
+*/
+DROP PROCEDURE IF EXISTS api_proc_process_log_cascade;
+delimiter //
+CREATE PROCEDURE api_proc_process_log_cascade()
+BEGIN
+    DECLARE fk_name varchar(64) DEFAULT NULL;
+
+    drop_loop: LOOP
+        SET fk_name=NULL;
+        SELECT r.constraint_name INTO fk_name
+            FROM information_schema.referential_constraints r
+            INNER JOIN information_schema.key_column_usage k
+                ON k.constraint_schema=r.constraint_schema AND k.constraint_name=r.constraint_name
+                AND k.table_name=r.table_name
+            WHERE r.constraint_schema=DATABASE() AND r.table_name='api_process_log'
+                AND r.referenced_table_name='api_event_handler' AND k.column_name='event_handler_id'
+                AND r.delete_rule<>'CASCADE'
+            LIMIT 1;
+        IF fk_name IS NULL THEN
+            LEAVE drop_loop;
+        END IF;
+        SET @sql=CONCAT('ALTER TABLE api_process_log DROP FOREIGN KEY `', fk_name, '`');
+        PREPARE stmt FROM @sql;
+        EXECUTE stmt;
+        DEALLOCATE PREPARE stmt;
+    END LOOP;
+
+    IF NOT EXISTS (SELECT 1 FROM information_schema.referential_constraints
+            WHERE constraint_schema=DATABASE() AND table_name='api_process_log'
+                AND referenced_table_name='api_event_handler' AND delete_rule='CASCADE') THEN
+        ALTER TABLE api_process_log ADD CONSTRAINT api_process_log_event_handler
+            FOREIGN KEY (event_handler_id) REFERENCES api_event_handler(id) ON DELETE CASCADE;
+    END IF;
+END//
+delimiter ;
+call api_proc_process_log_cascade();
+DROP PROCEDURE IF EXISTS api_proc_process_log_cascade;
 
 /* Bugfixing api_process_log */
 
