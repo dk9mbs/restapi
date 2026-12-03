@@ -124,7 +124,7 @@ class FetchSqlParser(FetchXmlParser):
         self._sql_table_id=table_id
 
         self._tables.append(table)
-        self._append_alias(table, alias)
+        self._append_alias(table, alias, table_id)
 
     def _build_joins_from_ast(self, joins):
         sql_parts=[]
@@ -147,7 +147,7 @@ class FetchSqlParser(FetchXmlParser):
                 raise SqlStatementFormat("JOIN without ON condition is not allowed")
 
             self._tables.append(table)
-            self._append_alias(table, alias)
+            self._append_alias(table, alias, table_id)
 
             join_params=[]
             condition_sql=self._render_condition(on_expr, join_params)

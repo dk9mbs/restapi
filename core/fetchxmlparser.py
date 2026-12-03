@@ -310,12 +310,12 @@ class FetchXmlParser(BaseParser):
             elif node.tag == "joins":
                 for join in node:
                     #table=join.attrib['table']
-                    table,_=self._validate_table_alias(self._context,join.attrib['table'])
+                    table,table_id=self._validate_table_alias(self._context,join.attrib['table'])
                     alias=table
                     if "alias" in join.attrib:
                         alias=join.attrib['alias']
 
-                    self._append_alias(table, alias)
+                    self._append_alias(table, alias, table_id)
 
         # read all nodes and create the sql statement
         for node in tree:
@@ -473,7 +473,7 @@ class FetchXmlParser(BaseParser):
         self._sql_table_id=table_id
 
         self._tables.append(table)
-        self._append_alias(table, alias)
+        self._append_alias(table, alias, table_id)
 
     """
     <select>
@@ -760,12 +760,16 @@ class FetchXmlParser(BaseParser):
         #sql=self._get_record_permission_clause(sql)
         return "("+sql+")"
 
-    def _append_alias(self, table, alias=None):
+    #
+    # table is the sql table name, its api_table alias can differ (e.g. alias
+    # log_data_exchange_fields for table meta_data_exchange_fields): read the
+    # metadata by the id of the api_table row.
+    #
+    def _append_alias(self, table, alias, table_id):
         if alias==None or alias=="":
             alias=table
 
-        #Todo:read metadata
-        meta=read_table_meta(self._context, alias=table)
+        meta=read_table_meta(self._context, table_id=table_id)
         self._table_aliases[alias]={"name": table, "alias": alias, "meta": meta}
 
     def _validate_table_alias(self, context, table_alias):

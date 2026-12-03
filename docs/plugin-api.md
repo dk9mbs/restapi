@@ -746,7 +746,15 @@ Weitere Punkte der Umstellung:
 - `iot_common` ist ein Hilfsmodul mit `api` als Parameter (8.3). `iot_action_dk9mbs_mqtt` ist im `install.sql` der Lösung als Aktion eingetragen.
 - **Ausnahme `iot_jinja`:** Die Jinja-Funktionen `iot_get_sensor_value` und `iot_get_numeric_sensor_value` liegen in einem eigenen Hilfsmodul, das noch aus `core` importiert. Templates rufen sie mit der Variable `context` auf. Im Portal ist das der echte `Context`, für den `iot_jinja` mit `Plugin.create_api()` eine Fassade erzeugt. `iot_action_display` rendert mit `context=api`. Siehe offene Frage 12.4.
 
-**Stufe 4, offen:** tuxlog und restapi.bank. **Stufe 5** folgt, wenn alle Lösungen umgestellt sind.
+**Stufe 4, tuxlog ist umgestellt** (03.12.2026, Branch `features/plugin-api` im Repository der Lösung). Alle Plugins haben die neue Form und importieren nichts aus `core` oder `services`:
+
+- `dxcallinfo` und `tuxlog_lib_cty` sind Hilfsmodule mit `api` als Parameter (8.3). Werte in FetchXML werden mit `api.db.escape` maskiert.
+- Die Aktionen `tuxlog_get_dxcc_info` und `generate_data_combo_source` melden fehlende Eingaben mit 400, `generate_data_combo_source` eine unbekannte Tabelle mit 404. `generate_data_combo_source` liest mit den Rechten des Aufrufers.
+- Die Importe (`textfileimport_cty`, `textfileimport_adif`) melden ihren Fortschritt mit `api.process.set_status_info`.
+- Die `Resource`-Klassen `tuxlog_endpoint_adif`, `tuxlog_endpoint_cty` und `tuxlog_adif` und das leere Plugin `tuxlog_app_start` entfallen. Sie waren nicht mehr registriert. Das Formular `tuxlog-fileimport` sendet an `/api/v1.0/import/cty` und `/api/v1.0/import/adif`.
+- Dabei behoben: FetchXML und FetchSQL lasen die Metadaten einer Tabelle über ihren SQL-Namen als Alias. Bei Tabellen mit abweichendem Alias (z. B. `log_data_exchange_fields`) brach jede Abfrage ab. Jetzt liest der Parser sie über die Id aus `api_table` (`test/test_table_alias.py`).
+
+**Stufe 4, offen:** restapi.bank. **Stufe 5** folgt, wenn alle Lösungen umgestellt sind.
 
 ## 11. Dokumentation
 
