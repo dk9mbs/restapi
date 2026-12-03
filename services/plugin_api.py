@@ -11,6 +11,7 @@ repositories: test/test_plugin_api_unit.py (EXPECTED_API) fails on any change.
 import hashlib
 import importlib
 import json
+import os
 
 from core import log
 from core import exceptions
@@ -18,6 +19,7 @@ from core.appinfo import AppInfo
 from core.fetchxmlparser import FetchXmlParser, escape_xml_value
 from core.fetchsqlparser import FetchSqlParser
 from core.file import File
+from core.file_system_tools import get_file_content
 from core.jinjaenv import JinjaEnvironment
 from core.jsontools import json_serial, merge
 from core.meta import read_table_meta, read_table_field_meta, read_all_table_meta
@@ -170,6 +172,20 @@ class _File:
 
     def exists(self, remote_path):
         return File().exists_file(self._context, remote_path)
+
+    #
+    # Text of a file uploaded with /v1.0/import (textfileimport2_<format>:
+    # params['data']['file_full_name']), encoding detected. Only files in the
+    # upload folder (setting upload.file.path) can be read.
+    #
+    def read_upload(self, file_full_name):
+        folder=os.path.realpath(Setting.get_value(self._context, 'upload.file.path', '/tmp/'))
+        path=os.path.realpath(file_full_name)
+        if os.path.commonpath([folder, path])!=folder or path==folder:
+            raise exceptions.RestApiNotAllowed(f"file is not in the upload folder: {file_full_name}")
+        if not os.path.isfile(path):
+            raise exceptions.RestApiNotFound(f"file not found: {file_full_name}")
+        return get_file_content(path)
 
 
 class _Mqtt:

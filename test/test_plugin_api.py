@@ -21,6 +21,7 @@ from core.context import ContextProxy
 from core.exceptions import (ActionNotRegistered, RestApiNotAllowed, RestApiNotFound,
     PluginApiMisuse)
 from core.fetchsqlparser import FetchSqlParser
+from core.setting import Setting
 from core.plugin import Plugin, AsyncWrapper
 from core.sql import exec_raw_sql
 from services.database import DatabaseServices
@@ -430,6 +431,26 @@ class TestPluginApiDb(_PluginApiTestCase):
         upload.read.return_value=b"world"
         api.file.update(upload, "/tpa/tpa.txt")
         self.assertEqual(api.file.read("/tpa/tpa.txt")['file'], b"world")
+
+    def test_file_read_upload(self):
+        api=self._api()
+        folder=Setting.get_value(self.context, 'upload.file.path', '/tmp/')
+        with tempfile.NamedTemporaryFile("wb", dir=folder, prefix="restapi_tpa_", suffix=".csv", delete=False) as f:
+            f.write("Empfänger;Betrag\nMüller;1,00\n".encode("cp1252"))
+        try:
+            self.assertIn("Müller", api.file.read_upload(f.name))
+            # the same file over a path that leaves the folder and comes back
+            folder_name=os.path.basename(os.path.realpath(folder))
+            self.assertIn("Müller", api.file.read_upload(os.path.join(folder, "..", folder_name, os.path.basename(f.name))))
+        finally:
+            os.remove(f.name)
+
+        with self.assertRaises(RestApiNotFound):
+            api.file.read_upload(f.name)
+        with self.assertRaises(RestApiNotAllowed):
+            api.file.read_upload(os.path.join(folder, "..", "etc", "hostname"))
+        with self.assertRaises(RestApiNotAllowed):
+            api.file.read_upload(folder)
 
     test_file_create=test_file_read
     test_file_update=test_file_read

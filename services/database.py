@@ -96,7 +96,8 @@ class DatabaseServices:
             rows=exec_raw_sql(context, sql_count, paras_count, 0, False)
             #End 12.03.2026
             row_count=0
-            if len(rows)==1:
+            # exec_raw_sql returns None without rows (e.g. grouping without matches)
+            if rows!=None and len(rows)==1:
                 row_count=rows[0]['cnt']
 
         # end

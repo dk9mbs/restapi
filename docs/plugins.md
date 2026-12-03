@@ -37,7 +37,7 @@ Ein Plugin der neuen Form importiert nichts aus `core/` oder `services/`. Modell
 | `api.permission` | `is_admin()`, `table_permissions()`, `validate(mode, table)`, ohne `username` für den angemeldeten Benutzer |
 | `api.action` | `call(name, input, required=True)`: andere Plugins aufrufen (siehe [Andere Plugins aufrufen](#andere-plugins-aufrufen)) |
 | `api.process` | `set_status_info(text)`, `cancel()` |
-| `api.file` | `read`, `create`, `update`, `exists` für Dateien in `api_file` |
+| `api.file` | `read`, `create`, `update`, `exists` für Dateien in `api_file`, `read_upload` für den Text einer mit `/v1.0/import` hochgeladenen Datei (`params['data']['file_full_name']`) |
 | `api.mqtt` | `publish(topic, payload, retain=False)` (`$instance` im Topic wird ersetzt), `client()` als Context-Manager |
 | `api.template` | `from_string(text)`, `from_file(path)`, `register_function`/`register_filter` (nur in `$app_start`) |
 | `api.endpoint` | `register(url, action, methods=['POST'])` (nur in `$app_start`, siehe [Eigene Endpunkte](#eigene-endpunkte)) |

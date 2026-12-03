@@ -48,6 +48,7 @@ EXPECTED_API={
         'create': '(file, remote_path, **args)',
         'exists': '(remote_path)',
         'read': '(remote_path)',
+        'read_upload': '(file_full_name)',
         'update': '(file, remote_path, **args)',
     },
     'instance_id': 'attribute',

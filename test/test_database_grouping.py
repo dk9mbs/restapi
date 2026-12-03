@@ -35,6 +35,23 @@ class TestFetchxmlParser(unittest.TestCase):
         #self.assertIsNone(dummy.get_result())
         #print(dummy)
 
+    # grouping without matching rows: the count query has no row either
+    def test_grouping_without_rows(self):
+        xml=f"""
+        <restapi type="select">
+            <table name="dummy" alias="d"/>
+            <select>
+                <field name="name" table_alias="d" grouping="y"/>
+                <field name="id" table_alias="d" func="count" alias="cnt"/>
+            </select>
+            <filter>
+                <condition field="name" alias="d" value="__no_such_dummy__" operator="="/>
+            </filter>
+        </restapi>
+        """
+        rs=DatabaseServices.exec(FetchXmlParser(xml, self.context), self.context, fetch_mode=0)
+        self.assertTrue(rs.get_eof())
+
     def tearDown(self):
         AppInfo.save_context(self.context, True)
         AppInfo.logoff(self.context)

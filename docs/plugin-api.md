@@ -201,6 +201,9 @@ Ohne `username` gilt der angemeldete Benutzer des Plugin-Laufs.
 | `api.file.create(file, remote_path, **args)` | `File().create_file(context, ...)` |
 | `api.file.update(file, remote_path, **args)` | `File().update_file(context, ...)` |
 | `api.file.exists(remote_path)` | `File().exists_file(context, remote_path)` |
+| `api.file.read_upload(file_full_name)` | `get_file_content(file_full_name)` (`core/file_system_tools.py`) |
+
+`api.file.read_upload` liest den Text einer Datei, die `/v1.0/import` im Upload-Ordner abgelegt hat (Einstellung `upload.file.path`), und erkennt dabei die Kodierung. Den Pfad bekommt ein Plugin für `textfileimport2_<format>` in `params['data']['file_full_name']`. Liegt der Pfad außerhalb des Upload-Ordners, löst die Funktion `api.errors.NotAllowed` aus, fehlt die Datei, `api.errors.NotFound`. Beliebige Dateien des Servers liest die Fassade bewusst nicht (Entscheidung zu 12.1, Stufe 4 restapi.bank).
 
 **`api.mqtt`: MQTT**
 
@@ -289,7 +292,7 @@ Derselbe Context-Proxy, den das Plugin als ersten Parameter bekommt (siehe 6). P
 
 ### 5.3 Nicht in der Fassade
 
-- `XmlReader` und `get_file_content` (je 2 Verwendungen in Lösungen): Die Aufrufer werden bei der Umstellung angesehen. Erst danach wird entschieden, ob die Fassade dafür etwas braucht (offene Frage 12.1).
+- `XmlReader` (Verwendungen in Lösungen): Die Aufrufer werden bei der Umstellung angesehen. Erst danach wird entschieden, ob die Fassade dafür etwas braucht (offene Frage 12.1). `get_file_content` ist seit Stufe 4 als `api.file.read_upload` in der Fassade, beschränkt auf den Upload-Ordner (5.2).
 - Alles, was es heute für Plugins nicht gibt. Die Fassade wächst nur bei Bedarf, damit sie kein Durchreicher für ganz `core/` und `services/` wird.
 
 ### 5.4 Beispiel
@@ -754,7 +757,14 @@ Weitere Punkte der Umstellung:
 - Die `Resource`-Klassen `tuxlog_endpoint_adif`, `tuxlog_endpoint_cty` und `tuxlog_adif` und das leere Plugin `tuxlog_app_start` entfallen. Sie waren nicht mehr registriert. Das Formular `tuxlog-fileimport` sendet an `/api/v1.0/import/cty` und `/api/v1.0/import/adif`.
 - Dabei behoben: FetchXML und FetchSQL lasen die Metadaten einer Tabelle über ihren SQL-Namen als Alias. Bei Tabellen mit abweichendem Alias (z. B. `log_data_exchange_fields`) brach jede Abfrage ab. Jetzt liest der Parser sie über die Id aus `api_table` (`test/test_table_alias.py`).
 
-**Stufe 4, offen:** restapi.bank. **Stufe 5** folgt, wenn alle Lösungen umgestellt sind.
+**Stufe 4, restapi.bank ist umgestellt** (03.12.2026, Branch `features/plugin-api` im Repository der Lösung). Alle Plugins haben die neue Form und importieren nichts aus `core` oder `services`:
+
+- `bank_lib_account_tools`, `bank_lib_categoryrule` und `bank_lib_csvmt940` sind Hilfsmodule mit `api` als Parameter. Werte in FetchXML werden mit `api.db.escape` maskiert, die Abfrage des Kontos per FetchSQL mit eingesetzter Kontonummer ist durch `api.db.by_alias` ersetzt.
+- `bank_plugin_import_csvmt940` liest die hochgeladene Datei mit `api.file.read_upload` (neu in der Fassade, 5.2, Entscheidung zu 12.1 für `get_file_content`). Ein Konto, das in `bank_account` fehlt, bricht den Import mit `NotFound` und klarer Meldung ab statt mit `IndexError`.
+- Der Timer-Handler heißt `bank_plugin_set_category` statt `plugins.bank_plugin_set_category`.
+- Dabei behoben: Eine gruppierte Abfrage ohne Treffer brach in `DatabaseServices.exec` ab, weil die Zählabfrage keine Zeile liefert (`test_database_grouping.py`). Beim Import betraf das jedes Konto ohne Buchungen.
+
+**Stufe 4 ist damit für alle drei Lösungen umgesetzt**, getestet in der Dev-Instanz, noch nicht in Produktion. **Stufe 5** folgt nach dem Produktionstest.
 
 ## 11. Dokumentation
 
@@ -766,7 +776,7 @@ Weitere Punkte der Umstellung:
 
 ## 12. Offene Fragen
 
-1. **`XmlReader`, `get_file_content`:** in die Fassade aufnehmen oder die zwei Aufrufer anders lösen (5.3)?
+1. **`XmlReader`:** in die Fassade aufnehmen oder die Aufrufer anders lösen (5.3)? `get_file_content` ist entschieden: `api.file.read_upload` (5.2).
 2. **Endpunkte mit anderen Antwortarten:** Wie werden Antworten, die kein JSON sind (Datei-Download, Text, HTML), und eigene Header pro Antwort unterstützt, wenn der erste Fall kommt? Zum Beispiel über einen Bereich `api.response` oder einen reservierten Schlüssel in `output`. Bis dahin nur JSON (8.6).
 3. **`set_session_value` im Proxy:** Heute nutzt kein Plugin diese Methode. Sie fehlt deshalb im Proxy (6.3). Bei Bedarf wird sie aufgenommen.
 4. **Jinja-Funktionen von Lösungen:** Templates übergeben Funktionen wie `iot_get_sensor_value(context, ...)` den echten `Context` (Portal, `ui/core/portal.py`). Eine Funktion, die damit Daten liest, braucht heute `core` (siehe `iot_jinja` in IoTSensorNet, 10.1). Vor Stufe 5 klären, wie solche Funktionen die Fassade bekommen, z. B. indem `JinjaTemplate` beim Rendern eine Variable `api` bereitstellt.
