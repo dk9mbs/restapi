@@ -6,6 +6,10 @@ INSERT IGNORE INTO api_solution(id,name) VALUES (1,'restapi');
 INSERT IGNORE INTO api_solution(id,name) VALUES (2,'customizing');
 INSERT IGNORE INTO api_solution(id,name) VALUES (3,'system');
 
+-- event types first: api_event_handler references them (MCP handlers below)
+INSERT IGNORE INTO api_event_type (id, name) VALUES ('before','On before');
+INSERT IGNORE INTO api_event_type (id, name) VALUES ('after','On after');
+
 INSERT IGNORE INTO api_provider (id, name) VALUES ('MANUFACTURER','Manufacturer');
 INSERT IGNORE INTO api_provider (id, name) VALUES ('SELF','Self');
 
@@ -364,8 +368,6 @@ INSERT IGNORE INTO api_group_permission (group_id,table_id, mode_read, mode_upda
 INSERT IGNORE INTO api_group_permission (group_id,table_id, mode_read) VALUES (80,47,-1);
 INSERT IGNORE INTO api_group_permission (group_id,table_id, mode_read, mode_create) VALUES (80,20,-1,-1);
 
-INSERT IGNORE INTO api_event_type (id, name) VALUES ('before','On before');
-INSERT IGNORE INTO api_event_type (id, name) VALUES ('after','On after');
 
 INSERT IGNORE INTO api_email_mailbox_type (id, name) VALUES ('IMAP','Only inbound (IMAP)');
 INSERT IGNORE INTO api_email_mailbox_type (id, name) VALUES ('SMTP','Only outbound (SMTP)');
