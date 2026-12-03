@@ -2,6 +2,10 @@ import unittest
 
 from config import CONFIG
 from core.appinfo import AppInfo
+from core.context import ContextProxy
+from core.exceptions import RestApiNotFound
+from core.plugin import Plugin
+from services.plugin_api import PluginApi
 from core.fetchsqlparser import FetchSqlParser
 from services.database import DatabaseServices
 import api_mcp_schema
@@ -15,12 +19,14 @@ MCP_USER_ID=101
 
 def _execute(context, input):
     params={"input": input, "output": {}}
-    api_mcp_schema.execute(context, None, params)
+    proxy=ContextProxy(context)
+    api_mcp_schema.execute(proxy, None, params, PluginApi(context, proxy, {}, "api_mcp_schema"))
     return params['output']
 
 class TestPluginApiMcpSchema(unittest.TestCase):
     def setUp(self):
         AppInfo.init(__name__, CONFIG['default'])
+        Plugin.register_api(PluginApi)
         session_id=AppInfo.login("root","password")
         self.context=AppInfo.create_context(session_id)
 
@@ -58,12 +64,13 @@ class TestPluginApiMcpSchema(unittest.TestCase):
         self.assertIn("id", fields)
         self.assertIn("name", fields)
 
+    # NotFound: /v1.0/action answers 404 with the text, so the MCP client sees it
     def test_004_non_admin_describe_forbidden_table(self):
-        with self.assertRaises(Exception):
+        with self.assertRaises(RestApiNotFound):
             _execute(self.mcp_context, {"table": "api_user"})
 
     def test_005_describe_unknown_table(self):
-        with self.assertRaises(Exception):
+        with self.assertRaises(RestApiNotFound):
             _execute(self.context, {"table": "this_table_does_not_exist"})
 
 

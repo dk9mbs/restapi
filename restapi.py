@@ -13,8 +13,10 @@ from core.plugin import Plugin
 from core.jwt_token import JwtToken
 from core.setting import Setting
 from services.httprequest import HTTPRequest
+from services.plugin_api import PluginApi
 
 AppInfo.init(__name__, CONFIG['default'])
+Plugin.register_api(PluginApi)
 jinjainit.init()
 
 # Core api endpoints

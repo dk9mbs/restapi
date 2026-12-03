@@ -6,7 +6,7 @@ import subprocess
 import shutil
 
 from clientlib import RestApiClient
-from architecture import check_file
+from architecture import check_file, plugin_modules
 from config import CONFIG
 from core.log import create_logger
 
@@ -111,17 +111,25 @@ def prepare_api_tables(database_prepare_cmd):
     print("================================================================")
 
 """
-Check the plugins of the solution with the rules R3 and R4 (docs/architecture-test.md)
+Check the plugins of the solution with the rules R3 to R6 (docs/architecture-test.md)
 Violations are only warnings, the import goes on.
+For R6 the plugins of the solution and the plugins in <restapi>/plugins/ are known.
 """
-def check_plugins(source_plugin_path):
+def check_plugins(source_plugin_path, target_plugin_path):
     warnings=[]
     if os.path.exists(source_plugin_path):
+        files=[]
+        for path in [target_plugin_path, source_plugin_path]:
+            if os.path.isdir(path):
+                files+=[os.path.join(path, f) for f in sorted(os.listdir(path)) if f.endswith('.py')]
+        modules=plugin_modules(files)
+
         for plugin in sorted(os.listdir(source_plugin_path)):
             source_file=os.path.join(source_plugin_path,plugin)
             if plugin.endswith('.py') and os.path.isfile(source_file):
                 try:
-                    warnings+=check_file('plugins', source_file, path=f"plugins/{plugin}", rules=['R3','R4'])
+                    warnings+=check_file('plugins', source_file, path=f"plugins/{plugin}",
+                        rules=['R3','R4','R5','R6'], plugin_modules=modules)
                 except (OSError, UnicodeDecodeError) as err:
                     warnings.append(f"plugins/{plugin} cannot be read: {err}")
 
@@ -198,7 +206,7 @@ def copy_wwwroot(source_wwwroot_path, target_wwwroot_path):
 
 update_database(database_update_cmd)
 prepare_api_tables(database_prepare_cmd)
-architecture_warnings=check_plugins(source_plugin_path)
+architecture_warnings=check_plugins(source_plugin_path, target_plugin_path)
 copy_plugins(source_plugin_path, target_plugin_path)
 copy_wwwroot(source_wwwroot_path, target_wwwroot_path)
 print_architecture_warnings(architecture_warnings)

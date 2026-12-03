@@ -4,12 +4,15 @@ from core.database import CommandBuilderFactory
 from core.database import FetchXmlParser
 from config import CONFIG
 from core.appinfo import AppInfo
+from core.plugin import Plugin
+from services.plugin_api import PluginApi
 from core.fetchxmlparser import FetchXmlParser
 from services.database import DatabaseServices
 
 class TestFetchxmlParser(unittest.TestCase):
     def setUp(self):
         AppInfo.init(__name__, CONFIG['default'])
+        Plugin.register_api(PluginApi)
         session_id=AppInfo.login("root","password")
         self.context=AppInfo.create_context(session_id)
 

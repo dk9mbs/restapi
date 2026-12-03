@@ -3,6 +3,8 @@ import xml.etree.ElementTree as ET
 
 from config import CONFIG
 from core.appinfo import AppInfo
+from core.plugin import Plugin
+from services.plugin_api import PluginApi
 from core.fetchxmlparser import FetchXmlParser, escape_xml_value
 from core.exceptions import IdentifierNotAllowedInFetchXml, SpecialCharsInFetchXml
 from core.sql import exec_raw_sql
@@ -13,6 +15,7 @@ Names, keywords and join conditions in fetchxml must be plain values.
 class TestFetchxmlValidation(unittest.TestCase):
     def setUp(self):
         AppInfo.init(__name__, CONFIG['default'])
+        Plugin.register_api(PluginApi)
         session_id=AppInfo.login("root","password")
         self.context=AppInfo.create_context(session_id)
 

@@ -292,14 +292,29 @@ INSERT INTO api_user_apikey (id,user_id,name)
 
 -- Schema-Action für list_tables/describe_table (Plugin plugins/api_mcp_schema.py).
 -- Liefert nur Tabellen, die der aufrufende Benutzer laut api_group_permission lesen darf.
-INSERT IGNORE INTO api_event_handler(plugin_module_name,publisher,event,type,solution_id)
-    VALUES ('api_mcp_schema','api_mcp_schema','execute','before',1);
+-- api_event_handler has no unique key: insert only once, otherwise every run of install.sh
+-- adds another handler and the action runs several times per call
+INSERT INTO api_event_handler(plugin_module_name,publisher,event,type,solution_id)
+    SELECT 'api_mcp_schema','api_mcp_schema','execute','before',1 FROM DUAL
+    WHERE NOT EXISTS (SELECT 1 FROM api_event_handler WHERE publisher='api_mcp_schema' AND event='execute' AND plugin_module_name='api_mcp_schema');
 
 
 -- ------------------------------------------------------------------ Beispiel-Tool
 -- 1. Plugin als Action registrieren (wie jede andere Action unter /v1.0/action/<action>)
-INSERT IGNORE INTO api_event_handler(plugin_module_name,publisher,event,type,solution_id)
-    VALUES ('api_mcp_demo','api_mcp_demo','execute','before',1);
+INSERT INTO api_event_handler(plugin_module_name,publisher,event,type,solution_id)
+    SELECT 'api_mcp_demo','api_mcp_demo','execute','before',1 FROM DUAL
+    WHERE NOT EXISTS (SELECT 1 FROM api_event_handler WHERE publisher='api_mcp_demo' AND event='execute' AND plugin_module_name='api_mcp_demo');
+
+-- Remove duplicates of both handlers from earlier runs of install.sh (keeps the lowest id).
+DELETE l FROM api_process_log l
+    INNER JOIN api_event_handler h ON h.id=l.event_handler_id
+    INNER JOIN api_event_handler k ON k.publisher=h.publisher AND k.event=h.event
+        AND k.plugin_module_name=h.plugin_module_name AND k.id<h.id
+    WHERE h.publisher IN ('api_mcp_schema','api_mcp_demo') AND h.publisher=h.plugin_module_name;
+DELETE h FROM api_event_handler h
+    INNER JOIN api_event_handler k ON k.publisher=h.publisher AND k.event=h.event
+        AND k.plugin_module_name=h.plugin_module_name AND k.id<h.id
+    WHERE h.publisher IN ('api_mcp_schema','api_mcp_demo') AND h.publisher=h.plugin_module_name;
 
 -- 2. Als MCP-Tool veröffentlichen
 INSERT IGNORE INTO api_mcp_tool(name,description,action,input_schema,is_read_only,solution_id)

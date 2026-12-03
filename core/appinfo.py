@@ -51,6 +51,8 @@ class AppInfo:
                 cls._app.config['RESTAPI_HOST'] = config['server']['host']
 
         cls._app.secret_key = "MySecretKey1234"
+        # 404 answers without the list of similar urls (flask-restx default)
+        cls._app.config['ERROR_404_HELP']=False
 
         # start of building api
         bp_api=Blueprint('api', __name__)

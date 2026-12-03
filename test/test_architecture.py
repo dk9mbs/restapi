@@ -8,7 +8,7 @@ import os
 import tempfile
 import unittest
 
-from tools.architecture import check_source, check_tree, main
+from tools.architecture import check_source, check_tree, main, plugin_modules
 
 ROOT=os.path.abspath(os.path.join(os.path.dirname(__file__), '..'))
 
@@ -60,6 +60,47 @@ class TestArchitecture(unittest.TestCase):
         self.assertEqual(self._rules('shared', "from core.context import Context\n"), [])
         self.assertEqual(self._rules('core', "import pymysql\nconnection.cursor()\n"), [])
         self.assertEqual(self._rules('services', "context.get_connection()\n"), [])
+
+    def test_r5(self):
+        new="def execute(context, plugin_context, params, api):\n    pass\n"
+        old="def execute(context, plugin_context, params):\n    pass\n"
+        self.assertEqual(self._rules('plugins', "from core.x import y\n"+new), ['R5'])
+        self.assertEqual(self._rules('plugins', "import services.database\n"+new), ['R5'])
+        self.assertEqual(self._rules('plugins', "from core import log\n"+new), ['R5'])
+        self.assertEqual(self._rules('plugins', "from core.x import y\ndef execute(*args):\n    pass\n"), ['R5'])
+        self.assertEqual(self._rules('plugins', "from core.x import y\ndef execute(c, p, params, api=None, x=1):\n    pass\n"), ['R5'])
+
+        # old form, helper module, other layers: no hit
+        self.assertEqual(self._rules('plugins', "from core.x import y\n"+old), [])
+        self.assertEqual(self._rules('plugins', "from core.x import y\ndef execute(c, p, params, api, x):\n    pass\n"), [])
+        self.assertEqual(self._rules('plugins', "from core.x import y\ndef helper(a, b, c, d):\n    pass\n"), [])
+        self.assertEqual(self._rules('plugins', "from shared.model import x\nimport json\n"+new), [])
+        self.assertEqual(self._rules('api', "from core.x import y\n"+new, path='api/x.py'), [])
+
+    def test_r6(self):
+        modules={"p": True, "helper": False}
+        def rules(source):
+            return [v.rule for v in check_source('plugins', 'plugins/test.py', source, plugin_modules=modules)]
+
+        self.assertEqual(rules("import p\n"), ['R6'])
+        self.assertEqual(rules("from p import execute\n"), ['R6'])
+        self.assertEqual(rules("from plugins.p import x\n"), ['R6'])
+        self.assertEqual(rules("import plugins.p\n"), ['R6'])
+        self.assertEqual(rules("from plugins import p\n"), ['R6'])
+
+        # helper module, unknown name, no index: no hit
+        self.assertEqual(rules("import helper\nfrom plugins.helper import x\n"), [])
+        self.assertEqual(rules("import json\nimport unknown_module\n"), [])
+        self.assertEqual(self._rules('plugins', "import p\n"), [])
+
+    def test_plugin_modules(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            files={"a.py": "def execute(context, plugin_context, params):\n    pass\n",
+                "b.py": "def run():\n    pass\n", "c.py": "def f(:\n"}
+            for name, source in files.items():
+                with open(os.path.join(tmp, name), 'w') as f:
+                    f.write(source)
+            self.assertEqual(plugin_modules([os.path.join(tmp, n) for n in sorted(files)]), {"a": True, "b": False})
 
     def test_syntax_error(self):
         self.assertEqual(self._rules('plugins', "def f(:\n"), ['SYNTAX'])

@@ -1,6 +1,6 @@
 # Spezifikation: Plugin-Fassade (`api`) und Context-Proxy
 
-Stand: 02.12.2026 · Status: Entwurf, nicht umgesetzt · Repository: restapi (Core)
+Stand: 02.12.2026 · Status: Stufen 1 bis 3 umgesetzt, Stufen 4 und 5 offen (siehe 10) · Repository: restapi (Core)
 
 ## 1. Problem
 
@@ -693,6 +693,53 @@ Alle bestehenden Tests laufen unverändert weiter. Das ist zugleich der Nachweis
 3. **Neue Regeln R5 und R6 im Architekturtest** (siehe 8.5): Ein Plugin der neuen Form importiert nichts aus `core` oder `services` (R5). Kein Modul importiert ein Plugin mit `execute()` (R6). Für Lösungen warnt `tools/solution.py` wie bei R3 und R4.
 4. **Lösungen:** IoTSensorNet, tuxlog, restapi.bank umstellen, zuerst die direkten `execute()`-Aufrufe (8.2), dann die Hilfsmodule (8.3). Die `Resource`-Endpunkte werden zu Aktionen mit `api.endpoint.register` (8.6).
 5. **R1 verschärfen:** Wenn alle Plugins und Hilfsmodule umgestellt sind, dürfen Plugins nur noch `shared` und `plugins` importieren (das Folgethema in [architecture-test.md](architecture-test.md), Abschnitt 9). Erst ab dann ist die Form mit drei Argumenten veraltet. Entfernt wird sie nicht ohne eigene Entscheidung.
+
+### 10.1 Stand der Umsetzung
+
+**Stufe 1 ist umgesetzt** (02.12.2026):
+
+| Teil | Ort |
+|---|---|
+| `ContextProxy` | `core/context.py` |
+| Erkennung der Form (`is_new_form`, `call_plugin`), `Plugin.register_api()`, `Plugin.create_api()`, `Plugin.execute_action()`, `Plugin.get_plugins()`, Statustext mit eigener Verbindung | `core/plugin.py` |
+| `RestApiBadRequest`, `RestApiNotFound`, `ActionNotRegistered`, `PluginApiMisuse` | `core/exceptions.py` |
+| `PluginApi` mit allen Bereichen aus 5.2 | `services/plugin_api.py` |
+| `ActionEndpoint`, Aufbau von `input` (`read_input`), Abbildung der Fehler (`run_action`) | `services/action_endpoint.py` |
+| `/v1.0/action/<action>` über `run_action` | `api/action/__init__.py` |
+| `Plugin.register_api(PluginApi)` | `restapi.py`, `timerservice.py`, `msgservice.py`, `tools/metadata.py`, Tests mit Plugins der neuen Form |
+| Tests aus 9.2 bis 9.5 | `test/test_plugin_api_unit.py` (ohne Datenbank, mit `EXPECTED_API`), `test/test_plugin_api.py` (mit Datenbank und Flask-Testclient) |
+
+Festlegungen bei der Umsetzung:
+
+- **Erkennung der Form:** „mit vier positionalen Argumenten aufrufbar“ (4.2) prüft `inspect.signature(fn).bind(None, None, None, None)`. Das deckt alle Fälle aus 4.2 ab, auch `*args`.
+- **`api.errors`** enthält `NotAllowed`, `BadRequest`, `NotFound`, `ActionNotRegistered`, `WrongFetchMode`, `FileNotFoundInDatabase` und `TableMetaDataNotFound`.
+- **`/v1.0/action/<action>`** verlangt ein JSON-Objekt als Body. Ein JSON-Array oder ein Body ohne JSON ergibt 400. `NameError` aus einem Plugin ergab dort bisher 400 mit dem Text der Exception, jetzt wie jede andere Exception 500 mit einer allgemeinen Meldung (8.6).
+- **`raise_exception: True`:** Gibt der Wrapper eine Exception weiter, schreibt er wie bisher keinen Endstatus in `api_process_log` (der Eintrag bleibt bei `status_id=0`). Das gilt für beide Formen und ist unverändert.
+
+**Stufe 2 ist umgesetzt** (02.12.2026). Alle Plugins dieses Repositorys haben die neue Form, mit zwei Ausnahmen:
+
+- `api_xml_generic_import` bleibt in der alten Form, weil `XmlReader` nicht in der Fassade ist (offene Frage 12.1). Der Aufruf `XmlReader(context, format, xml)` passt außerdem nicht zur heutigen Signatur von `XmlReader` und ist schon vor der Umstellung nicht lauffähig.
+- `api_action_set_record_meta` ruft die Geräte-Aktionen nicht mehr direkt auf, sondern über `api.action.call` (8.2), gesteuert über die Tabelle `VENDOR_ACTIONS` im Modul. Die Aktionen `iot_action_gw`, `iot_action_shelly_mqtt` und `iot_action_dk9mbs_mqtt` müssen deshalb in `api_event_handler` als Aktion eingetragen sein (`publisher=<modulname>`, `event=execute`, `type=before`). Fehlt der Eintrag, endet der Aufruf mit `ActionNotRegistered`. Das betrifft die Lösung IoTSensorNet.
+
+Weitere Punkte der Umstellung:
+
+- `api_send_ntfy` hat einen Timeout von 10 Sekunden für den Request bekommen (Checkliste in [plugins.md](plugins.md)).
+- `api_mqtt_endpoint` serialisiert die Nutzlast mit `api.json.dumps` (also auch Datum und `Decimal`).
+- Alle Tests mit `AppInfo.init` registrieren die Fassade, weil Tabellen-Plugins der neuen Form (z. B. `api_exec_inline_code`, `api_send_ntfy`) auch in Tests laufen, die sie nicht direkt aufrufen.
+
+**MCP-Server** (`mcpservice.py`, ruft Aktionen über `/v1.0/action/<action>` auf):
+
+- Fehler, die das Modell sehen soll, lösen Aktionen hinter einem MCP-Tool mit `api.errors.BadRequest`, `NotAllowed` oder `NotFound` aus. Eine andere Exception kommt dort nur noch als allgemeine Meldung an. `api_mcp_schema` meldet eine unbekannte oder nicht lesbare Tabelle deshalb mit `NotFound` (404).
+- `mcpservice.py` gibt bei Fehlern nur noch den Text aus `message` an das Modell weiter (`_error_text`), Tests in `test/test_mcp_action.py`.
+- Antworten mit 404 enthalten keine Liste ähnlicher URLs mehr (`ERROR_404_HELP=False` in `AppInfo.init`).
+- Das `output` einer Aktion wird mit `json_serial` serialisiert: Datum und Zeit als ISO 8601 (bisher das HTTP-Datumsformat von Flask), `Decimal` als Text (bisher ein Fehler).
+- `install/db/basedata.sql` trug die Handler von `api_mcp_schema` und `api_mcp_demo` bei jedem Lauf von `install.sh` erneut ein, weil `api_event_handler` keinen eindeutigen Schlüssel hat. Die Aktionen liefen dadurch mehrfach pro Aufruf. Die Einträge werden jetzt nur angelegt, wenn sie fehlen, und vorhandene Duplikate (samt ihren Einträgen in `api_process_log`) werden beim nächsten Lauf entfernt.
+
+**Stufe 3 ist umgesetzt** (02.12.2026): R5 und R6 in `tools/architecture.py` (`plugin_form()`, `plugin_modules()`, Parameter `plugin_modules` von `check_source`/`check_file`), Tests in `test/test_architecture.py` (9.6), Warnungen in `tools/solution.py`. Das Repository ist ohne Treffer. In den Lösungen trifft R6 die direkten Aufrufe aus 8.5 (`iot_action_device_switch`, `iot_app_start`, `iot_endpoint_device`). `api_action_set_record_meta` ist kein Treffer mehr, es wurde in Stufe 2 umgestellt.
+
+**Produktionstest ohne Befund, Stufen 1 bis 3 in `master` gemergt** (03.12.2026).
+
+**Stufen 4 und 5** betreffen die Repositorys der Lösungen (IoTSensorNet, tuxlog, restapi.bank) und sind hier nicht umsetzbar.
 
 ## 11. Dokumentation
 

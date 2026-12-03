@@ -2,13 +2,7 @@ import datetime
 import requests
 import json
 
-from core.fetchxmlparser import FetchXmlParser
-from services.database import DatabaseServices
-from core import log, jsontools
-
-logger=log.create_logger(__name__)
-
-def execute(context, plugin_context, params):
+def execute(context, plugin_context, params, api):
     now=datetime.datetime.now()
     config=plugin_context['config']
 
@@ -23,7 +17,7 @@ def execute(context, plugin_context, params):
         payload={}
 
     payload=json.loads(json.dumps({"payload": payload,
-        "plugin_context": plugin_context}, default=jsontools.json_serial))
+        "plugin_context": plugin_context}, default=api.json.serial))
 
     url=url.replace("$publisher", plugin_context['publisher'])
     url=url.replace("$trigger", plugin_context['trigger'])

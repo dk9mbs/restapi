@@ -66,6 +66,10 @@ Fremde Pakete (Flask, PyMySQL, ...) und die Standardbibliothek sind überall erl
 | **R2** | Niemand außer `restapi.py` importiert aus `api` oder `ui`, niemand aus `plugins` (Plugins lädt `core/plugin.py` dynamisch, siehe 6). Plugins untereinander dürfen sich importieren (z. B. `bank_lib_*`). |
 | **R3** | Kein direktes SQL in `plugins/`, `api/` und `ui/`: keine Aufrufe von `get_connection()`, `.cursor()` und `exec_raw_sql()`. |
 | **R4** | Kein Import von `pymysql` oder `flaskext.mysql` in `plugins/`, `api/` und `ui/`. Die Datenbankverbindung gehört `core/` und `services/`. |
+| **R5** | Ein Plugin der neuen Form (`execute` mit vier Argumenten, siehe [plugin-api.md](plugin-api.md)) importiert nichts aus `core` oder `services`. Es nutzt die Fassade `api`. Hilfsmodule und Plugins der alten Form fallen nicht darunter. Seit 02.12.2026. |
+| **R6** | Kein Modul in `plugins/` importiert ein anderes Modul aus `plugins/`, das `execute()` definiert. Plugins rufen sich über `api.action.call` auf, Hilfsmodule dürfen importiert werden. Seit 02.12.2026. |
+
+**Plugin und Hilfsmodul** (für R5 und R6): Ein Modul in `plugins/` mit einer Funktion `execute` auf oberster Ebene ist ein **Plugin**, eines ohne ist ein **Hilfsmodul**. Der Dateiname spielt keine Rolle. Ein Plugin hat die **neue Form**, wenn sich `execute` mit vier positionalen Argumenten aufrufen lässt (`tools/architecture.py`, `plugin_form()`). Für R6 bildet der Test aus allen geprüften Dateien in `plugins/` eine Liste „Modulname → hat `execute()`“ (`plugin_modules()`) und prüft jeden Import mit seinem ersten Namensteil dagegen. `import x`, `from x import y`, `from plugins.x import y` und `from plugins import x` werden gleich behandelt. Unbekannte Namen (Standardbibliothek, fremde Pakete) sind kein Treffer.
 
 Zu R3 und R4 in `api/` und `ui/`: `CLAUDE.md` nennt die Regel bisher nur für Plugins. Endpunkte führen aber ebenfalls kein SQL direkt aus (siehe 5). Entschieden am 29.11.2026: Die Regel gilt auch für `api/` und `ui/` und wird in `CLAUDE.md` ergänzt (siehe 10).
 
@@ -136,7 +140,7 @@ Dafür bekommt die Prüfung eine Funktion `check_source(layer, path, source) -> 
 
 ### 7.5 Prüfung beim Import einer Lösung
 
-Entschieden am 29.11.2026: `tools/solution.py` wendet R3 und R4 auf die Plugins der Lösung an, bevor sie nach `<restapi>/plugins/` kopiert werden.
+Entschieden am 29.11.2026: `tools/solution.py` wendet R3 und R4 auf die Plugins der Lösung an, bevor sie nach `<restapi>/plugins/` kopiert werden. Seit 02.12.2026 auch R5 und R6. Für R6 kennt die Prüfung die Plugins der Lösung und die in `<restapi>/plugins/`, sonst ließen sich Importe zwischen beiden nicht auflösen.
 
 - **Ort der Prüfung:** `check_source()` und die Regeln (`ALLOWED_IMPORTS`, verbotene Aufrufe und Pakete) liegen nicht im Test, sondern in `tools/architecture.py`. Test und `solution.py` nutzen dieses eine Modul, damit R3 und R4 überall dasselbe bedeuten. Die Schnipsel-Tests aus 7.4 sichern damit auch die Prüfung beim Import ab. Vorbild ist `tools/clientlib.py`, das `solution.py` ebenfalls aus `tools/` lädt.
 - **Nicht in `core/` oder `test/`:** `core/` ist der Laufzeit-Kern und wird bei jedem Request geladen. Eine Prüfung für Entwicklung und Import gehört nicht dorthin. Ein Betriebswerkzeug wie `solution.py` soll nicht aus `test/` importieren.
@@ -145,7 +149,7 @@ Entschieden am 29.11.2026: `tools/solution.py` wendet R3 und R4 auf die Plugins 
 - **Keine Selbstprüfung:** `tools/` ist nach Frage 8.4 vom Architekturtest ausgenommen, also auch `tools/architecture.py`. Das passt, weil das Modul nur die Standardbibliothek braucht.
 - **Nur Warnung:** Treffer werden ausgegeben, der Import läuft weiter. Bestehende Lösungen funktionieren so unverändert weiter, auch wenn sie noch toten Code wie `get_connection()` enthalten.
 - **Ausgabe:** am Ende des Imports gesammelt, im Format aus 7.2, unter einer Überschrift wie `| architecture warnings ...`. Ohne Treffer erscheint `architecture check:OK`.
-- **Nur R3 und R4.** R1 und R2 sind für Plugins einer Lösung kaum verletzbar: Plugins dürfen `core`, `services`, `shared` und `plugins` importieren, und `api`/`ui` importiert ohnehin niemand.
+- **Nur R3 bis R6.** R1 und R2 sind für Plugins einer Lösung kaum verletzbar: Plugins dürfen `core`, `services`, `shared` und `plugins` importieren, und `api`/`ui` importiert ohnehin niemand.
 - **Syntaxfehler** in einem Plugin der Lösung sind ebenfalls nur eine Warnung. Der Fehler zeigt sich sonst erst beim ersten Laden des Plugins.
 
 ### 7.6 Aufruf von der Kommandozeile

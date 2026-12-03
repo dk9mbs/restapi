@@ -3,9 +3,13 @@ import xml.etree.ElementTree as ET
 from core.database import CommandBuilderFactory as factory, DbConnection, FetchXmlParser
 from config import CONFIG
 from core.appinfo import AppInfo
+from core.plugin import Plugin
+from services.plugin_api import PluginApi
 from services.fetchxml import read_dataview_meta
 
 AppInfo.init(__name__, CONFIG['default'])
+
+Plugin.register_api(PluginApi)
 connection=DbConnection(AppInfo.create_connection())
 
 fetch="""

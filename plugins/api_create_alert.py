@@ -1,9 +1,6 @@
 import datetime
 
-from core import log
 from shared.model import api_activity
-
-logger=log.create_logger(__name__)
 
 def _validate(params):
     if 'input' not in params:
@@ -23,8 +20,8 @@ def _validate(params):
 # Legt einen Alarm (Aktivität mit type_id 4) mit diesem Tag und Status an
 # oder aktualisiert msg_text eines vorhandenen. Gibt die id zurück.
 #
-def _create_alert_if_not_exists(context, subject, msg_text, tag, status_id):
-    activity=api_activity.objects(context).select().where(api_activity.tag==tag) \
+def _create_alert_if_not_exists(api, subject, msg_text, tag, status_id):
+    activity=api.db.objects(api_activity).select().where(api_activity.tag==tag) \
         .where(api_activity.status_id==status_id).to_entity()
 
     if activity==None:
@@ -35,18 +32,18 @@ def _create_alert_if_not_exists(context, subject, msg_text, tag, status_id):
         activity.msg_text.value=msg_text
         activity.type_id.value=4
         activity.due_date.value=datetime.datetime.now()
-        return activity.insert(context)
+        return api.db.insert(activity)
 
     activity.msg_text.value=msg_text
-    activity.update(context)
+    api.db.update(activity)
     return activity.id.value
 
 def config():
       return {"raise_exception": True}
 
-def execute(context, plugin_context, params):
+def execute(context, plugin_context, params, api):
     if not _validate(params):
-        logger.warning(f"Missings params {params}")
+        api.log.warning(f"Missings params {params}")
         raise Exception(f"Missings params {params}")
         
     subject=params['input']['subject']
@@ -54,6 +51,6 @@ def execute(context, plugin_context, params):
     tag=params['input']['tag']
     status_id=params['input']['status_id']
 
-    id=_create_alert_if_not_exists(context,subject,msg_text,tag,status_id)
+    id=_create_alert_if_not_exists(api,subject,msg_text,tag,status_id)
 
     params['output']['id']=id

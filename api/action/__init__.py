@@ -1,18 +1,11 @@
 #!/usr/bin/python3
 
-import sys
-import json
-import traceback
-from flask import Flask, g, session, make_response
+from flask import g
 from flask import abort
-from flask import Blueprint
 from flask import request
-from flask_restx import Resource, Api, reqparse
+from flask_restx import Resource, reqparse
 
-from services.database import DatabaseServices
-from core.fetchxmlparser import FetchXmlParser
-from core.jsontools import json_serial
-from core.plugin import Plugin
+from services.action_endpoint import run_action
 from core.appinfo import AppInfo
 from core import log
 
@@ -20,39 +13,24 @@ logger=log.create_logger(__name__)
 
 def create_parser_post():
     parser=reqparse.RequestParser()
-    parser=reqparse.RequestParser()
     parser.add_argument('params', type=str, help='Json data',default={}, location='json')
     return parser
 
+#
+# POST /v1.0/action/<action>: runs the before and after plugins of the action
+# (Plugin.execute_action) and answers like an endpoint of api.endpoint.register.
+# The body must be a json object.
+#
 class Action(Resource):
     api=AppInfo.get_api()
 
     @api.doc(parser=create_parser_post())
     def post(self,action):
-        try:
-            create_parser_post().parse_args()
-            context=g.context
+        input=request.get_json(silent=True)
+        if not isinstance(input, dict):
+            abort(400, f"cannot extract json data in body action:{action}")
 
-            if request.json==None:
-                abort(400, f"cannot extract json data in body action:{action}")
-
-            params={"input": request.json, "output": {}}
-            handler=Plugin(context, action, "execute")
-            handler.execute('before', params)
-
-            output=params['output']
-
-            response = make_response(output, 200)
-            return response
-
-        except NameError  as err:
-            logger.error(f"------- {err}")
-            traceback.print_exc()
-            abort(400, f"{err}")
-        except Exception as err:
-            logger.error(f"------- {err}")
-            traceback.print_exc()
-            abort(500,f"{err}")
+        return run_action(g.context, action, input)
 
 
 def get_endpoint():

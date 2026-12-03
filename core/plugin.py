@@ -1,4 +1,5 @@
 import importlib
+import inspect
 import threading
 import uuid
 import time
@@ -7,11 +8,38 @@ import datetime
 
 from core import log
 from core.appinfo import AppInfo
+from core.context import ContextProxy
 from core.database import Recordset
+from core.exceptions import ActionNotRegistered
 
 from core.jsontools import json_serial
 
 logger=log.create_logger(__name__)
+
+#
+# True if execute() can be called with four positional arguments
+# (context, plugin_context, params, api): new form. Otherwise old form
+# with three arguments (see docs/plugin-api.md, 4.2).
+#
+def is_new_form(fn):
+    try:
+        inspect.signature(fn).bind(None, None, None, None)
+    except (TypeError, ValueError):
+        return False
+
+    return True
+
+#
+# Calls the plugin function in the old or in the new form.
+# context is the real context the plugin runs with.
+#
+def call_plugin(fn, context, plugin_context, params):
+    if not is_new_form(fn):
+        return fn(context, plugin_context, params)
+
+    proxy=ContextProxy(context)
+    api=Plugin.create_api(context, proxy, plugin_context, fn.__module__)
+    return fn(proxy, plugin_context, params, api)
 
 class SyncWrapper(object):
     def __init__(self,fn, context, plugin_context, params, config):
@@ -31,7 +59,7 @@ class SyncWrapper(object):
         status_id=10
 
         try:
-            self._fn(self._context,self._plugin_context, self._params)
+            call_plugin(self._fn, self._context, self._plugin_context, self._params)
         except Exception as err:
             logger.exception(f"Exception: {err}")
             self._plugin_context['response']['error_text']=str(err)
@@ -75,7 +103,7 @@ class AsyncWrapper(threading.Thread):
         status_id=10
 
         try:
-            self._fn(self._context,self._plugin_context, self._params)
+            call_plugin(self._fn, self._context, self._plugin_context, self._params)
         except Exception as err:
             logger.exception(f"Exception: {err}")
             self._plugin_context['response']['error_text']=str(err)
@@ -109,6 +137,45 @@ class Config():
 
 
 class Plugin:
+    # class of the plugin facade (services/plugin_api.py), set once at start
+    _api_class=None
+
+    #
+    # core must not import services, so every entry point that runs plugins
+    # registers the facade class after AppInfo.init(): Plugin.register_api(PluginApi)
+    #
+    @classmethod
+    def register_api(cls, api_class):
+        cls._api_class=api_class
+
+    #
+    # A new facade object for one plugin run. context is the real context
+    # the plugin runs with, proxy the ContextProxy the plugin gets.
+    #
+    @classmethod
+    def create_api(cls, context, proxy, plugin_context, module_name):
+        if cls._api_class==None:
+            raise Exception("plugin api not registered, call Plugin.register_api(PluginApi)")
+        return cls._api_class(context, proxy, plugin_context, module_name)
+
+    #
+    # Runs an action: first all before plugins, then all after plugins,
+    # with the same params. Returns params['output'].
+    # Raises ActionNotRegistered if no plugin is registered for the action.
+    #
+    @staticmethod
+    def execute_action(context, action, input):
+        handler=Plugin(context, action, "execute")
+        if not handler.has_plugins():
+            raise ActionNotRegistered(action)
+
+        params={"input": input, "output": {}}
+        cancelled=handler.execute('before', params)
+        if not cancelled:
+            handler.execute('after', params)
+
+        return params['output']
+
     def __init__(self,context, publisher, trigger, process_id=None):
         self._context=context
         self._publisher=publisher
@@ -157,6 +224,12 @@ class Plugin:
         return len(self._plugins)>0
 
     #
+    # The enabled plugins (rows of api_event_handler) of publisher and trigger
+    #
+    def get_plugins(self):
+        return list(self._plugins)
+
+    #
     # Returns True if a sync plugin of this type set plugin_context['cancel']
     # (or plugin_context['response']['cancel']). All plugins run to the end first.
     # Async and queued plugins cannot cancel.
@@ -198,17 +271,20 @@ class Plugin:
 class ProcessTools(object):
     #
     # Set a user defined status text.
+    # Uses an own short connection, so the transaction of the plugin run
+    # is not committed and the text is visible at once.
     #
     @staticmethod
     def set_process_status_info(context, plugin_context, status_info):
-        connection=context.get_connection()
-        cursor=connection.cursor()
-
-        sql=f"""UPDATE api_process_log SET status_info=%s WHERE id=%s"""
-        cursor.execute(sql,[status_info, plugin_context['process_id']])
-
-        connection.commit()
-        cursor.close()
+        connection=AppInfo.create_connection()
+        try:
+            cursor=connection.cursor()
+            sql=f"""UPDATE api_process_log SET status_info=%s WHERE id=%s"""
+            cursor.execute(sql,[status_info, plugin_context['process_id']])
+            connection.commit()
+            cursor.close()
+        finally:
+            connection.close()
 
     @staticmethod
     def create_process(context, plugin_context, params):
