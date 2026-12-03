@@ -113,10 +113,10 @@ class FetchSqlParser(FetchXmlParser):
         if alias_node is not None:
             alias=self._identifier(alias_node.this)
 
-        return table, table_id, alias
+        return table, table_id, alias, name
 
     def _build_table_from_ast(self, table_expr):
-        table, table_id, alias=self._resolve_table(table_expr)
+        table, table_id, alias, name=self._resolve_table(table_expr)
 
         self._main_alias=table
         self._sql_table=table
@@ -124,12 +124,12 @@ class FetchSqlParser(FetchXmlParser):
         self._sql_table_id=table_id
 
         self._tables.append(table)
-        self._append_alias(table, alias, table_id)
+        self._append_alias(table, alias, table_id, api_alias=name)
 
     def _build_joins_from_ast(self, joins):
         sql_parts=[]
         for join in joins:
-            table, table_id, alias=self._resolve_table(join.this)
+            table, table_id, alias, name=self._resolve_table(join.this)
 
             kind_part=join.args.get('kind')
             side_part=join.args.get('side')
@@ -147,7 +147,7 @@ class FetchSqlParser(FetchXmlParser):
                 raise SqlStatementFormat("JOIN without ON condition is not allowed")
 
             self._tables.append(table)
-            self._append_alias(table, alias, table_id)
+            self._append_alias(table, alias, table_id, api_alias=name)
 
             join_params=[]
             condition_sql=self._render_condition(on_expr, join_params)
@@ -166,6 +166,7 @@ class FetchSqlParser(FetchXmlParser):
         table_node=node.args.get('table')
         if table_node is not None and str(table_node) != "":
             alias=self._identifier(table_node)
+            alias=self._sql_alias(alias)
             if alias not in self._table_aliases:
                 raise IdentifierNotAllowedInSqlStatement(f"Unknown table alias: {alias}")
             return alias

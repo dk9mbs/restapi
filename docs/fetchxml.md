@@ -46,7 +46,7 @@ Namen von Tabellen, Aliasen und Feldern müssen einfache Bezeichner sein: Buchst
 |---|---|
 | `type` | Pflicht: `select`, `insert`, `update` oder `delete`. `read` und `create` werden auch akzeptiert (siehe Hinweise) |
 | `limit`, `offset` | Optional: begrenzen die Treffer (`LIMIT offset, limit`). Ohne diese Attribute gelten `page` und `page_size` |
-| `<table name alias>` | Pflicht: die Haupttabelle. `name` ist der **Alias aus `api_table.alias`**, nicht zwingend der echte Tabellenname. `alias` ist der SQL-Alias, Vorgabe ist der Tabellenname |
+| `<table name alias>` | Pflicht: die Haupttabelle. `name` ist der **Alias aus `api_table.alias`**, nicht zwingend der echte Tabellenname. `alias` ist der SQL-Alias, Vorgabe ist der Tabellenname. Ohne eigenen SQL-Alias kann die Tabelle in der Abfrage (`table_alias`, `alias`, Join-Bedingung) auch mit dem Alias aus `api_table` angesprochen werden, das SQL verwendet dann den Tabellennamen. Das gilt auch für `<join>` und für FetchSQL |
 | `<joins>` | Weitere Tabellen (nur bei `select` sinnvoll) |
 | `<select>` | Spaltenauswahl. Fehlt das Element, werden alle Felder geliefert |
 | `<fields>` | Werte für `insert` und `update` |

@@ -15,6 +15,8 @@ logger=log.create_logger(__name__)
 # names of tables, aliases and fields
 _IDENTIFIER=re.compile(r'^[A-Za-z_][A-Za-z0-9_]*$', re.ASCII)
 # join condition: a.x=b.y [AND c.x=d.y ...]
+# table part of alias.field in a join condition
+_JOIN_ALIAS=re.compile(r'\b([A-Za-z_][A-Za-z0-9_]*)\.(?=[A-Za-z_])')
 _JOIN_CONDITION=re.compile(r'^\s*[A-Za-z_][A-Za-z0-9_]*\.[A-Za-z_][A-Za-z0-9_]*\s*=\s*[A-Za-z_][A-Za-z0-9_]*\.[A-Za-z_][A-Za-z0-9_]*'
     r'(\s+AND\s+[A-Za-z_][A-Za-z0-9_]*\.[A-Za-z_][A-Za-z0-9_]*\s*=\s*[A-Za-z_][A-Za-z0-9_]*\.[A-Za-z_][A-Za-z0-9_]*)*\s*$', re.ASCII|re.IGNORECASE)
 _JOIN_TYPES={"INNER", "LEFT", "RIGHT", "LEFT OUTER", "RIGHT OUTER"}
@@ -59,6 +61,7 @@ class FetchXmlParser(BaseParser):
         self._sql_parameters_select=[]
         self._sql_parameters_groupby=[]
         self._table_aliases={}
+        self._api_alias_map={}
         self._columns_desc=[]
         self._limit=page_size
         self._limit_offset=page*page_size
@@ -86,6 +89,7 @@ class FetchXmlParser(BaseParser):
         self._sql_parameters_select=[]
         self._sql_parameters_groupby=[]
         self._table_aliases={}
+        self._api_alias_map={}
         self._columns_desc=[]
         self._only_unreaded=True
         self._record_permission_applied=False
@@ -104,6 +108,7 @@ class FetchXmlParser(BaseParser):
             print("######################################################")
 
     def get_table_by_alias(self, alias):
+        alias=self._sql_alias(alias)
         if alias in self._table_aliases:
             return self._table_aliases[alias]
         else:
@@ -315,7 +320,7 @@ class FetchXmlParser(BaseParser):
                     if "alias" in join.attrib:
                         alias=join.attrib['alias']
 
-                    self._append_alias(table, alias, table_id)
+                    self._append_alias(table, alias, table_id, api_alias=join.attrib['table'])
 
         # read all nodes and create the sql statement
         for node in tree:
@@ -408,7 +413,7 @@ class FetchXmlParser(BaseParser):
             alias=""
             sort="ASC"
             if 'alias' in item.attrib:
-                alias = self._validate_identifier(item.attrib['alias'], "orderby alias")+"."
+                alias = self._sql_alias(self._validate_identifier(item.attrib['alias'], "orderby alias"))+"."
             else:
                 alias =  f"{ self.get_alias_by_table(self._main_alias) }."
 
@@ -453,6 +458,7 @@ class FetchXmlParser(BaseParser):
             condition=join.attrib['condition']
             if not _JOIN_CONDITION.match(condition):
                 raise IdentifierNotAllowedInFetchXml(f"join condition not allowed: {condition}")
+            condition=_JOIN_ALIAS.sub(lambda m: self._sql_alias(m.group(1))+".", condition)
             sql.append(f"{join_type} join {table} {alias} ON ({condition}) ")
             self._tables.append(table)
 
@@ -473,7 +479,7 @@ class FetchXmlParser(BaseParser):
         self._sql_table_id=table_id
 
         self._tables.append(table)
-        self._append_alias(table, alias, table_id)
+        self._append_alias(table, alias, table_id, api_alias=node.attrib['name'])
 
     """
     <select>
@@ -502,7 +508,7 @@ class FetchXmlParser(BaseParser):
                 alias=self._validate_identifier(field.attrib['alias'], "select alias")
 
             if 'table_alias' in field.attrib:
-                table_alias=self._validate_identifier(field.attrib['table_alias'], "select table_alias")
+                table_alias=self._sql_alias(self._validate_identifier(field.attrib['table_alias'], "select table_alias"))
 
             name_complete=f"{table_alias}.{name}"
 
@@ -523,7 +529,7 @@ class FetchXmlParser(BaseParser):
                     if_condition_func=self._validate_keyword(field.attrib['if_condition_func'], _SELECT_FUNCTIONS, "if_condition_func")
 
                 if 'if_condition_table_alias' in field.attrib:
-                    if_condition_table_alias=self._validate_identifier(field.attrib['if_condition_table_alias'], "if_condition_table_alias")
+                    if_condition_table_alias=self._sql_alias(self._validate_identifier(field.attrib['if_condition_table_alias'], "if_condition_table_alias"))
 
                 # check if access allow or denied
                 if not self._validate_field_permission(self._context, self._sql_type, if_condition_table_alias, if_condition_field):
@@ -669,7 +675,7 @@ class FetchXmlParser(BaseParser):
 
                 field=self._validate_identifier(item.attrib['field'], "condition field")
                 if 'alias' in item.attrib:
-                    field="%s.%s" % ( self._validate_identifier(item.attrib['alias'], "condition alias"), field)
+                    field="%s.%s" % ( self._sql_alias(self._validate_identifier(item.attrib['alias'], "condition alias")), field)
                 else:
                     field=f"{ self.get_alias_by_table(self._main_alias) }.{ field }"
 
@@ -765,12 +771,25 @@ class FetchXmlParser(BaseParser):
     # log_data_exchange_fields for table meta_data_exchange_fields): read the
     # metadata by the id of the api_table row.
     #
-    def _append_alias(self, table, alias, table_id):
+    def _append_alias(self, table, alias, table_id, api_alias=None):
         if alias==None or alias=="":
             alias=table
 
         meta=read_table_meta(self._context, table_id=table_id)
         self._table_aliases[alias]={"name": table, "alias": alias, "meta": meta}
+
+        # without an own sql alias the table may also be referenced by its api alias
+        if alias==table and api_alias not in (None, table):
+            self._api_alias_map[api_alias]=table
+
+    #
+    # The sql alias for a table reference in the query: the api alias
+    # (api_table.alias) of a table without an own sql alias becomes the table name.
+    #
+    def _sql_alias(self, alias):
+        if alias in self._table_aliases:
+            return alias
+        return self._api_alias_map.get(alias, alias)
 
     def _validate_table_alias(self, context, table_alias):
         connection=context.get_connection()

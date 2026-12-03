@@ -41,5 +41,47 @@ class TestTableAlias(unittest.TestCase):
         self.assertEqual(parser.get_table_by_alias("dummy_table")['meta']['id'], 999)
         DatabaseServices.exec(parser, self.context, fetch_mode=0)
 
+    def _sql_exec(self, xml):
+        parser=FetchXmlParser(xml, self.context)
+        sql=parser.get_sql()[0]
+        DatabaseServices.exec(parser, self.context, fetch_mode=0)
+        return sql
+
+    # references by the api alias, the sql uses the table name
+    def test_fetchxml_references_with_api_alias(self):
+        sql=self._sql_exec("""<restapi type="select"><table name="dummy_alias"/>
+            <select><field name="name" table_alias="dummy_alias"/></select>
+            <filter><condition field="id" alias="dummy_alias" value="1"/></filter>
+            <orderby><field name="name" alias="dummy_alias"/></orderby></restapi>""")
+        self.assertNotIn("dummy_alias", sql)
+        self.assertIn("dummy_table.name", sql)
+
+    def test_fetchxml_join_condition_with_api_alias(self):
+        sql=self._sql_exec("""<restapi type="select"><table name="api_table"/>
+            <joins><join table="dummy_alias" type="LEFT" condition="dummy_alias.id=api_table.id"/></joins>
+            <select><field name="name" table_alias="dummy_alias"/></select></restapi>""")
+        self.assertNotIn("dummy_alias", sql)
+        self.assertIn("dummy_table.id=api_table.id", sql)
+
+    def test_fetchxml_own_alias_wins(self):
+        sql=self._sql_exec("""<restapi type="select"><table name="dummy_alias" alias="d"/>
+            <select><field name="name" table_alias="d"/></select></restapi>""")
+        self.assertIn("d.name", sql)
+        with self.assertRaises(Exception):
+            FetchXmlParser("""<restapi type="select"><table name="dummy_alias" alias="d"/>
+                <select><field name="name" table_alias="dummy_alias"/></select></restapi>""", self.context).get_sql()
+
+    # columns qualified with the api alias, the sql uses the table name
+    def test_fetchsql_qualified_with_api_alias(self):
+        parser=FetchSqlParser("SELECT dummy_alias.name FROM dummy_alias WHERE dummy_alias.id=1 ORDER BY dummy_alias.name", self.context)
+        sql=parser.get_sql()[0]
+        self.assertIn("dummy_table.name", sql)
+        self.assertNotIn("dummy_alias", sql)
+        DatabaseServices.exec(parser, self.context, fetch_mode=0)
+
+    def test_fetchsql_own_alias_wins(self):
+        with self.assertRaises(Exception):
+            FetchSqlParser("SELECT dummy_alias.name FROM dummy_alias d", self.context).get_sql()
+
 if __name__ == '__main__':
     unittest.main()
