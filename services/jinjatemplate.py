@@ -5,6 +5,7 @@ from flask import g
 from core import log
 from core.plugin import Plugin
 from core.appinfo import AppInfo
+from core.context import ContextProxy
 from core.jinjaenv import JinjaEnvironment
 from services.filesystemtools import FileSystemTools
 
@@ -13,9 +14,18 @@ logger=log.create_logger(__name__)
 class JinjaTemplate:
     @staticmethod
     def __create_environment(context, loader):
-        jenv=JinjaEnvironment(context,loader)
+        jenv=JinjaEnvironment(context,loader).get_environment()
 
-        return jenv.get_environment()
+        #
+        # Every template gets the plugin facade as variable api, so template
+        # functions of solutions are called with api instead of context
+        # (docs/plugin-api.md, 12.4). context stays for the functions of the
+        # restapi itself. A variable api passed to render() has priority.
+        #
+        if context!=None and Plugin.is_api_registered():
+            jenv.globals['api']=Plugin.create_api(context, ContextProxy(context), {}, __name__)
+
+        return jenv
 
 
     @staticmethod

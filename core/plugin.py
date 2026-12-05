@@ -149,6 +149,13 @@ class Plugin:
         cls._api_class=api_class
 
     #
+    # True if an entry point registered the facade class (register_api)
+    #
+    @classmethod
+    def is_api_registered(cls):
+        return cls._api_class!=None
+
+    #
     # A new facade object for one plugin run. context is the real context
     # the plugin runs with, proxy the ContextProxy the plugin gets.
     #
