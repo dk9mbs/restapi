@@ -2,8 +2,7 @@
 Architecture check for the layering of the restapi (see docs/architecture-test.md).
 
 Used by test/test_architecture.py (all rules on the repository) and by
-tools/solution.py (all rules on the plugins of a solution, R1 already in the
-strict form of stage 5, as warnings).
+tools/solution.py (all rules on the plugins of a solution, as warnings).
 
 Only the standard library is used: no config, no core, no AppInfo.
 """
@@ -21,15 +20,11 @@ ALLOWED_IMPORTS={
     'core': ['core'],
     'services': ['core', 'services'],
     'shared': ['core', 'services'],
-    'plugins': ['core', 'services', 'shared', 'plugins'],
+    # stage 5 of docs/plugin-api.md: plugins use the facade api instead of core and services
+    'plugins': ['shared', 'plugins'],
     'api': ['core', 'services', 'shared', 'api'],
     'ui': ['core', 'services', 'shared', 'ui'],
 }
-
-# R1 for plugins/ in the strict form (stage 5 of docs/plugin-api.md): plugins use the
-# facade api instead of core and services. Used with strict_plugins=True, e.g. by
-# tools/solution.py, until stage 5 makes it the default.
-STRICT_PLUGIN_IMPORTS=['shared', 'plugins']
 
 # layers nobody else may import from (R2)
 PROTECTED_LAYERS={
@@ -161,16 +156,10 @@ def _check_plugin_import(path, node, rules, form, plugin_modules):
     return result
 
 
-def _allowed_imports(layer, strict_plugins):
-    if layer=='plugins' and strict_plugins:
-        return STRICT_PLUGIN_IMPORTS
-    return ALLOWED_IMPORTS[layer]
-
-
-def _check_import(layer, path, node, rules, strict_plugins=False, form=None):
+def _check_import(layer, path, node, rules, form=None):
     result=[]
     modules, r4_modules=_imported_modules(node)
-    allowed_layers=_allowed_imports(layer, strict_plugins)
+    allowed_layers=ALLOWED_IMPORTS[layer]
 
     for module in modules:
         target=module.split('.')[0]
@@ -187,9 +176,9 @@ def _check_import(layer, path, node, rules, strict_plugins=False, form=None):
                     f"imports {module} ({PROTECTED_LAYERS[target]})"))
         elif 'R1' in rules:
             allowed=", ".join(allowed_layers)
-            if allowed_layers is STRICT_PLUGIN_IMPORTS:
+            if layer=='plugins':
                 result.append(Violation('R1', path, node.lineno,
-                    f"imports {module} (plugins may import: {allowed}, use api instead; stage 5 of docs/plugin-api.md)"))
+                    f"imports {module} (plugins may import: {allowed}, use api instead)"))
             else:
                 result.append(Violation('R1', path, node.lineno,
                     f"imports {module} ({layer} may import: {allowed})"))
@@ -222,14 +211,13 @@ def _check_call(layer, path, node, rules):
         f"calls {name}() (no direct SQL in {layer}, use DatabaseServices.exec)")]
 
 
-def check_source(layer, path, source, rules=ALL_RULES, plugin_modules=None, strict_plugins=False):
+def check_source(layer, path, source, rules=ALL_RULES, plugin_modules=None):
     """
     Checks the source code of one file of the given layer.
     layer: one of LAYERS
     path: file name used in the messages (relative to the restapi root)
     plugin_modules: module name -> True if the module in plugins/ defines execute()
         (see plugin_modules()). Without it, R6 is not checked.
-    strict_plugins: R1 for plugins/ in the strict form of stage 5 (STRICT_PLUGIN_IMPORTS)
     Returns a list of Violation, sorted by line.
     """
     if layer not in ALLOWED_IMPORTS:
@@ -248,7 +236,7 @@ def check_source(layer, path, source, rules=ALL_RULES, plugin_modules=None, stri
     result=[]
     for node in ast.walk(tree):
         if isinstance(node, (ast.Import, ast.ImportFrom)):
-            result+=_check_import(layer, path, node, rules, strict_plugins=strict_plugins, form=form)
+            result+=_check_import(layer, path, node, rules, form=form)
             if layer=='plugins':
                 result+=_check_plugin_import(path, node, rules, form, plugin_modules)
         elif isinstance(node, ast.Call):
@@ -257,7 +245,7 @@ def check_source(layer, path, source, rules=ALL_RULES, plugin_modules=None, stri
     return sorted(result, key=Violation.sort_key)
 
 
-def check_file(layer, file_name, path=None, rules=ALL_RULES, plugin_modules=None, strict_plugins=False):
+def check_file(layer, file_name, path=None, rules=ALL_RULES, plugin_modules=None):
     """
     Reads and checks one file. path is the name used in the messages (default: file_name).
     """
@@ -267,7 +255,7 @@ def check_file(layer, file_name, path=None, rules=ALL_RULES, plugin_modules=None
     with open(file_name, 'r', encoding='utf-8') as f:
         source=f.read()
 
-    return check_source(layer, path, source, rules=rules, plugin_modules=plugin_modules, strict_plugins=strict_plugins)
+    return check_source(layer, path, source, rules=rules, plugin_modules=plugin_modules)
 
 
 def plugin_modules(file_names):
@@ -328,7 +316,7 @@ def list_files(root):
     return sorted([f.replace(os.sep, '/') for f in files if os.path.exists(os.path.join(root, f))])
 
 
-def check_tree(root, rules=ALL_RULES, strict_plugins=False):
+def check_tree(root, rules=ALL_RULES):
     """
     Checks all files of all layers below root. Returns a sorted list of Violation.
     """
@@ -338,8 +326,7 @@ def check_tree(root, rules=ALL_RULES, strict_plugins=False):
     result=[]
     for path in files:
         layer=path.split('/')[0]
-        result+=check_file(layer, os.path.join(root, path), path=path, rules=rules, plugin_modules=modules,
-            strict_plugins=strict_plugins)
+        result+=check_file(layer, os.path.join(root, path), path=path, rules=rules, plugin_modules=modules)
 
     return sorted(result, key=Violation.sort_key)
 
@@ -371,7 +358,7 @@ def _layer_of(root, file_name):
     return layer
 
 
-def check_paths(root, paths, layer=None, rules=ALL_RULES, strict_plugins=False):
+def check_paths(root, paths, layer=None, rules=ALL_RULES):
     """
     Checks the given files and directories. Without layer, the layer is taken
     from the first directory below root (e.g. plugins/foo.py -> plugins).
@@ -396,8 +383,7 @@ def check_paths(root, paths, layer=None, rules=ALL_RULES, strict_plugins=False):
 
             rel=os.path.relpath(os.path.abspath(file_name), root).replace(os.sep, '/')
             name=file_name if rel.startswith('../') else rel
-            result+=check_file(file_layer, file_name, path=name, rules=rules, plugin_modules=modules,
-                strict_plugins=strict_plugins)
+            result+=check_file(file_layer, file_name, path=name, rules=rules, plugin_modules=modules)
 
     return sorted(result, key=Violation.sort_key)
 
@@ -414,7 +400,6 @@ def main(argv=None):
     parser.add_argument('--root', '-r', type=str, default=default_root, help=f'restapi root (default: {default_root})')
     parser.add_argument('--layer', '-L', type=str, choices=LAYERS, help='layer of the given paths, needed for files outside the root (e.g. plugins of a solution)')
     parser.add_argument('--rules', type=str, default=",".join(ALL_RULES), help='comma separated rules (default: %(default)s)')
-    parser.add_argument('--strict-plugins', '-s', action='store_true', help='R1 for plugins in the strict form of stage 5: only shared and plugins')
     parser.add_argument('--quiet', '-q', action='store_true', help='print nothing, only set the exit code')
     args=parser.parse_args(argv)
 
@@ -429,9 +414,9 @@ def main(argv=None):
         if args.paths==[]:
             if args.layer!=None:
                 parser.error('--layer needs paths')
-            violations=check_tree(root, rules=rules, strict_plugins=args.strict_plugins)
+            violations=check_tree(root, rules=rules)
         else:
-            violations=check_paths(root, args.paths, layer=args.layer, rules=rules, strict_plugins=args.strict_plugins)
+            violations=check_paths(root, args.paths, layer=args.layer, rules=rules)
     except ValueError as err:
         parser.error(str(err))
 

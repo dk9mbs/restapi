@@ -1,6 +1,6 @@
 # Spezifikation: Plugin-Fassade (`api`) und Context-Proxy
 
-Stand: 02.12.2026 · Status: Stufen 1 bis 3 umgesetzt, Stufen 4 und 5 offen (siehe 10) · Repository: restapi (Core)
+Stand: 05.12.2026 · Status: alle fünf Stufen umgesetzt (siehe 10) · Repository: restapi (Core)
 
 ## 1. Problem
 
@@ -704,7 +704,7 @@ Alle bestehenden Tests laufen unverändert weiter. Das ist zugleich der Nachweis
 2. **Eigene Plugins:** die Plugins dieses Repositorys auf die neue Form umstellen, einschließlich `api_exec_inline_code` (8.1). Vorher den Inline-Code in `api_event_handler` jeder Instanz prüfen und auf `api` umstellen.
 3. **Neue Regeln R5 und R6 im Architekturtest** (siehe 8.5): Ein Plugin der neuen Form importiert nichts aus `core` oder `services` (R5). Kein Modul importiert ein Plugin mit `execute()` (R6). Für Lösungen warnt `tools/solution.py` wie bei R3 und R4.
 4. **Lösungen:** IoTSensorNet, tuxlog, restapi.bank umstellen, zuerst die direkten `execute()`-Aufrufe (8.2), dann die Hilfsmodule (8.3). Die `Resource`-Endpunkte werden zu Aktionen mit `api.endpoint.register` (8.6).
-5. **R1 verschärfen:** Wenn alle Plugins und Hilfsmodule umgestellt sind, dürfen Plugins nur noch `shared` und `plugins` importieren (das Folgethema in [architecture-test.md](architecture-test.md), Abschnitt 9). Erst ab dann ist die Form mit drei Argumenten veraltet. Entfernt wird sie nicht ohne eigene Entscheidung.
+5. **R1 verschärfen:** Wenn alle Plugins und Hilfsmodule umgestellt sind, dürfen Plugins nur noch `shared` und `plugins` importieren (das Folgethema in [architecture-test.md](architecture-test.md), Abschnitt 9). Erst ab dann ist die Form mit drei Argumenten veraltet. Entfernt wird sie nicht ohne eigene Entscheidung. Umgesetzt am 05.12.2026 (10.1).
 
 ### 10.1 Stand der Umsetzung
 
@@ -777,10 +777,14 @@ Weitere Punkte der Umstellung:
 
 **Vorbereitung Stufe 5** (05.12.2026): `tools/solution.py` prüft beim Import schon R1 in der strengen Form (nur `shared` und `plugins`, Parameter `strict_plugins` in `tools/architecture.py`, CLI `--strict-plugins`), als Warnung. Der einzige Treffer in den Lösungen, `iot_jinja` in IoTSensorNet (12.4), ist am selben Tag entfernt worden. Die drei Lösungen sind damit ohne Treffer. Im Repository selbst traf die strenge Form nur `api_xml_generic_import` (12.1). Seit dessen Umstellung am selben Tag gibt es auch hier keinen Treffer mehr, Stufe 5 hat damit keine Voraussetzung mehr offen.
 
+**Stufe 5 ist umgesetzt** (05.12.2026): In `tools/architecture.py` darf die Schicht `plugins` nur noch `shared` und `plugins` importieren (`ALLOWED_IMPORTS`, R1). Das gilt für Plugins beider Formen und für Hilfsmodule, im Architekturtest dieses Repositorys als Fehler und in `tools/solution.py` als Warnung. Die Option `strict_plugins` bzw. `--strict-plugins` aus der Vorbereitung entfällt, weil die strenge Form jetzt die Regel ist. Für ein Plugin der neuen Form meldet R5 einen Import aus `core` oder `services`, R1 meldet ihn dann nicht noch einmal. Kein Plugin musste dafür geändert werden: Das Repository und die drei Lösungen waren schon ohne Treffer.
+
+Die Form mit drei Argumenten ist damit **veraltet**. Sie läuft weiter, ein solches Plugin bekommt aber nur noch den echten `Context` und darf nichts aus `core` oder `services` importieren. Neue Plugins haben die Form mit vier Argumenten. Ob die alte Form entfernt wird, ist eine eigene Entscheidung (10, Stufe 5).
+
 ## 11. Dokumentation
 
-- [plugins.md](plugins.md): Aufbau mit vier Argumenten als Standard, die Regel „kein eigener Commit“ ersetzt durch einen Abschnitt zu `api.db.commit()` mit Tabelle und Regeln aus 5.6, Abschnitt „Eigene Endpunkte“ neu nach 8.6, Abschnitt „Daten lesen und schreiben“ mit `api.db`, „Andere Plugins aufrufen“ mit `api.action.call`, Aktionen mit `before` und `after` (5.5, auch in der Tabelle der Auslöser), Inline-Code mit Context-Proxy und `api`, Checkliste. Die alte Form bleibt beschrieben, als weiterhin gültig.
-- [architecture-test.md](architecture-test.md): Begriff Hilfsmodul, R5 und R6 (Stufe 3, siehe 8.5), später die Verschärfung von R1 (Stufe 5).
+- [plugins.md](plugins.md) (Stufe 5: alte Form als veraltet beschrieben, ohne Importe aus `core`/`services`): Aufbau mit vier Argumenten als Standard, die Regel „kein eigener Commit“ ersetzt durch einen Abschnitt zu `api.db.commit()` mit Tabelle und Regeln aus 5.6, Abschnitt „Eigene Endpunkte“ neu nach 8.6, Abschnitt „Daten lesen und schreiben“ mit `api.db`, „Andere Plugins aufrufen“ mit `api.action.call`, Aktionen mit `before` und `after` (5.5, auch in der Tabelle der Auslöser), Inline-Code mit Context-Proxy und `api`, Checkliste. Die alte Form bleibt beschrieben, als weiterhin gültig.
+- [architecture-test.md](architecture-test.md): Begriff Hilfsmodul, R5 und R6 (Stufe 3, siehe 8.5), die Verschärfung von R1 (Stufe 5, 05.12.2026).
 - [solutions.md](solutions.md): Hinweis auf die neue Form für Plugins in Lösungen.
 - `CLAUDE.md`: Abschnitt „Plugin/event system“.
 - `docs/index.md`: diese Spezifikation unter „Änderungen“.

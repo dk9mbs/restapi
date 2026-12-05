@@ -112,7 +112,7 @@ def prepare_api_tables(database_prepare_cmd):
 
 """
 Check the plugins of the solution with all rules (docs/architecture-test.md),
-R1 already in the strict form of stage 5 (only shared and plugins).
+plugins import only shared and plugins (R1, stage 5 of docs/plugin-api.md).
 Violations are only warnings, the import goes on.
 For R6 the plugins of the solution and the plugins in <restapi>/plugins/ are known.
 """
@@ -130,7 +130,7 @@ def check_plugins(source_plugin_path, target_plugin_path):
             if plugin.endswith('.py') and os.path.isfile(source_file):
                 try:
                     warnings+=check_file('plugins', source_file, path=f"plugins/{plugin}",
-                        rules=ALL_RULES, plugin_modules=modules, strict_plugins=True)
+                        rules=ALL_RULES, plugin_modules=modules)
                 except (OSError, UnicodeDecodeError) as err:
                     warnings.append(f"plugins/{plugin} cannot be read: {err}")
 

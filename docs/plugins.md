@@ -24,7 +24,7 @@ def execute(context, plugin_context, params, api):
 
 Ein Plugin der neuen Form importiert nichts aus `core/` oder `services/`. Modelle kommen weiter aus `shared.model`, Hilfsmodule (`*_lib_*`) werden direkt importiert.
 
-**Alte Form mit drei Argumenten:** `def execute(context, plugin_context, params)` bleibt gültig. Ein solches Plugin bekommt wie bisher den echten `Context` und kein `api`, und importiert `FetchXmlParser`, `DatabaseServices` usw. selbst. Welche Form gilt, erkennt der Core an der Signatur: Lässt sich `execute` mit vier Argumenten aufrufen, ist es die neue Form. Hintergrund und Einzelheiten: [plugin-api.md](plugin-api.md).
+**Alte Form mit drei Argumenten (veraltet):** `def execute(context, plugin_context, params)` läuft weiter. Ein solches Plugin bekommt wie bisher den echten `Context` und kein `api`. Seit 05.12.2026 (Stufe 5) dürfen aber alle Module in `plugins/`, auch Plugins der alten Form und Hilfsmodule, nur noch aus `shared` und `plugins` importieren. Der Architekturtest meldet einen Import aus `core/` oder `services/` als Fehler, `solution.py` beim Import einer Lösung als Warnung. Neue Plugins haben deshalb immer die Form mit vier Argumenten. Welche Form gilt, erkennt der Core an der Signatur: Lässt sich `execute` mit vier Argumenten aufrufen, ist es die neue Form. Hintergrund und Einzelheiten: [plugin-api.md](plugin-api.md).
 
 ### Die Fassade `api`
 
@@ -175,13 +175,13 @@ def execute(context, plugin_context, params):
 
 **Kein SQL direkt im Plugin.** Die Schichten sind `core/` → `services/` → `shared/` → Plugins (siehe [architecture-test.md](architecture-test.md)). Fachlogik gehört in Plugins, nicht nach `services/`. Für Daten nimmst du `api.db` (`fetchxml`, `fetchsql`, `by_alias`, `lookup` oder das ORM mit `objects`/`insert`/`update`). Für Systemfunktionen (Rechte, Metadaten) nimmst du `api.permission` und `api.meta`. Fehlt dort etwas, gehört es zuerst nach `core/` und dann in die Fassade.
 
-In der alten Form ist der Weg `DatabaseServices.exec()` mit `FetchXmlParser`, `FetchSqlParser` oder dem ORM und für Systemfunktionen die passenden Funktionen aus `core/`.
+Die alte Form hat diesen Weg nicht mehr: `DatabaseServices`, die Parser und die Funktionen aus `core/` darf ein Plugin seit Stufe 5 nicht mehr importieren. Ein Plugin, das Daten braucht, wird auf die Form mit vier Argumenten umgestellt.
 
 Details zu FetchXML stehen in [fetchxml.md](fetchxml.md).
 
 ### Werte in FetchXML immer escapen
 
-Jeder Wert, der nicht fest im Code steht, kommt durch `api.db.escape()` (in der alten Form `escape_xml_value()`) in die FetchXML. Das gilt für Werte aus `params`, aus HTTP-Requests, von Geräten, aus MQTT, aus der Datenbank und aus Variablen:
+Jeder Wert, der nicht fest im Code steht, kommt durch `api.db.escape()` in die FetchXML. Das gilt für Werte aus `params`, aus HTTP-Requests, von Geräten, aus MQTT, aus der Datenbank und aus Variablen:
 
 ```python
 import datetime
@@ -353,10 +353,10 @@ Wie Plugins zusammen mit Tabellen, Metadaten und Templates als eigene Lösung (z
 ## Checkliste
 
 - [ ] Neue Form `execute(context, plugin_context, params, api)`, keine Importe aus `core/` und `services/`
-- [ ] Kein direktes SQL, Datenzugriff über `api.db` (alte Form: `DatabaseServices.exec()`)
+- [ ] Kein direktes SQL, Datenzugriff über `api.db`
 - [ ] Kein `get_connection()`, `.cursor()`, `exec_raw_sql()` und kein `pymysql` im Plugin (prüft `test_architecture.py`, beim Import einer Lösung warnt `solution.py`)
 - [ ] Fachlogik im Plugin, nicht in `services/`. Andere Plugins mit `api.action.call` aufrufen, nur Hilfsmodule ohne `execute()` importieren
-- [ ] Alle variablen Werte in FetchXML mit `api.db.escape()` (alte Form: `escape_xml_value()`) oder `ElementTree`
+- [ ] Alle variablen Werte in FetchXML mit `api.db.escape()` oder `ElementTree`
 - [ ] Keine Tabellen- oder Feldnamen aus Eingaben, sonst gegen eine feste Liste geprüft
 - [ ] Eingaben auf Pflichtfelder, Typ, Wertebereich und Länge geprüft
 - [ ] `run_as_system=True` nur, wo es nötig ist

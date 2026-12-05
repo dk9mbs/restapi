@@ -70,10 +70,14 @@ class TestArchitecture(unittest.TestCase):
         self.assertEqual(self._rules('plugins', "from core.x import y\ndef execute(*args):\n    pass\n"), ['R5'])
         self.assertEqual(self._rules('plugins', "from core.x import y\ndef execute(c, p, params, api=None, x=1):\n    pass\n"), ['R5'])
 
-        # old form, helper module, other layers: no hit
-        self.assertEqual(self._rules('plugins', "from core.x import y\n"+old), [])
-        self.assertEqual(self._rules('plugins', "from core.x import y\ndef execute(c, p, params, api, x):\n    pass\n"), [])
-        self.assertEqual(self._rules('plugins', "from core.x import y\ndef helper(a, b, c, d):\n    pass\n"), [])
+        # old form, helper module: R1 instead (stage 5)
+        self.assertEqual(self._rules('plugins', "from core.x import y\n"+old), ['R1'])
+        self.assertEqual(self._rules('plugins', "from core.x import y\ndef execute(c, p, params, api, x):\n    pass\n"), ['R1'])
+        self.assertEqual(self._rules('plugins', "from core.x import y\ndef helper(a, b, c, d):\n    pass\n"), ['R1'])
+        # R1 only without R5
+        self.assertEqual([v.rule for v in check_source('plugins', 'plugins/test.py', "from core.x import y\n"+new, rules=['R1'])], ['R1'])
+
+        # allowed imports, other layers: no hit
         self.assertEqual(self._rules('plugins', "from shared.model import x\nimport json\n"+new), [])
         self.assertEqual(self._rules('api', "from core.x import y\n"+new, path='api/x.py'), [])
 
@@ -93,27 +97,17 @@ class TestArchitecture(unittest.TestCase):
         self.assertEqual(rules("import json\nimport unknown_module\n"), [])
         self.assertEqual(self._rules('plugins', "import p\n"), [])
 
-    def test_strict_plugins(self):
-        new="def execute(context, plugin_context, params, api):\n    pass\n"
+    def test_plugin_imports(self):
+        # stage 5: plugins and helper modules import only shared and plugins (R1)
         old="def execute(context, plugin_context, params):\n    pass\n"
-        def rules(source):
-            return [v.rule for v in check_source('plugins', 'plugins/test.py', source, strict_plugins=True)]
+        self.assertEqual(self._rules('plugins', "from core.context import ContextProxy\nimport services.database\n"), ['R1', 'R1'])
+        self.assertEqual(self._rules('plugins', "from core import log\n"+old), ['R1'])
+        self.assertEqual(self._rules('plugins', "from shared.model import x\nimport plugins.helper\nimport json\nimport iot_common\n"), [])
+        self.assertEqual(self._rules('api', "from core.x import y\n", path='api/x.py'), [])
 
-        # helper module and old form: R1 for core and services
-        self.assertEqual(rules("from core.context import ContextProxy\nimport services.database\n"), ['R1', 'R1'])
-        self.assertEqual(rules("from core import log\n"+old), ['R1'])
-        # new form: R5 only, no second hit for the same import
-        self.assertEqual(rules("from core.x import y\n"+new), ['R5'])
-        # allowed: shared, plugins, other packages
-        self.assertEqual(rules("from shared.model import x\nimport plugins.helper\nimport json\nimport iot_common\n"), [])
-        # without strict_plugins: unchanged
-        self.assertEqual(self._rules('plugins', "from core.context import ContextProxy\n"), [])
-        # other layers: unchanged
-        self.assertEqual([v.rule for v in check_source('api', 'api/x.py', "from core.x import y\n", strict_plugins=True)], [])
-
-        violations=check_source('plugins', 'plugins/iot_jinja.py', "from core.plugin import Plugin\n", strict_plugins=True)
+        violations=check_source('plugins', 'plugins/foo.py', "from core.plugin import Plugin\n")
         self.assertEqual([str(v) for v in violations],
-            ["R1 plugins/iot_jinja.py:1 imports core.plugin (plugins may import: shared, plugins, use api instead; stage 5 of docs/plugin-api.md)"])
+            ["R1 plugins/foo.py:1 imports core.plugin (plugins may import: shared, plugins, use api instead)"])
 
     def test_plugin_modules(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -161,12 +155,10 @@ class TestArchitecture(unittest.TestCase):
             self.assertEqual(code, 1)
             self.assertEqual([line.split(' ')[0] for line in out.splitlines()], ['R4', 'R3'])
 
-            # strict R1 for plugins only with --strict-plugins
+            # R1 for a plugin that imports core
             with open(os.path.join(tmp, 'h.py'), 'w') as f:
                 f.write("from core.plugin import Plugin\n")
             code, out=self._main(['--root', ROOT, '--layer', 'plugins', '--rules', 'R1', os.path.join(tmp, 'h.py')])
-            self.assertEqual(code, 0)
-            code, out=self._main(['--root', ROOT, '--layer', 'plugins', '--rules', 'R1', '--strict-plugins', os.path.join(tmp, 'h.py')])
             self.assertEqual((code, [line.split(' ')[0] for line in out.splitlines()]), (1, ['R1']))
 
             code, out=self._main(['--root', ROOT, '--layer', 'plugins', '--rules', 'r3', '-q', tmp])

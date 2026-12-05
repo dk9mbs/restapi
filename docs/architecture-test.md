@@ -52,7 +52,7 @@ core → services → shared → plugins / api / ui
 | core | core |
 | services | core, services |
 | shared | core, services |
-| plugins | core, services, shared, plugins |
+| plugins | shared, plugins (seit Stufe 5 der Plugin-Fassade, 05.12.2026, vorher auch core und services) |
 | api | core, services, shared, api |
 | ui | core, services, shared, ui |
 
@@ -62,11 +62,11 @@ Fremde Pakete (Flask, PyMySQL, ...) und die Standardbibliothek sind überall erl
 
 | Regel | Inhalt |
 |---|---|
-| **R1** | Importe nur nach Tabelle 4.2. Insbesondere importiert `core/` nichts aus `services`, `shared`, `plugins`, `api` oder `ui`. |
+| **R1** | Importe nur nach Tabelle 4.2. Insbesondere importiert `core/` nichts aus `services`, `shared`, `plugins`, `api` oder `ui`, und Module in `plugins/` importieren nichts aus `core` oder `services` (sie nutzen die Fassade `api`, siehe [plugin-api.md](plugin-api.md)). |
 | **R2** | Niemand außer `restapi.py` importiert aus `api` oder `ui`, niemand aus `plugins` (Plugins lädt `core/plugin.py` dynamisch, siehe 6). Plugins untereinander dürfen sich importieren (z. B. `bank_lib_*`). |
 | **R3** | Kein direktes SQL in `plugins/`, `api/` und `ui/`: keine Aufrufe von `get_connection()`, `.cursor()` und `exec_raw_sql()`. |
 | **R4** | Kein Import von `pymysql` oder `flaskext.mysql` in `plugins/`, `api/` und `ui/`. Die Datenbankverbindung gehört `core/` und `services/`. |
-| **R5** | Ein Plugin der neuen Form (`execute` mit vier Argumenten, siehe [plugin-api.md](plugin-api.md)) importiert nichts aus `core` oder `services`. Es nutzt die Fassade `api`. Hilfsmodule und Plugins der alten Form fallen nicht darunter. Seit 02.12.2026. |
+| **R5** | Ein Plugin der neuen Form (`execute` mit vier Argumenten, siehe [plugin-api.md](plugin-api.md)) importiert nichts aus `core` oder `services`. Es nutzt die Fassade `api`. Hilfsmodule und Plugins der alten Form fallen nicht darunter, für sie gilt seit 05.12.2026 R1. Meldet R5 einen Import, meldet R1 ihn nicht noch einmal. Seit 02.12.2026. |
 | **R6** | Kein Modul in `plugins/` importiert ein anderes Modul aus `plugins/`, das `execute()` definiert. Plugins rufen sich über `api.action.call` auf, Hilfsmodule dürfen importiert werden. Seit 02.12.2026. |
 
 **Plugin und Hilfsmodul** (für R5 und R6): Ein Modul in `plugins/` mit einer Funktion `execute` auf oberster Ebene ist ein **Plugin**, eines ohne ist ein **Hilfsmodul**. Der Dateiname spielt keine Rolle. Ein Plugin hat die **neue Form**, wenn sich `execute` mit vier positionalen Argumenten aufrufen lässt (`tools/architecture.py`, `plugin_form()`). Für R6 bildet der Test aus allen geprüften Dateien in `plugins/` eine Liste „Modulname → hat `execute()`“ (`plugin_modules()`) und prüft jeden Import mit seinem ersten Namensteil dagegen. `import x`, `from x import y`, `from plugins.x import y` und `from plugins import x` werden gleich behandelt. Unbekannte Namen (Standardbibliothek, fremde Pakete) sind kein Treffer.
@@ -149,7 +149,7 @@ Entschieden am 29.11.2026: `tools/solution.py` wendet R3 und R4 auf die Plugins 
 - **Keine Selbstprüfung:** `tools/` ist nach Frage 8.4 vom Architekturtest ausgenommen, also auch `tools/architecture.py`. Das passt, weil das Modul nur die Standardbibliothek braucht.
 - **Nur Warnung:** Treffer werden ausgegeben, der Import läuft weiter. Bestehende Lösungen funktionieren so unverändert weiter, auch wenn sie noch toten Code wie `get_connection()` enthalten.
 - **Ausgabe:** am Ende des Imports gesammelt, im Format aus 7.2, unter einer Überschrift wie `| architecture warnings ...`. Ohne Treffer erscheint `architecture check:OK`.
-- **Alle Regeln, R1 streng.** Bis 05.12.2026 prüfte `solution.py` nur R3 bis R6, weil R1 und R2 für Plugins kaum verletzbar sind: Plugins durften `core`, `services`, `shared` und `plugins` importieren. Damit Lösungen schon vor Stufe 5 der Plugin-Fassade ([plugin-api.md](plugin-api.md), 10) sehen, was dann nicht mehr erlaubt ist, prüft `solution.py` R1 mit `strict_plugins=True`: Module in `plugins/` dürfen nur `shared` und `plugins` importieren (`STRICT_PLUGIN_IMPORTS`). Das betrifft vor allem Hilfsmodule und Plugins der alten Form, die noch `core` oder `services` importieren. Für ein Plugin der neuen Form meldet schon R5 denselben Import, R1 meldet ihn dann nicht noch einmal. Der Architekturtest dieses Repositorys prüft R1 weiter in der heutigen Form, bis Stufe 5 die strenge Form zur Regel macht.
+- **Alle Regeln.** Bis 05.12.2026 prüfte `solution.py` nur R3 bis R6, weil R1 und R2 für Plugins kaum verletzbar waren: Plugins durften `core`, `services`, `shared` und `plugins` importieren. Seit Stufe 5 der Plugin-Fassade ([plugin-api.md](plugin-api.md), 10) dürfen Module in `plugins/` nur noch `shared` und `plugins` importieren (4.2), und `solution.py` prüft alle Regeln. Am Vormittag des 05.12.2026 gab es dafür übergangsweise die Option `strict_plugins`, die mit Stufe 5 entfallen ist.
 - **Syntaxfehler** in einem Plugin der Lösung sind ebenfalls nur eine Warnung. Der Fehler zeigt sich sonst erst beim ersten Laden des Plugins.
 
 ### 7.6 Aufruf von der Kommandozeile
@@ -161,12 +161,11 @@ python tools/architecture.py                              # ganzes Repository, w
 python tools/architecture.py plugins/bank_import.py api/  # nur diese Dateien bzw. Verzeichnisse
 python tools/architecture.py -L plugins /tmp/demosolution/restapi/plugins   # Plugins einer Lösung
 python tools/architecture.py --rules R3,R4 -q             # nur R3 und R4, keine Ausgabe
-python tools/architecture.py -L plugins -s ../IoTSensorNet/restapi/plugins   # wie solution.py, R1 streng
 ```
 
 - Ohne Pfade prüft es wie der Test alle Dateien unter Versionskontrolle. Angegebene Pfade werden immer geprüft, auch wenn sie nicht unter Versionskontrolle stehen.
 - Die Schicht ergibt sich aus dem ersten Verzeichnis unterhalb des Hauptverzeichnisses (`plugins/foo.py` → `plugins`). Für Dateien außerhalb, z. B. die Plugins einer Lösung, ist `--layer` (`-L`) nötig.
-- `--root` (`-r`) setzt das Hauptverzeichnis (Standard: das Verzeichnis über `tools/`), `--rules` wählt Regeln aus (Standard: alle), `--strict-plugins` (`-s`) prüft R1 für `plugins/` in der strengen Form von Stufe 5 (wie `solution.py`), `--quiet` (`-q`) unterdrückt die Ausgabe.
+- `--root` (`-r`) setzt das Hauptverzeichnis (Standard: das Verzeichnis über `tools/`), `--rules` wählt Regeln aus (Standard: alle), `--quiet` (`-q`) unterdrückt die Ausgabe.
 - Ausgabe im Format aus 7.2, ohne Treffer `architecture check:OK`.
 - Rückgabewert: `0` ohne Verstoß, `1` bei Verstößen, `2` bei falschem Aufruf. Damit eignet sich das Skript auch für einen Git-Hook.
 
@@ -182,7 +181,7 @@ python tools/architecture.py -L plugins -s ../IoTSensorNet/restapi/plugins   # w
 
 ## 9. Folgethemen
 
-- Eine öffentliche Schnittstelle für Plugins (z. B. `services/plugin_api.py`), aus der Plugins künftig ausschließlich importieren. Dann könnte R1 für Plugins enger werden: nur noch `plugin_api`, `shared` und `plugins`. Umgesetzt ist die Fassade `api` als viertes Argument ([plugin-api.md](plugin-api.md)), Plugins importieren sie nicht. Die strenge Form von R1 (nur `shared` und `plugins`) gibt es als `strict_plugins` in `tools/architecture.py`, heute nur für Lösungen beim Import (7.5). Im Repository wird sie mit Stufe 5 zur Regel. Treffer am 05.12.2026: `plugins/api_xml_generic_import.py` (`XmlReader`, offene Frage 12.1 in plugin-api.md), am selben Tag auf `api.xml.read` umgestellt. Seitdem gibt es keinen Treffer mehr. `iot_jinja` in IoTSensorNet ist entfernt (offene Frage 12.4 entschieden).
+- Eine öffentliche Schnittstelle für Plugins, aus der Plugins künftig ausschließlich importieren, damit R1 für Plugins enger werden kann. Erledigt: Die Fassade `api` kommt als viertes Argument ([plugin-api.md](plugin-api.md)), Plugins importieren sie nicht. Seit Stufe 5 (05.12.2026) dürfen Module in `plugins/` nur noch `shared` und `plugins` importieren (4.2). Der letzte Treffer, `plugins/api_xml_generic_import.py`, ist am selben Tag auf `api.xml.read` umgestellt worden.
 
 ## 10. Dokumentation
 
