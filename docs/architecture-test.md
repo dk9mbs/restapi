@@ -182,7 +182,7 @@ python tools/architecture.py -L plugins -s ../IoTSensorNet/restapi/plugins   # w
 
 ## 9. Folgethemen
 
-- Eine öffentliche Schnittstelle für Plugins (z. B. `services/plugin_api.py`), aus der Plugins künftig ausschließlich importieren. Dann könnte R1 für Plugins enger werden: nur noch `plugin_api`, `shared` und `plugins`. Umgesetzt ist die Fassade `api` als viertes Argument ([plugin-api.md](plugin-api.md)), Plugins importieren sie nicht. Die strenge Form von R1 (nur `shared` und `plugins`) gibt es als `strict_plugins` in `tools/architecture.py`, heute nur für Lösungen beim Import (7.5). Im Repository wird sie mit Stufe 5 zur Regel. Treffer am 05.12.2026: nur noch `plugins/api_xml_generic_import.py` (`XmlReader`, offene Frage 12.1 in plugin-api.md). `iot_jinja` in IoTSensorNet ist entfernt (offene Frage 12.4 entschieden).
+- Eine öffentliche Schnittstelle für Plugins (z. B. `services/plugin_api.py`), aus der Plugins künftig ausschließlich importieren. Dann könnte R1 für Plugins enger werden: nur noch `plugin_api`, `shared` und `plugins`. Umgesetzt ist die Fassade `api` als viertes Argument ([plugin-api.md](plugin-api.md)), Plugins importieren sie nicht. Die strenge Form von R1 (nur `shared` und `plugins`) gibt es als `strict_plugins` in `tools/architecture.py`, heute nur für Lösungen beim Import (7.5). Im Repository wird sie mit Stufe 5 zur Regel. Treffer am 05.12.2026: `plugins/api_xml_generic_import.py` (`XmlReader`, offene Frage 12.1 in plugin-api.md), am selben Tag auf `api.xml.read` umgestellt. Seitdem gibt es keinen Treffer mehr. `iot_jinja` in IoTSensorNet ist entfernt (offene Frage 12.4 entschieden).
 
 ## 10. Dokumentation
 

@@ -18,11 +18,11 @@ from flask import g
 from config import CONFIG
 from core.appinfo import AppInfo
 from core.context import ContextProxy
-from core.exceptions import (ActionNotRegistered, RestApiNotAllowed, RestApiNotFound,
+from core.exceptions import (ActionNotRegistered, RestApiBadRequest, RestApiNotAllowed, RestApiNotFound,
     PluginApiMisuse)
 from core.fetchsqlparser import FetchSqlParser
 from core.setting import Setting
-from core.plugin import Plugin, AsyncWrapper
+from core.plugin import Plugin, AsyncWrapper, call_plugin
 from core.sql import exec_raw_sql
 from services.database import DatabaseServices
 from services.plugin_api import PluginApi
@@ -154,7 +154,22 @@ def execute(context, plugin_context, params, api):
     params['output']['noraise']=True
 """
 
-MODULES={"tpa_new": PLUGIN_NEW, "tpa_after": PLUGIN_AFTER, "tpa_old": PLUGIN_OLD, "tpa_noraise": PLUGIN_NORAISE}
+# new form, handler for the elements of an XML (api.xml.read, docs/xml-import.md)
+PLUGIN_XML="""
+calls=[]
+
+def config():
+    return {"raise_exception": True}
+
+def execute(context, plugin_context, params, api):
+    g=params['globals']
+    calls.append((plugin_context['publisher'], plugin_context['type'], params['tag'], params['text'],
+        params['attrib'], params['is_item'], g['path'], sorted(params['stack'])))
+    g['count']=g.get('count', 0)+1
+"""
+
+MODULES={"tpa_new": PLUGIN_NEW, "tpa_after": PLUGIN_AFTER, "tpa_old": PLUGIN_OLD, "tpa_noraise": PLUGIN_NORAISE,
+    "tpa_xml": PLUGIN_XML}
 
 # id, module, publisher, event, type, run_async
 HANDLERS=[
@@ -171,6 +186,11 @@ HANDLERS=[
     (900211, "tpa_noraise", "tpa_mixed", "execute", "before", 0),
     (900212, "tpa_new", "tpa_files", "execute", "before", 0),
     (900213, "tpa_new", "tpa_files", "execute", "before", -1),
+    (900214, "tpa_xml", ".ORDER", "tpa_xml", "before", 0),
+    (900215, "tpa_xml", ".ORDER", "tpa_xml", "after", 0),
+    (900216, "tpa_xml", ".ORDER.ITEM.QTY", "tpa_xml", "before", 0),
+    (900217, "tpa_xml", ".ORDER.ITEM", "tpa_xml", "after", 0),
+    (900218, "api_xml_generic_import", "textfileimport2_tpa_xml", "post", "before", 0),
 ]
 HANDLER_IDS=[h[0] for h in HANDLERS]
 
@@ -213,7 +233,9 @@ class _PluginApiTestCase(unittest.TestCase):
             exec_raw_sql(self.context, sql, list(handler), 0, False)
         self.context.commit()
 
-        import tpa_new, tpa_after, tpa_old, tpa_noraise
+        import tpa_new, tpa_after, tpa_old, tpa_noraise, tpa_xml
+        self.xml=tpa_xml
+        self.xml.calls.clear()
         self.new=tpa_new
         self.after=tpa_after
         self.old=tpa_old
@@ -452,6 +474,17 @@ class TestPluginApiDb(_PluginApiTestCase):
         with self.assertRaises(RestApiNotAllowed):
             api.file.read_upload(folder)
 
+    def test_file_read_upload_binary(self):
+        api=self._api()
+        folder=Setting.get_value(self.context, 'upload.file.path', '/tmp/')
+        content='<?xml version="1.0" encoding="ISO-8859-1"?><a>Müller</a>'.encode("latin-1")
+        with tempfile.NamedTemporaryFile("wb", dir=folder, prefix="restapi_tpa_", suffix=".xml", delete=False) as f:
+            f.write(content)
+        try:
+            self.assertEqual(api.file.read_upload(f.name, binary=True), content)
+        finally:
+            os.remove(f.name)
+
     test_file_create=test_file_read
     test_file_update=test_file_read
     test_file_exists=test_file_read
@@ -494,6 +527,75 @@ class TestPluginApiDb(_PluginApiTestCase):
             self.assertEqual(JinjaTemplate.create_string_template(self.context, "{{ api is defined }}").render(), "False")
         finally:
             Plugin.register_api(PluginApi)
+
+    ORDER_XML="""<?xml version="1.0" encoding="UTF-8"?>
+<ORDER id="7">
+  <ITEM no="1"><QTY>3</QTY><NAME> Bolt </NAME></ITEM>
+  <ITEM no="2"><QTY>5</QTY></ITEM>
+</ORDER>"""
+
+    ORDER_CALLS=[
+        (".ORDER", "before", "ORDER", "", {"id": "7"}, False, ".ORDER", ["ORDER"]),
+        (".ORDER.ITEM.QTY", "before", "QTY", "3", {}, True, ".ORDER.ITEM.QTY", ["ITEM", "ORDER"]),
+        (".ORDER.ITEM", "after", "ITEM", "", {"no": "1"}, False, ".ORDER.ITEM", ["ITEM", "ORDER"]),
+        (".ORDER.ITEM.QTY", "before", "QTY", "5", {}, True, ".ORDER.ITEM.QTY", ["ITEM", "ORDER"]),
+        (".ORDER.ITEM", "after", "ITEM", "", {"no": "2"}, False, ".ORDER.ITEM", ["ITEM", "ORDER"]),
+        (".ORDER", "after", "ORDER", "", {"id": "7"}, False, ".ORDER", ["ORDER"]),
+    ]
+
+    def test_xml_read(self):
+        api=self._api()
+
+        # one event per element and type, globals shared, path of the closing tag restored
+        result=api.xml.read(self.ORDER_XML.encode("utf-8"), "tpa_xml", globals={"start": 1})
+        self.assertEqual(self.xml.calls, self.ORDER_CALLS)
+        self.assertEqual((result['start'], result['count'], result['path']), (1, 6, ".ORDER"))
+
+        # str works as well, an alias renames a tag in the path
+        self.xml.calls.clear()
+        api.xml.read(self.ORDER_XML.replace("ORDER", "BESTELLUNG"), "tpa_xml", aliases={"BESTELLUNG": "ORDER"})
+        self.assertEqual([c[0:2] for c in self.xml.calls], [c[0:2] for c in self.ORDER_CALLS])
+
+        # another event: no handler
+        self.xml.calls.clear()
+        api.xml.read(self.ORDER_XML, "tpa_xml_other")
+        self.assertEqual(self.xml.calls, [])
+
+        # callback for every element, nested elements with the same tag
+        paths=[]
+        api.xml.read("<A><B><B><C>1</C></B><C>2</C></B><D/></A>", "tpa_xml_other",
+            callback=lambda is_item, element, stack, g: paths.append((g['path'], is_item)))
+        self.assertEqual(paths, [(".A", False), (".A.B", False), (".A.B.B", False), (".A.B.C", True),
+            (".A.B.C", True), (".A.D", True)])
+
+        with self.assertRaises(Exception):
+            api.xml.read("<A><B></A>", "tpa_xml_other")
+
+    def test_xml_generic_import(self):
+        # upload of /v1.0/import/tpa_xml: textfileimport2_tpa_xml -> api_xml_generic_import
+        folder=Setting.get_value(self.context, 'upload.file.path', '/tmp/')
+        with tempfile.NamedTemporaryFile("wb", dir=folder, prefix="restapi_tpa_", suffix=".xml", delete=False) as f:
+            f.write(self.ORDER_XML.encode("utf-8"))
+        try:
+            handler=Plugin(self.context, "textfileimport2_tpa_xml", "post")
+            handler.execute("before", {"data": {"file_full_name": f.name, "format": "tpa_xml"}})
+        finally:
+            os.remove(f.name)
+        self.assertEqual(self.xml.calls, self.ORDER_CALLS)
+
+        # invalid XML: the upload fails (raise_exception)
+        with tempfile.NamedTemporaryFile("wb", dir=folder, prefix="restapi_tpa_", suffix=".xml", delete=False) as f:
+            f.write(b"<ORDER><ITEM></ORDER>")
+        try:
+            with self.assertRaises(Exception):
+                handler.execute("before", {"data": {"file_full_name": f.name, "format": "tpa_xml"}})
+        finally:
+            os.remove(f.name)
+
+        # missing params
+        import api_xml_generic_import
+        with self.assertRaises(RestApiBadRequest):
+            call_plugin(api_xml_generic_import.execute, self.context, {}, {"data": {"format": "tpa_xml"}})
 
 
 class TestPluginApiAction(_PluginApiTestCase):

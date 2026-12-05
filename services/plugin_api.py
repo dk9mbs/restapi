@@ -26,6 +26,7 @@ from core.meta import read_table_meta, read_table_field_meta, read_all_table_met
 from core.permission import Permission
 from core.plugin import Plugin, ProcessTools, Config
 from core.setting import Setting
+from core.xml_reader import XmlReader
 from services.action_endpoint import ActionEndpoint, REQUEST_FILES_KEY
 from services.database import DatabaseServices
 from services.fetchxml import build_fetchxml_by_alias, build_fetchxml_lookup
@@ -177,15 +178,36 @@ class _File:
     # Text of a file uploaded with /v1.0/import (textfileimport2_<format>:
     # params['data']['file_full_name']), encoding detected. Only files in the
     # upload folder (setting upload.file.path) can be read.
+    # binary=True: the bytes as they are (e.g. XML, the parser reads the encoding)
     #
-    def read_upload(self, file_full_name):
+    def read_upload(self, file_full_name, binary=False):
         folder=os.path.realpath(Setting.get_value(self._context, 'upload.file.path', '/tmp/'))
         path=os.path.realpath(file_full_name)
         if os.path.commonpath([folder, path])!=folder or path==folder:
             raise exceptions.RestApiNotAllowed(f"file is not in the upload folder: {file_full_name}")
         if not os.path.isfile(path):
             raise exceptions.RestApiNotFound(f"file not found: {file_full_name}")
+        if binary:
+            with open(path, 'rb') as f:
+                return f.read()
         return get_file_content(path)
+
+
+class _Xml:
+    def __init__(self, context):
+        self._context=context
+
+    #
+    # Walks through the XML (bytes or str) and fires for every element the
+    # event (publisher=path of the element, event, before/after), see
+    # docs/xml-import.md. globals is shared by all events, returns it.
+    # aliases: {tag: name} for the path, callback: fn(is_item, element, stack, globals)
+    #
+    def read(self, xml, event, globals=None, aliases=None, callback=None):
+        reader=XmlReader(callback, self._context, event, globals if globals!=None else {}, xml)
+        for tag, name in (aliases or {}).items():
+            reader.add_alias(tag, name)
+        return reader.read()
 
 
 class _Mqtt:
@@ -308,6 +330,7 @@ class PluginApi:
         self.file=_File(context)
         self.mqtt=_Mqtt(context)
         self.template=_Template(context)
+        self.xml=_Xml(context)
         self.endpoint=_Endpoint(context, self.log)
         self.request=_Request(context)
         self.json=_Json()

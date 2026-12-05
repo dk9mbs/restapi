@@ -48,7 +48,7 @@ EXPECTED_API={
         'create': '(file, remote_path, **args)',
         'exists': '(remote_path)',
         'read': '(remote_path)',
-        'read_upload': '(file_full_name)',
+        'read_upload': '(file_full_name, binary=False)',
         'update': '(file, remote_path, **args)',
     },
     'instance_id': 'attribute',
@@ -88,6 +88,9 @@ EXPECTED_API={
         'from_string': '(text)',
         'register_filter': '(alias, fn)',
         'register_function': '(alias, fn)',
+    },
+    'xml': {
+        'read': '(xml, event, globals=None, aliases=None, callback=None)',
     },
 }
 

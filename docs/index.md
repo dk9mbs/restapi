@@ -9,6 +9,7 @@
 | [fetchxml.md](fetchxml.md) | Datenzugriff mit FetchXML: Endpunkte, Aufbau, Lesen, Filter, Anlegen, Ändern, Löschen, Verwendung in Python, Rechte und Fehler |
 | [plugins.md](plugins.md) | Plugins schreiben: Aufbau und Registrierung, Ereignisse und `params`, betroffene Datensätze bei `update`/`delete` (`affected_record_ids`), Änderungen verwerfen (`cancel`), Werte von `before` an `after` weitergeben, Datenzugriff, Rechte, Eingaben, Zugangsdaten, Fehler, Laufzeit, Threads, Inline-Code, andere Plugins als Aktion aufrufen, eigene Endpunkte, Checkliste |
 | [solutions.md](solutions.md) | Eigene Lösungen (Zusatzmodule) mit `tools/solution.py` importieren: Aufbau des Lösungsordners, Regeln für `install.sql` und `plugins/`, Checkliste |
+| [xml-import.md](xml-import.md) | XML importieren: Upload mit `/v1.0/import/<format>`, generisches Plugin `api_xml_generic_import`, ein Event pro Element (Pfad als Publisher, Format als Event, `before`/`after`), Parameter und `globals`, Beispiel-Plugins, eigener Import mit `api.xml.read` |
 | [mcp-docs.md](mcp-docs.md) | Diese Doku in Claude nutzen: MCP-Server einrichten, Tool `get_doc`, Resources `docs://` anhängen, Beispiel-Prompts |
 
 ## Betrieb

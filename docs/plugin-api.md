@@ -201,9 +201,9 @@ Ohne `username` gilt der angemeldete Benutzer des Plugin-Laufs.
 | `api.file.create(file, remote_path, **args)` | `File().create_file(context, ...)` |
 | `api.file.update(file, remote_path, **args)` | `File().update_file(context, ...)` |
 | `api.file.exists(remote_path)` | `File().exists_file(context, remote_path)` |
-| `api.file.read_upload(file_full_name)` | `get_file_content(file_full_name)` (`core/file_system_tools.py`) |
+| `api.file.read_upload(file_full_name, binary=False)` | `get_file_content(file_full_name)` (`core/file_system_tools.py`), mit `binary=True` die Bytes ohne Umwandlung |
 
-`api.file.read_upload` liest den Text einer Datei, die `/v1.0/import` im Upload-Ordner abgelegt hat (Einstellung `upload.file.path`), und erkennt dabei die Kodierung. Den Pfad bekommt ein Plugin für `textfileimport2_<format>` in `params['data']['file_full_name']`. Liegt der Pfad außerhalb des Upload-Ordners, löst die Funktion `api.errors.NotAllowed` aus, fehlt die Datei, `api.errors.NotFound`. Beliebige Dateien des Servers liest die Fassade bewusst nicht (Entscheidung zu 12.1, Stufe 4 restapi.bank).
+`api.file.read_upload` liest den Text einer Datei, die `/v1.0/import` im Upload-Ordner abgelegt hat (Einstellung `upload.file.path`), und erkennt dabei die Kodierung. Den Pfad bekommt ein Plugin für `textfileimport2_<format>` in `params['data']['file_full_name']`. Liegt der Pfad außerhalb des Upload-Ordners, löst die Funktion `api.errors.NotAllowed` aus, fehlt die Datei, `api.errors.NotFound`. Beliebige Dateien des Servers liest die Fassade bewusst nicht (Entscheidung zu 12.1, Stufe 4 restapi.bank). Mit `binary=True` liefert sie die Bytes unverändert, z. B. für XML, dessen Kodierung der Parser aus der Kopfzeile liest (05.12.2026, [xml-import.md](xml-import.md)).
 
 **`api.mqtt`: MQTT**
 
@@ -213,6 +213,14 @@ Ohne `username` gilt der angemeldete Benutzer des Plugin-Laufs.
 | `api.mqtt.publish(topic, payload, retain=False)` | `with MqttClient(context) as c: c.publish(...)` |
 
 `$instance` im Topic wird wie in `api_mqtt_endpoint` durch die Instanz-ID ersetzt.
+
+**`api.xml`: XML lesen** (05.12.2026, Entscheidung zu 12.1)
+
+| Aufruf | Bisher |
+|---|---|
+| `api.xml.read(xml, event, globals=None, aliases=None, callback=None)` → `globals` | `XmlReader(callback, context, event, globals, xml)`, `add_alias(...)`, `read()` |
+
+Löst für jedes Element des XML ein Event aus: `publisher` ist der Pfad des Elements (z. B. `.ORDER.ITEM`), `event` der Parameter `event`, `type` `before` und `after`. Die Plugins der Elemente bekommen `tag`, `text`, `attrib`, `element`, `stack`, `is_item` und das gemeinsame `globals`. Ablauf, Reihenfolge und Beispiele: [xml-import.md](xml-import.md).
 
 **`api.template`: Jinja**
 
@@ -293,7 +301,7 @@ Derselbe Context-Proxy, den das Plugin als ersten Parameter bekommt (siehe 6). P
 
 ### 5.3 Nicht in der Fassade
 
-- `XmlReader` (Verwendungen in Lösungen): Die Aufrufer werden bei der Umstellung angesehen. Erst danach wird entschieden, ob die Fassade dafür etwas braucht (offene Frage 12.1). `get_file_content` ist seit Stufe 4 als `api.file.read_upload` in der Fassade, beschränkt auf den Upload-Ordner (5.2).
+- `XmlReader` ist seit 05.12.2026 als `api.xml.read` in der Fassade (5.2). `get_file_content` ist seit Stufe 4 als `api.file.read_upload` in der Fassade, beschränkt auf den Upload-Ordner (5.2).
 - Alles, was es heute für Plugins nicht gibt. Die Fassade wächst nur bei Bedarf, damit sie kein Durchreicher für ganz `core/` und `services/` wird.
 
 ### 5.4 Beispiel
@@ -722,7 +730,7 @@ Festlegungen bei der Umsetzung:
 
 **Stufe 2 ist umgesetzt** (02.12.2026). Alle Plugins dieses Repositorys haben die neue Form, mit zwei Ausnahmen:
 
-- `api_xml_generic_import` bleibt in der alten Form, weil `XmlReader` nicht in der Fassade ist (offene Frage 12.1). Der Aufruf `XmlReader(context, format, xml)` passt außerdem nicht zur heutigen Signatur von `XmlReader` und ist schon vor der Umstellung nicht lauffähig.
+- `api_xml_generic_import` blieb zunächst in der alten Form, weil `XmlReader` nicht in der Fassade war (offene Frage 12.1). Der Aufruf `XmlReader(context, format, xml)` passte außerdem nicht zur Signatur von `XmlReader`. Seit 05.12.2026 hat es die neue Form: Es liest den Upload mit `api.file.read_upload(..., binary=True)` und startet `api.xml.read(xml, format, ...)`, siehe [xml-import.md](xml-import.md). Dabei behoben im `XmlReader`: Die Wurzel hat den Pfad `.<Tag>` statt eines leeren Publishers, das schließende Tag eines Elements mit Kindern sieht in `globals['path']` wieder seinen eigenen Pfad, ein Alias gilt auch für das Element selbst, und gleichnamige Elemente ineinander verlieren den Eintrag des äußeren in `stack` nicht mehr. Neu in den Parametern: `tag`, `text`, `attrib`.
 - `api_action_set_record_meta` ruft die Geräte-Aktionen nicht mehr direkt auf, sondern über `api.action.call` (8.2), gesteuert über die Tabelle `VENDOR_ACTIONS` im Modul. Die Aktionen `iot_action_gw`, `iot_action_shelly_mqtt` und `iot_action_dk9mbs_mqtt` müssen deshalb in `api_event_handler` als Aktion eingetragen sein (`publisher=<modulname>`, `event=execute`, `type=before`). Fehlt der Eintrag, endet der Aufruf mit `ActionNotRegistered`. Das betrifft die Lösung IoTSensorNet.
 
 Weitere Punkte der Umstellung:
@@ -767,7 +775,7 @@ Weitere Punkte der Umstellung:
 
 **Stufe 4 ist damit für alle drei Lösungen umgesetzt**, getestet in der Dev-Instanz, noch nicht in Produktion. **Stufe 5** folgt nach dem Produktionstest.
 
-**Vorbereitung Stufe 5** (05.12.2026): `tools/solution.py` prüft beim Import schon R1 in der strengen Form (nur `shared` und `plugins`, Parameter `strict_plugins` in `tools/architecture.py`, CLI `--strict-plugins`), als Warnung. Der einzige Treffer in den Lösungen, `iot_jinja` in IoTSensorNet (12.4), ist am selben Tag entfernt worden. Die drei Lösungen sind damit ohne Treffer. Im Repository selbst träfe die strenge Form nur `api_xml_generic_import` (12.1), der Architekturtest prüft sie hier aber erst ab Stufe 5.
+**Vorbereitung Stufe 5** (05.12.2026): `tools/solution.py` prüft beim Import schon R1 in der strengen Form (nur `shared` und `plugins`, Parameter `strict_plugins` in `tools/architecture.py`, CLI `--strict-plugins`), als Warnung. Der einzige Treffer in den Lösungen, `iot_jinja` in IoTSensorNet (12.4), ist am selben Tag entfernt worden. Die drei Lösungen sind damit ohne Treffer. Im Repository selbst traf die strenge Form nur `api_xml_generic_import` (12.1). Seit dessen Umstellung am selben Tag gibt es auch hier keinen Treffer mehr, Stufe 5 hat damit keine Voraussetzung mehr offen.
 
 ## 11. Dokumentation
 
@@ -779,7 +787,7 @@ Weitere Punkte der Umstellung:
 
 ## 12. Offene Fragen
 
-1. **`XmlReader`:** in die Fassade aufnehmen oder die Aufrufer anders lösen (5.3)? `get_file_content` ist entschieden: `api.file.read_upload` (5.2).
+1. **`XmlReader`:** in die Fassade aufnehmen oder die Aufrufer anders lösen (5.3)? `get_file_content` ist entschieden: `api.file.read_upload` (5.2). Entschieden am 05.12.2026: in die Fassade als `api.xml.read` (5.2), der generische XML-Import bleibt erhalten und hat die neue Form ([xml-import.md](xml-import.md)).
 2. **Endpunkte mit anderen Antwortarten:** Wie werden Antworten, die kein JSON sind (Datei-Download, Text, HTML), und eigene Header pro Antwort unterstützt, wenn der erste Fall kommt? Zum Beispiel über einen Bereich `api.response` oder einen reservierten Schlüssel in `output`. Bis dahin nur JSON (8.6).
 3. **`set_session_value` im Proxy:** Heute nutzt kein Plugin diese Methode. Sie fehlt deshalb im Proxy (6.3). Bei Bedarf wird sie aufgenommen.
 4. **Jinja-Funktionen von Lösungen:** Templates übergeben Funktionen wie `iot_get_sensor_value(context, ...)` den echten `Context` (Portal, `ui/core/portal.py`). Eine Funktion, die damit Daten liest, braucht heute `core` (siehe `iot_jinja` in IoTSensorNet, 10.1). Entschieden am 05.12.2026: Jedes Template bekommt die Variable `api` (5.2, `api.template`), Templates übergeben sie den Funktionen der Lösung statt `context`. Eine automatische Umwandlung von `context` in `api` beim Aufruf der Funktion wurde verworfen, weil sie im Template nicht sichtbar ist. Umgesetzt in der restapi und in IoTSensorNet (`iot_jinja` entfernt). Templates einer Instanz, die noch `iot_get_…(context, …)` aufrufen, brechen jetzt mit `AttributeError` ab und müssen auf `api` umgestellt werden.
