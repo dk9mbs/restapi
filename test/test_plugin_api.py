@@ -465,6 +465,36 @@ class TestPluginApiDb(_PluginApiTestCase):
             from core.jinjaenv import JinjaEnvironment
             del JinjaEnvironment._template_functions["__tpa_fn"]
 
+    def test_template_api_variable(self):
+        # every template gets the facade as variable api (docs/plugin-api.md, 12.4)
+        from core.jinjaenv import JinjaEnvironment
+        from services.jinjatemplate import JinjaTemplate
+        JinjaEnvironment.register_template_function("__tpa_kind", lambda a: type(a).__name__)
+        try:
+            template=JinjaTemplate.create_string_template(self.context, "{{ __tpa_kind(api) }}|{{ api.instance_id }}")
+            self.assertEqual(template.render(), f"PluginApi|{AppInfo.get_current_config('instance', 'id', '_')}")
+
+            # the facade works on the context of the template
+            template=JinjaTemplate.create_string_template(self.context, "{{ api.context.get_username() }}")
+            self.assertEqual(template.render(), self.context.get_username())
+
+            # context stays, a variable api passed to render() has priority
+            template=JinjaTemplate.create_string_template(self.context, "{{ __tpa_kind(context) }}|{{ api }}")
+            self.assertEqual(template.render({"context": self.context, "api": "own"}), "Context|own")
+
+            # also in templates of plugins (api.template)
+            self.assertEqual(self._api().template.from_string("{{ __tpa_kind(api) }}").render(), "PluginApi")
+        finally:
+            del JinjaEnvironment._template_functions["__tpa_kind"]
+
+    def test_template_without_registered_api(self):
+        from services.jinjatemplate import JinjaTemplate
+        Plugin._api_class=None
+        try:
+            self.assertEqual(JinjaTemplate.create_string_template(self.context, "{{ api is defined }}").render(), "False")
+        finally:
+            Plugin.register_api(PluginApi)
+
 
 class TestPluginApiAction(_PluginApiTestCase):
     def test_action_call(self):
