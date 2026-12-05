@@ -766,6 +766,8 @@ Weitere Punkte der Umstellung:
 
 **Stufe 4 ist damit für alle drei Lösungen umgesetzt**, getestet in der Dev-Instanz, noch nicht in Produktion. **Stufe 5** folgt nach dem Produktionstest.
 
+**Vorbereitung Stufe 5** (05.12.2026): `tools/solution.py` prüft beim Import schon R1 in der strengen Form (nur `shared` und `plugins`, Parameter `strict_plugins` in `tools/architecture.py`, CLI `--strict-plugins`), als Warnung. Treffer: `iot_jinja` in IoTSensorNet (12.4). Im Repository selbst träfe die strenge Form nur `api_xml_generic_import` (12.1), der Architekturtest prüft sie hier aber erst ab Stufe 5.
+
 ## 11. Dokumentation
 
 - [plugins.md](plugins.md): Aufbau mit vier Argumenten als Standard, die Regel „kein eigener Commit“ ersetzt durch einen Abschnitt zu `api.db.commit()` mit Tabelle und Regeln aus 5.6, Abschnitt „Eigene Endpunkte“ neu nach 8.6, Abschnitt „Daten lesen und schreiben“ mit `api.db`, „Andere Plugins aufrufen“ mit `api.action.call`, Aktionen mit `before` und `after` (5.5, auch in der Tabelle der Auslöser), Inline-Code mit Context-Proxy und `api`, Checkliste. Die alte Form bleibt beschrieben, als weiterhin gültig.

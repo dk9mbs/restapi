@@ -6,7 +6,7 @@ import subprocess
 import shutil
 
 from clientlib import RestApiClient
-from architecture import check_file, plugin_modules
+from architecture import ALL_RULES, check_file, plugin_modules
 from config import CONFIG
 from core.log import create_logger
 
@@ -111,7 +111,8 @@ def prepare_api_tables(database_prepare_cmd):
     print("================================================================")
 
 """
-Check the plugins of the solution with the rules R3 to R6 (docs/architecture-test.md)
+Check the plugins of the solution with all rules (docs/architecture-test.md),
+R1 already in the strict form of stage 5 (only shared and plugins).
 Violations are only warnings, the import goes on.
 For R6 the plugins of the solution and the plugins in <restapi>/plugins/ are known.
 """
@@ -129,7 +130,7 @@ def check_plugins(source_plugin_path, target_plugin_path):
             if plugin.endswith('.py') and os.path.isfile(source_file):
                 try:
                     warnings+=check_file('plugins', source_file, path=f"plugins/{plugin}",
-                        rules=['R3','R4','R5','R6'], plugin_modules=modules)
+                        rules=ALL_RULES, plugin_modules=modules, strict_plugins=True)
                 except (OSError, UnicodeDecodeError) as err:
                     warnings.append(f"plugins/{plugin} cannot be read: {err}")
 

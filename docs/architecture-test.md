@@ -140,7 +140,7 @@ Dafür bekommt die Prüfung eine Funktion `check_source(layer, path, source) -> 
 
 ### 7.5 Prüfung beim Import einer Lösung
 
-Entschieden am 29.11.2026: `tools/solution.py` wendet R3 und R4 auf die Plugins der Lösung an, bevor sie nach `<restapi>/plugins/` kopiert werden. Seit 02.12.2026 auch R5 und R6. Für R6 kennt die Prüfung die Plugins der Lösung und die in `<restapi>/plugins/`, sonst ließen sich Importe zwischen beiden nicht auflösen.
+Entschieden am 29.11.2026: `tools/solution.py` wendet R3 und R4 auf die Plugins der Lösung an, bevor sie nach `<restapi>/plugins/` kopiert werden. Seit 02.12.2026 auch R5 und R6, seit 05.12.2026 alle Regeln, R1 dabei schon in der strengen Form von Stufe 5 (siehe unten). Für R6 kennt die Prüfung die Plugins der Lösung und die in `<restapi>/plugins/`, sonst ließen sich Importe zwischen beiden nicht auflösen.
 
 - **Ort der Prüfung:** `check_source()` und die Regeln (`ALLOWED_IMPORTS`, verbotene Aufrufe und Pakete) liegen nicht im Test, sondern in `tools/architecture.py`. Test und `solution.py` nutzen dieses eine Modul, damit R3 und R4 überall dasselbe bedeuten. Die Schnipsel-Tests aus 7.4 sichern damit auch die Prüfung beim Import ab. Vorbild ist `tools/clientlib.py`, das `solution.py` ebenfalls aus `tools/` lädt.
 - **Nicht in `core/` oder `test/`:** `core/` ist der Laufzeit-Kern und wird bei jedem Request geladen. Eine Prüfung für Entwicklung und Import gehört nicht dorthin. Ein Betriebswerkzeug wie `solution.py` soll nicht aus `test/` importieren.
@@ -149,7 +149,7 @@ Entschieden am 29.11.2026: `tools/solution.py` wendet R3 und R4 auf die Plugins 
 - **Keine Selbstprüfung:** `tools/` ist nach Frage 8.4 vom Architekturtest ausgenommen, also auch `tools/architecture.py`. Das passt, weil das Modul nur die Standardbibliothek braucht.
 - **Nur Warnung:** Treffer werden ausgegeben, der Import läuft weiter. Bestehende Lösungen funktionieren so unverändert weiter, auch wenn sie noch toten Code wie `get_connection()` enthalten.
 - **Ausgabe:** am Ende des Imports gesammelt, im Format aus 7.2, unter einer Überschrift wie `| architecture warnings ...`. Ohne Treffer erscheint `architecture check:OK`.
-- **Nur R3 bis R6.** R1 und R2 sind für Plugins einer Lösung kaum verletzbar: Plugins dürfen `core`, `services`, `shared` und `plugins` importieren, und `api`/`ui` importiert ohnehin niemand.
+- **Alle Regeln, R1 streng.** Bis 05.12.2026 prüfte `solution.py` nur R3 bis R6, weil R1 und R2 für Plugins kaum verletzbar sind: Plugins durften `core`, `services`, `shared` und `plugins` importieren. Damit Lösungen schon vor Stufe 5 der Plugin-Fassade ([plugin-api.md](plugin-api.md), 10) sehen, was dann nicht mehr erlaubt ist, prüft `solution.py` R1 mit `strict_plugins=True`: Module in `plugins/` dürfen nur `shared` und `plugins` importieren (`STRICT_PLUGIN_IMPORTS`). Das betrifft vor allem Hilfsmodule und Plugins der alten Form, die noch `core` oder `services` importieren. Für ein Plugin der neuen Form meldet schon R5 denselben Import, R1 meldet ihn dann nicht noch einmal. Der Architekturtest dieses Repositorys prüft R1 weiter in der heutigen Form, bis Stufe 5 die strenge Form zur Regel macht.
 - **Syntaxfehler** in einem Plugin der Lösung sind ebenfalls nur eine Warnung. Der Fehler zeigt sich sonst erst beim ersten Laden des Plugins.
 
 ### 7.6 Aufruf von der Kommandozeile
@@ -161,11 +161,12 @@ python tools/architecture.py                              # ganzes Repository, w
 python tools/architecture.py plugins/bank_import.py api/  # nur diese Dateien bzw. Verzeichnisse
 python tools/architecture.py -L plugins /tmp/demosolution/restapi/plugins   # Plugins einer Lösung
 python tools/architecture.py --rules R3,R4 -q             # nur R3 und R4, keine Ausgabe
+python tools/architecture.py -L plugins -s ../IoTSensorNet/restapi/plugins   # wie solution.py, R1 streng
 ```
 
 - Ohne Pfade prüft es wie der Test alle Dateien unter Versionskontrolle. Angegebene Pfade werden immer geprüft, auch wenn sie nicht unter Versionskontrolle stehen.
 - Die Schicht ergibt sich aus dem ersten Verzeichnis unterhalb des Hauptverzeichnisses (`plugins/foo.py` → `plugins`). Für Dateien außerhalb, z. B. die Plugins einer Lösung, ist `--layer` (`-L`) nötig.
-- `--root` (`-r`) setzt das Hauptverzeichnis (Standard: das Verzeichnis über `tools/`), `--rules` wählt Regeln aus (Standard: alle), `--quiet` (`-q`) unterdrückt die Ausgabe.
+- `--root` (`-r`) setzt das Hauptverzeichnis (Standard: das Verzeichnis über `tools/`), `--rules` wählt Regeln aus (Standard: alle), `--strict-plugins` (`-s`) prüft R1 für `plugins/` in der strengen Form von Stufe 5 (wie `solution.py`), `--quiet` (`-q`) unterdrückt die Ausgabe.
 - Ausgabe im Format aus 7.2, ohne Treffer `architecture check:OK`.
 - Rückgabewert: `0` ohne Verstoß, `1` bei Verstößen, `2` bei falschem Aufruf. Damit eignet sich das Skript auch für einen Git-Hook.
 
@@ -181,7 +182,7 @@ python tools/architecture.py --rules R3,R4 -q             # nur R3 und R4, keine
 
 ## 9. Folgethemen
 
-- Eine öffentliche Schnittstelle für Plugins (z. B. `services/plugin_api.py`), aus der Plugins künftig ausschließlich importieren. Dann könnte R1 für Plugins enger werden: nur noch `plugin_api`, `shared` und `plugins`.
+- Eine öffentliche Schnittstelle für Plugins (z. B. `services/plugin_api.py`), aus der Plugins künftig ausschließlich importieren. Dann könnte R1 für Plugins enger werden: nur noch `plugin_api`, `shared` und `plugins`. Umgesetzt ist die Fassade `api` als viertes Argument ([plugin-api.md](plugin-api.md)), Plugins importieren sie nicht. Die strenge Form von R1 (nur `shared` und `plugins`) gibt es als `strict_plugins` in `tools/architecture.py`, heute nur für Lösungen beim Import (7.5). Im Repository wird sie mit Stufe 5 zur Regel. Treffer am 05.12.2026: `plugins/api_xml_generic_import.py` (`XmlReader`, offene Frage 12.1 in plugin-api.md) und `iot_jinja` in IoTSensorNet (offene Frage 12.4).
 
 ## 10. Dokumentation
 
