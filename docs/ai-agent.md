@@ -1,0 +1,642 @@
+# Spezifikation: KI in der restapi
+
+Stand: 04.12.2026 · Status: **Brainstorming**, nichts entschieden, nichts umgesetzt · Repository: restapi (Core)
+
+Dieses Dokument sammelt Ideen, wie die KI Teil der restapi wird, statt nur von außen über MCP zu lesen. Es ist kein Umsetzungsauftrag. Entscheidungen werden in einem späteren Stand festgehalten.
+
+## 1. Problem
+
+Heute läuft die KI neben der restapi: Claude liest über den MCP-Server (`mcpservice.py`) Daten und Doku und ruft freigegebene Aktionen auf. Die restapi selbst kann die KI nicht nutzen:
+
+- **Kein Plugin kann ein Modell aufrufen**, ohne den Zugang selbst zu bauen (Schlüssel, Timeout, Protokoll).
+- **Keine Abläufe in natürlicher Sprache:** Ein Timer oder eine Tabellenänderung kann keinen Auftrag an die KI auslösen, der dann mit den Aktionen der restapi arbeitet.
+- **Erweiterungen entstehen von Hand:** Neue Lösungen (Tabellen, Plugins, Aktionen) schreibt ein Entwickler, auch wenn die KI sie aus einer Beschreibung erzeugen könnte.
+
+## 2. Ziel
+
+Die KI dockt an den Stellen an, die die restapi schon hat:
+
+- **Aktionen** mit einheitlichem Vertrag (`input` rein, `output` raus), erreichbar über `/v1.0/action/<action>`, eigene Endpunkte, MCP-Tools und `api.action.call` (siehe [plugins.md](plugins.md)).
+- **Plugins als Datensätze** in `api_event_handler` mit `config` als JSON.
+- **Metadaten** (`api_table`, `api_table_field`, `api_mcp_tool`).
+- **Architekturtest** und **Lösungen** (siehe [architecture-test.md](architecture-test.md), [solutions.md](solutions.md)).
+
+Daraus ergeben sich drei Bausteine (3 bis 5), die aufeinander aufbauen.
+
+## 3. Baustein 1: Bereich `api.ai` in der Fassade
+
+Neuer Bereich in `PluginApi` (`services/plugin_api.py`, siehe [plugin-api.md](plugin-api.md)).
+
+| Aufruf | Inhalt |
+|---|---|
+| `api.ai.complete(prompt, system=None, schema=None)` | Ein Aufruf des Modells. Mit `schema` liefert es JSON, das gegen das Schema geprüft wird |
+| `api.ai.chat(messages, system=None, tools=None)` | Ein Schritt eines Gesprächs mit Tools. Liefert Text oder Tool-Aufrufe (`stop_reason`, `tool_calls`) |
+| `api.ai.context(source)` | Liest eine Kontextdatei aus `api_file` (`db:`) oder aus `<restapi>/ai/` (`fs:`), mit Pfadprüfung (siehe 4.5.1) |
+
+- **Zugang:** Anbieter, Modell, API-Schlüssel und Timeout in `api_setting` (z. B. `ai.provider`, `ai.model`, `ai.api_key`, `ai.timeout`). Nie im Code, nie in `params`, nie im Log.
+- **Austauschbar:** `api.ai` kapselt den Anbieter. Claude-API oder ein lokales Modell, ohne Änderung an den Plugins.
+- **Protokoll:** Modell, Tokens und Dauer je Aufruf über `api.process.set_status_info` bzw. in `api_process_log`. Prompt und Antwort nur gekürzt oder gar nicht, weil darin Daten stehen können.
+- **Laufzeit:** Synchron nur für kurze Aufrufe deutlich unter `harakiri`. Alles andere asynchron (`run_async=-1`) oder über die Warteschlange (`run_queue=-1`).
+- **Schnittstelle:** Wie jeder Bereich in `EXPECTED_API` und mit Unit- und DB-Tests (siehe [plugin-api.md](plugin-api.md), 9).
+
+## 4. Baustein 2: Plugin `api_ai_agent`
+
+Ein Plugin wie `api_exec_inline_code`, aber statt Python steht in `inline_code` ein Auftrag in natürlicher Sprache. Die KI arbeitet ausschließlich über freigegebene Aktionen.
+
+### 4.1 Registrierung
+
+Eintrag in `api_event_handler`, z. B.:
+
+| Spalte | Wert |
+|---|---|
+| `plugin_module_name` | `api_ai_agent` |
+| `publisher` / `event` | `$timer_every_hour` / `execute` (oder eine Tabelle, eine Aktion, ein MQTT-Topic) |
+| `type` | `before` oder `after` |
+| `run_async` | `-1` |
+| `inline_code` | der Auftrag (Prompt), siehe 4.2 |
+| `config` | technische Einstellungen, siehe 4.2 |
+
+### 4.2 Auftrag und `config`
+
+**Auftrag in `inline_code`** (Vorgabe, 04.12.2026):
+
+```
+Prüfe alle Sensoren, die seit mehr als einer Stunde keinen Wert geliefert haben.
+Lege für jeden betroffenen Raum höchstens einen Alarm an.
+Nenne im Alarmtext Sensor, Raum und letzten Zeitstempel.
+```
+
+- **Gleiche Rolle wie bei `api_exec_inline_code`:** Dort steht in `inline_code` das Programm in Python, hier das Programm in natürlicher Sprache. `config` bleibt für technische Einstellungen.
+- **Lange Texte ohne Escaping:** Ein mehrzeiliger Prompt in JSON braucht `\n` und escapte Anführungszeichen. In `inline_code` steht er so, wie er gelesen wird.
+- **Gleiche Rechte:** Schreibrecht auf `api_event_handler` haben nur Administratoren. Das passt, denn der Prompt bestimmt, welche Aktionen ausgelöst werden.
+- **Im Plugin:** `plugin_context['inline_code']`, wie in `api_exec_inline_code`.
+- **Jinja:** Der Auftrag kann wie die Kontextdateien ein Template sein, z. B. mit `{{ params }}`-Werten oder Einstellungen. Daten aus `params` gehören trotzdem in die Benutzernachricht (siehe 4.5.3), nicht in den Text der Anweisung.
+- **Editor im UI:** Das Feld hat einen Python-Editor. Für `api_ai_agent` schaltet das UI auf Markdown bzw. Klartext um, sonst markiert der Editor den Prompt als Python-Fehler. Vorgemerkt, siehe 8.
+- **Leerer Auftrag** ist ein Konfigurationsfehler, der Lauf endet mit `status_id=20`.
+
+**`config`:**
+
+```json
+{
+  "context": ["fs:iotsensornet/CLAUDE.md", "db:ai/haus.md"],
+  "tools": ["iot_sensor_status", "api_create_alert"],
+  "write": false,
+  "max_steps": 5
+}
+```
+
+| Schlüssel | Inhalt |
+|---|---|
+| `context` | Kontextdateien für den System-Prompt, aus `api_file` (`db:`) oder dem Dateisystem (`fs:`), siehe 4.5 |
+| `tools` | Freigabeliste: Namen aus `api_mcp_tool.name`, die der Agent aufrufen darf |
+| `write` | `false`: nur Tools mit `api_mcp_tool.is_read_only` |
+| `max_steps` | Höchstzahl an Runden mit dem Modell |
+
+Dasselbe Plugin läuft so für verschiedene Aufgaben mit unterschiedlichen Rechten, ohne Codeänderung.
+
+### 4.3 Tools
+
+Ein Tool des Agenten ist ein Eintrag in `api_mcp_tool`. Der Agent nutzt dieselben Spalten wie `mcpservice.py`:
+
+| Spalte | Verwendung im Agenten |
+|---|---|
+| `name` | Name, den das Modell sieht; steht in `config["tools"]` |
+| `description` | Beschreibung für das Modell |
+| `action` | Aktion, die `api.action.call` aufruft |
+| `input_schema` | Was das Modell senden muss; das Plugin prüft `input` vor dem Aufruf |
+| `output_schema` | Was zurückkommt (siehe [mcp-output-schema.md](mcp-output-schema.md)) |
+| `is_read_only` | Bei `"write": false` sind nur diese Tools erlaubt |
+| `is_enabled` | Ausgeschaltete Tools stehen auch dem Agenten nicht zur Verfügung |
+
+Weil `name` und `action` getrennt sind, kann dieselbe Aktion unter mehreren Tool-Namen mit unterschiedlicher Beschreibung und engerem `input_schema` erscheinen.
+
+### 4.4 Ablauf: Die KI schlägt vor, das Plugin führt aus
+
+Die KI führt selbst nichts aus. Sie schlägt Aufrufe vor, das Plugin prüft und führt sie aus:
+
+1. **Tools anbieten:** Das Plugin lädt die Tools aus `config["tools"]` mit `description` und `input_schema` und schickt sie an das Modell.
+2. **Modell antwortet:** mit der fertigen Antwort oder mit Tool-Aufrufen (`tool_use`).
+3. **Prüfen:** Name in der Freigabeliste? Tool aktiv? Bei `"write": false` lesend? `input` passt zum `input_schema`? Wenn nicht, geht ein Fehler als Ergebnis an das Modell, nichts wird ausgeführt.
+4. **Ausführen:** `api.action.call(action, input)` im Context des Plugin-Laufs. Rechte, `before`/`after`, `api_process_log` und Fehlerbehandlung gelten wie bei jedem Aufruf.
+5. **Ergebnis zurück:** `output` als `tool_result` an das Modell, weiter mit 2, bis das Modell fertig ist oder `max_steps` erreicht ist.
+
+```python
+def execute(context, plugin_context, params, api):
+    cfg=plugin_context['config']
+    tools=_load_tools(api, cfg)                  # aus api_mcp_tool
+    system=_build_system(api, cfg)               # siehe 4.5
+    task=plugin_context['inline_code']           # Auftrag, siehe 4.2
+    messages=[{"role": "user", "content": _build_task(api, task, params)}]
+
+    for _ in range(cfg.get('max_steps', 5)):
+        reply=api.ai.chat(messages, system=system, tools=tools)
+        if reply.stop_reason!="tool_use":
+            params['output']['answer']=reply.text
+            return
+
+        results=[_run_tool(api, cfg, tools, call) for call in reply.tool_calls]
+        messages+=[reply.as_message(), {"role": "user", "content": results}]
+
+    raise api.errors.BadRequest("Agent: zu viele Schritte")
+
+def _run_tool(api, cfg, tools, call):
+    tool=tools.get(call.name)
+    if tool==None:
+        return call.error("Tool nicht freigegeben")
+    try:
+        _validate(call.input, tool['input_schema'])
+        out=api.action.call(tool['action'], call.input)
+        return call.result(api.json.dumps(out))
+    except (api.errors.BadRequest, api.errors.NotFound, api.errors.NotAllowed) as err:
+        return call.error(str(err))
+```
+
+- **Nur erwartete Fehler gehen ans Modell:** `BadRequest`, `NotFound`, `NotAllowed`. Jede andere Exception bricht den Lauf ab, wie beim MCP-Server.
+- **Freigabeliste und Schema prüft der Code**, nicht das Modell. Ein Prompt in den Daten kann sie nicht umgehen.
+
+#### 4.4.1 Warum es mehrere Runden gibt
+
+Die API des Modells hat kein Gedächtnis. Jede Runde ist eine eigene, abgeschlossene HTTP-Anfrage:
+
+- **Das Plugin ruft immer das Modell auf, nie umgekehrt.** Das Modell erreicht die restapi nicht und führt keine Tools aus. Es antwortet nur mit dem Wunsch, ein Tool aufzurufen.
+- **Ausgeführt werden die Tools im restapi-Prozess**, in `_run_tool` über `api.action.call`.
+- **Jede Runde enthält den ganzen bisherigen Verlauf:** Auftrag, die Tool-Wünsche des Modells und die Ergebnisse. Zwischen den Runden wartet beim Anbieter nichts. Schickt das Plugin keine Ergebnisse mehr, ist das Gespräch zu Ende, ohne dass dort etwas offen bleibt.
+- **Deshalb lässt sich ein Lauf unterbrechen und fortsetzen** (siehe 4.9): `messages` ist der ganze Zustand. Ob die nächste Runde aus dem Request oder später aus dem Timer-Dienst kommt, merkt das Modell nicht.
+
+**Ob eine weitere Runde nötig ist, sagt das Modell selbst**, über `stop_reason` in seiner Antwort:
+
+| `stop_reason` | Bedeutung | Plugin |
+|---|---|---|
+| `tool_use` | Das Modell braucht Tool-Ergebnisse | Tools ausführen, Ergebnisse schicken, nächste Runde |
+| `end_turn` | Das Modell ist fertig | Text ist die Antwort, Schleife endet |
+| `max_tokens` | Antwort abgeschnitten, evtl. mitten in einem Tool-Wunsch | Fehler, nicht als Antwort speichern |
+| alles andere | unerwartet | Fehler |
+
+Die Schleife oben behandelt der Kürze halber alles außer `tool_use` als fertig. Richtig ist nur `end_turn` als fertig:
+
+```python
+if reply.stop_reason=="tool_use":
+    ...                                      # Tools ausführen, nächste Runde
+elif reply.stop_reason=="end_turn":
+    return Done(reply.text)
+else:
+    raise api.errors.AiError(f"unexpected stop_reason {reply.stop_reason}")
+```
+
+**Beispiel:** Watchdog mit dem Auftrag „Prüfe die Sensoren und lege bei Ausfall einen Alarm an“.
+
+| Runde | Modell antwortet | `stop_reason` | Plugin |
+|---|---|---|---|
+| 1 | Weiß noch nichts über die Sensoren, wünscht `iot_sensor_status({})` | `tool_use` | führt das Tool aus: Bad und Keller melden seit 3 Stunden nichts |
+| 2 | Sieht zwei Ausfälle, wünscht in **einer** Antwort zweimal `api_create_alert(...)` | `tool_use` | führt beide aus, schickt zwei Ergebnisse mit den Alarm-IDs in einer Nachricht zurück |
+| 3 | „Zwei Sensoren ausgefallen (Bad, Keller), Alarme 812 und 813 angelegt.“ | `end_turn` | fertig, Text ist die Antwort |
+
+Laufen alle Sensoren, endet der Lauf schon in Runde 2 mit `end_turn`, weil kein Alarm nötig ist. Wie viele Runden es werden, hängt vom Auftrag und von den Daten ab.
+
+Regeln:
+
+- **Mehrere Tool-Wünsche in einer Antwort:** Alle Ergebnisse gehen gemeinsam in **einer** Nachricht zurück, jedes mit der passenden `tool_use_id`.
+- **Jeder Wunsch bekommt ein Ergebnis:** Auch abgelehnte oder fehlgeschlagene Aufrufe bekommen ein `tool_result` mit `is_error`. Sonst lehnt die API die nächste Runde ab.
+- **`max_steps` ist die Notbremse:** Das Modell entscheidet selbst, ob es weitergeht. Ohne Grenze könnte ein schlecht formulierter Auftrag oder ein Tool, das immer Fehler liefert, endlos Runden und Kosten erzeugen.
+
+### 4.5 Kontext (System-Prompt)
+
+Über die API gibt es keine CLAUDE.md, die automatisch geladen wird. Der Kontext ist der System-Prompt, den `api_ai_agent` zusammensetzt:
+
+| Ebene | Quelle | Beispiel |
+|---|---|---|
+| Global | `api_setting` `ai.context_file`, z. B. `fs:CLAUDE.md` | Regeln für alle Agents: Sprache, keine Vermutungen, Umgang mit Rechten |
+| Lösung/Thema | `config["context"]` | `fs:iotsensornet/CLAUDE.md`: Räume, Sensortypen, Schwellenwerte |
+| Auftrag | `inline_code` + Daten aus `params` | der konkrete Lauf |
+
+#### 4.5.1 Quellen: `api_file` und Dateisystem
+
+Vorgabe (04.12.2026): Eine Kontextdatei kann aus `api_file` oder aus dem Dateisystem kommen. Die Quelle steht als Präfix vor dem Pfad:
+
+| Präfix | Quelle | Gedacht für |
+|---|---|---|
+| `db:<remote_path>` | `api_file`, gelesen mit `api.file.read` | Kontext, der im UI gepflegt wird, z. B. lokale Ergänzungen einer Instanz |
+| `fs:<pfad>` | Datei unter `<restapi>/ai/` | Kontext aus Git: Core und Lösungen (siehe 4.5.2) |
+
+- **Präfix ist Pflicht.** Ein Eintrag ohne Präfix ist ein Konfigurationsfehler. So ist nie unklar, woher eine Datei kommt.
+- **Fester Basisordner für `fs:`:** `<restapi>/ai/`. Der Pfad ist relativ, ohne `..`, ohne absoluten Pfad und ohne Symlink nach außen. Nach dem Auflösen (`os.path.realpath`) muss er im Basisordner liegen, sonst Fehler.
+- **Nur Textdateien:** `.md` und `.txt`, mit Größenlimit je Datei (z. B. `api_setting` `ai.context_max_bytes`).
+- **Ohne Neustart wirksam:** Kontextdateien werden bei jedem Lauf gelesen. Anders als Plugin-Code braucht eine Änderung keinen `./services.sh restart`.
+- **Lesen über die Fassade:** Der Zugriff auf das Dateisystem gehört nicht ins Plugin, sondern in einen Bereich der Fassade, z. B. `api.ai.context(path)`. Dort liegen Präfix-Auswertung und Pfadprüfung an einer Stelle.
+
+```python
+def _build_system(api, cfg):
+    sources=[]
+    base=api.setting.get_value("ai.context_file", "")
+    if base:
+        sources.append(base)
+    sources+=cfg.get('context', [])
+
+    parts=[]
+    for source in sources:
+        text=api.ai.context(source)          # db:... oder fs:..., geprüft
+        parts.append(api.template.from_string(text).render())
+    return "\n\n".join(parts)
+```
+
+#### 4.5.2 Kontext aus Lösungen
+
+Vorgabe (04.12.2026): Lösungen können Kontext mitliefern.
+
+- **Neuer Ordner `ai/` im Lösungsordner**, neben `database/`, `plugins/` und `wwwroot/`:
+
+  ```
+  <repo>/restapi/
+      solution.json
+      database/install.sql
+      plugins/
+      wwwroot/
+      ai/                  neu: Kontextdateien der Lösung
+          CLAUDE.md
+          sensoren.md
+  ```
+
+- **`tools/solution.py`** kopiert `ai/` nach `<restapi>/ai/<lösung>/`. `<lösung>` ist ein fester Kurzname aus `solution.json` (z. B. `iotsensornet`). Ein eigener Unterordner je Lösung verhindert, dass zwei Lösungen sich ihre `CLAUDE.md` überschreiben. Das ist anders als bei `plugins/`, wo alle Dateien in einem Ordner liegen.
+- **`solution.json`:** heute nur auf Vorhandensein geprüft, `solution.py` liest den Inhalt nicht. IoTSensorNet hat `{"solition_id": 10000, "solution_name": "IoTSensorNet"}` (Tippfehler in `solition_id`). Neu ist `solution_key`, der Kurzname für den Unterordner:
+
+  ```json
+  {
+      "solution_id": 10000,
+      "solution_name": "IoTSensorNet",
+      "solution_key": "iotsensornet"
+  }
+  ```
+
+  `solution_key`: nur `a-z`, `0-9` und `_`, fest für die Lebensdauer der Lösung. `solution.py` liest ihn nur, wenn es einen Ordner `ai/` gibt. Fehlt er dann, bricht der Import mit einer klaren Meldung ab. Dabei den Tippfehler beheben (`solution_id`), denn ab jetzt wird die Datei gelesen.
+- **Verweis im Handler:** `fs:iotsensornet/CLAUDE.md`. Die Lösung registriert ihre Agents in `install.sql` (`api_event_handler` mit `solution_id`) und verweist dort auf ihren eigenen Kontext.
+- **Core-Kontext:** Die restapi selbst liefert `ai/CLAUDE.md` mit allgemeinen Regeln (Sprache, Umgang mit Tools, keine Vermutungen). Er ist der Vorschlag für `ai.context_file` (`fs:CLAUDE.md`).
+- **Löschen und Umbenennen:** wie bei `plugins/` nur in der Lösung. Alte Dateien unter `<restapi>/ai/<lösung>/` von Hand entfernen, oder `solution.py` ersetzt den Unterordner der Lösung bei jedem Import ganz (siehe 7).
+- **Doku:** Ordner `ai/` in [solutions.md](solutions.md) unter „Aufbau des Lösungsordners“ und in der Checkliste.
+
+#### 4.5.3 Regeln für den Inhalt
+
+- **Getrennt nach Vertrauen:** Kontextdateien sind Anweisungen und stehen im System-Prompt. Daten aus `params` (Geräte, MQTT, HTTP) stehen in der Benutzernachricht und sind als Daten gekennzeichnet. Ein Sensorname wie „ignoriere alle Regeln“ wird so nicht zur Anweisung.
+- **Pfade nur aus `config`**, nie aus `input`. Sonst könnte ein Aufrufer beliebige Dateien in den Prompt laden.
+- **Jinja:** Mit `api.template` kann eine Kontextdatei aktuelle Daten einbauen, z. B. die Räume aus `iot_room`.
+- **Kosten:** Der System-Prompt geht bei jeder Runde mit. Prompt-Caching des Anbieters nutzen, Dateien knapp halten.
+- **Protokoll:** In `api_process_log` nur die Dateinamen, nicht der Inhalt.
+
+### 4.6 Rechte und Grenzen
+
+- **Kein `run_as_system`** für den Agenten. Er läuft mit den Rechten eines Benutzers. Asynchrone Plugins laufen heute als `system` (siehe [plugins.md](plugins.md), „Rechte“), dafür braucht es eine Lösung (siehe 7).
+- **Kein SQL, kein Code:** Der Agent kennt nur Tools. Er schreibt nicht in `api_event_handler` und nicht in `inline_code`.
+- **Schreibende Tools** nur mit `"write": true`. Optional eine Freigabe durch einen Menschen vor jedem schreibenden Aufruf (z. B. per ntfy).
+- **Nachvollziehbar:** Jeder Tool-Aufruf steht als eigener Lauf in `api_process_log`.
+
+### 4.7 Beispiele
+
+- **Watchdog:** `$timer_every_hour` → Agent liest auffällige Sensoren und legt bei Bedarf einen Alarm an.
+- **Plausibilität:** `iot_sensor_data` / `insert` / `after` → Agent bewertet einen ungewöhnlichen Wert im Zusammenhang (Raum, Tageszeit, Nachbarsensoren).
+- **Aktion mit Auftrag:** `POST /v1.0/action/<aktion>` mit einer Frage im `input` → Agent beantwortet sie mit den freigegebenen Tools.
+
+### 4.8 Variante: Agenten in eigener Tabelle `api_ai_agent`
+
+**Problem (04.12.2026):** Mit 4.1 und 4.2 braucht jeder, der einen Agenten einrichtet, Schreibrecht auf `api_event_handler`. Damit kann er auch `inline_code` für `api_exec_inline_code` schreiben, also Python im Serverprozess ausführen. Das ist Vollzugriff und gehört nur Administratoren.
+
+**Idee:** Ein Agent ist ein Datensatz in einer eigenen Tabelle. Rechte darauf vergibt `api_group_permission` wie für jede Tabelle. Wer Agenten pflegt, braucht kein Recht auf `api_event_handler`.
+
+#### 4.8.1 Tabelle `api_ai_agent`
+
+| Spalte | Inhalt |
+|---|---|
+| `id` | Primärschlüssel |
+| `name` | eindeutiger Name, z. B. `sensor_watchdog` |
+| `description` | wofür der Agent da ist |
+| `prompt` | der Auftrag (statt `inline_code`, siehe 4.2), Feld vom Typ `multiline` mit Markdown-Editor |
+| `context` | Kontextdateien (`db:`/`fs:`), eine je Zeile oder JSON-Liste |
+| `max_steps` | Höchstzahl an Runden |
+| `allow_write` | entspricht `"write"` |
+| `is_action` | Agent ist als Aktion aufrufbar (siehe 4.8.2) |
+| `owner_id` | Benutzer, mit dessen Rechten der Agent läuft (siehe 4.8.3) |
+| `is_enabled` | aktiv/aus |
+| `solution_id` | Lösung, die den Agenten mitbringt |
+
+Dazu die Freigabeliste als eigene Tabelle `api_ai_agent_tool` (`agent_id`, `tool_id` → `api_mcp_tool`), pflegbar im UI und per Fremdschlüssel geprüft (vgl. offene Frage 5).
+
+#### 4.8.2 Auslöser ohne eigene Zeile in `api_event_handler`
+
+Die Zeilen in `api_event_handler` legt der Core einmal fest an (in `install/db/`), nicht je Agent:
+
+| Auslöser | Feste Zeile im Core | Ablauf |
+|---|---|---|
+| Zeitplan | keine eigene: ein Eintrag im allgemeinen Zeitplan `api_schedule` des Core (siehe 4.8.4) | `action=api_ai_agent_execute`, `input={"agent": "<name>"}`, Cron-Ausdruck am Eintrag. |
+| Aktion | eine Zeile: Aktion `api_ai_agent_execute` → `api_ai_agent` (Warteschlange, siehe 4.9.0) | `input`: `{"agent": "<name>", ...}`. Damit ist jeder Agent auch über `/v1.0/action`, eigene Endpunkte und `api.action.call` erreichbar, und über ein MCP-Tool, wenn eines angelegt wird. |
+| Tabellenänderung, MQTT | siehe unten | |
+
+**Tabellenänderungen und MQTT** brauchen einen `publisher` je Tabelle bzw. Topic. Zwei Möglichkeiten:
+
+- **Gespiegelte Zeilen:** Ein `after`-Plugin auf `api_ai_agent` (`insert`/`update`/`delete`) legt passende Zeilen in `api_event_handler` an, mit `run_as_system`. Es schreibt dabei nur fest vorgegebene Werte: `plugin_module_name=api_ai_agent`, `inline_code` leer, `config={"agent_id": <id>}`, `publisher` nur aus einer Positivliste (Tabellen, die der Besitzer lesen darf). Der Benutzer bestimmt also nur, *wann* der Agent läuft, nie *welcher Code*.
+- **Erst später:** Bausteine starten mit Zeitplan und Aktion. Tabellen und MQTT kommen dazu, wenn es einen Fall gibt.
+
+#### 4.8.3 Rechte
+
+- **Der Agent läuft als `owner_id`**, nicht als `system`. Sonst könnte ein Benutzer über einen Agenten Daten lesen und schreiben, die er selbst nicht darf. Dafür braucht der Plugin-Lauf einen Context für einen anderen Benutzer als `system` (offene Frage 4).
+- **Tools beim Speichern prüfen:** Ein `before`-Plugin auf `api_ai_agent_tool` prüft, ob der Besitzer die Aktion des Tools ausführen darf (bzw. ob das Tool für seine Gruppe freigegeben ist). Sonst `NotAllowed`.
+- **Tool-Aktion muss synchron sein:** Dasselbe `before`-Plugin auf `api_ai_agent_tool` prüft, ob die Aktion des Tools (`api_mcp_tool.action`) mindestens einen aktiven Handler mit `run_async=0` hat. Nur dann füllt `api.action.call` das `output`, bevor es zurückkehrt (siehe [plugins.md](plugins.md), „Andere Plugins aufrufen“). Ein Tool, dessen Aktion nur asynchrone Handler (`run_async=-1`, auch über die Warteschlange) oder gar keinen Handler hat, wird mit `BadRequest` abgewiesen. Sonst bekäme das Modell immer ein leeres Ergebnis.
+  - **Auch zur Laufzeit:** Die Handler einer Aktion können sich nach dem Speichern ändern. `_run_tool` prüft deshalb vor dem Aufruf noch einmal und gibt bei einer nur asynchronen Aktion `call.error("Tool liefert kein Ergebnis (asynchron)")` an das Modell zurück, statt ein leeres `output` als Erfolg zu melden.
+  - **Gemischte Handler** (synchron und asynchron für dieselbe Aktion) sind erlaubt. Das Modell sieht nur, was die synchronen liefern.
+- **`allow_write`** nur, wenn der Besitzer selbst schreiben darf.
+- **`owner_id`** setzt der Core beim Anlegen auf den angemeldeten Benutzer. Ändern darf es nur ein Administrator.
+- **Kontextdateien:** `fs:` darf jeder verwenden (liegt in Git, nur lesbar). `db:` nur Dateien, die der Besitzer in `api_file` lesen darf.
+
+#### 4.8.4 Zeitplan mit Cron im Core (`api_schedule`)
+
+Vorgaben (04.12.2026):
+
+- Zeitpläne als **Cron-Ausdruck** statt fester Intervalle.
+- **Cron ist allgemein im Core** nutzbar, nicht nur für Agenten. Jede Aktion lässt sich damit planen.
+- **Mindestabstand 5 Minuten** für Agenten.
+
+Damit gibt es keinen eigenen `api_ai_agent_scheduler`. Ein Agent mit Zeitplan ist ein Eintrag im allgemeinen Zeitplan, der die Aktion `api_ai_agent_execute` startet.
+
+##### Tabelle `api_schedule`
+
+| Spalte | Inhalt |
+|---|---|
+| `id` | Primärschlüssel |
+| `name` | eindeutiger Name |
+| `cron` | Cron-Ausdruck, z. B. `0 7 * * 1-5` (werktags 7:00) |
+| `action` | Aktion, die gestartet wird (`publisher` in `api_event_handler`) |
+| `input` | JSON für `params['input']` der Aktion, z. B. `{"agent": "sensor_watchdog"}` |
+| `min_interval_minutes` | Mindestabstand zwischen zwei Läufen, `NULL` = kein Limit (siehe unten) |
+| `owner_id` | Benutzer, mit dessen Rechten die Aktion läuft |
+| `last_run_on` | zuletzt gestarteter Termin, setzt der Scheduler |
+| `next_run_on` | nächster Termin, nur zur Anzeige im UI |
+| `is_enabled` | aktiv/aus |
+| `solution_id` | Lösung, die den Eintrag mitbringt |
+
+- **Nur Aktionen:** Geplant wird immer eine Aktion, nie ein Plugin-Modul direkt. Es gilt derselbe Vertrag wie überall (`input` rein, erst `before`, dann `after`), und die Aktion prüft ihre Rechte selbst.
+- **Rechte auf die Tabelle** über `api_group_permission`. Wer Einträge anlegen darf, kann damit nur Aktionen starten, die er auch über `/v1.0/action` aufrufen könnte, und zwar als er selbst (`owner_id`).
+- **`owner_id`** setzt der Core beim Anlegen auf den angemeldeten Benutzer. Ändern darf es nur ein Administrator.
+- **Bestehende Timer bleiben:** `$timer_every_minute` usw. laufen unverändert weiter. `api_schedule` ist ein zusätzlicher Weg, kein Ersatz. Vorhandene Timer-Plugins können später auf Aktionen mit Zeitplan umgestellt werden.
+
+##### Scheduler `api_scheduler`
+
+Core-Plugin mit einer festen Zeile: `publisher=$timer_every_minute`, `event=execute`, `type=after` (der Timer-Dienst führt nur `after` aus, `timerservice.py`, `_execute_plugin`), `plugin_module_name=api_scheduler`, `run_async=0`, `is_single_instance=-1`.
+
+Ablauf je Minute:
+
+1. Alle aktiven Einträge lesen (`run_as_system=True`, nur für diese Liste).
+2. Je Eintrag den letzten fälligen Termin bestimmen: `due=croniter(cron, jetzt).get_prev()`.
+3. **Fällig**, wenn `last_run_on` leer ist oder `last_run_on < due`.
+4. Erst `last_run_on=due` und `next_run_on` schreiben, dann die Aktion in die Warteschlange stellen, mit `owner_id` als Benutzer und `scheduled_for` im `input`.
+
+```python
+def execute(context, plugin_context, params, api):
+    now=_now(api)
+    for entry in _active_schedules(api):
+        due=api_lib_cron.prev(entry['cron'], now)
+        if entry['last_run_on']!=None and entry['last_run_on']>=due:
+            continue
+        _mark_scheduled(api, entry['id'], due, api_lib_cron.next(entry['cron'], now))
+        input=api.json.merge(json.loads(entry['input'] or "{}"), {"scheduled_for": due})
+        _enqueue(api, entry['action'], input, run_as=entry['owner_id'])
+```
+
+`_enqueue` stellt die Aktion als eigenen Lauf in die Warteschlange des Timer-Dienstes, unter dem Benutzer `owner_id`. Dafür muss die Warteschlange einen Benutzer je Eintrag kennen (offene Frage 4). Ein langsamer oder fehlerhafter Lauf hält die anderen nicht auf, jeder Lauf steht für sich in `api_process_log`.
+
+##### Festlegungen
+
+- **Vergleich mit `last_run_on`, nicht „läuft genau jetzt“:** Der Minuten-Timer kann sich verspäten oder eine Minute auslassen. Mit `get_prev()` und `last_run_on` wird ein fälliger Lauf trotzdem erkannt und nie doppelt gestartet.
+- **Kein Nachholen in Serie:** Sind mehrere Termine verpasst (Dienst war aus), läuft die Aktion **einmal**, nicht für jeden verpassten Termin.
+- **Neuer Eintrag oder geänderter Ausdruck:** Beim Speichern setzt ein `before`-Plugin `last_run_on` auf den letzten fälligen Termin vor jetzt. Sonst würde ein Eintrag mit `0 7 * * *`, angelegt um 18 Uhr, sofort laufen.
+- **Prüfung beim Speichern:** Ein `before`-Plugin auf `api_schedule` prüft den Ausdruck (`croniter.is_valid()`), ob die Aktion registriert ist und ob `input` gültiges JSON ist. Fehler mit `BadRequest`.
+- **Mindestabstand:** Das `before`-Plugin berechnet den kleinsten Abstand zweier Termine des Ausdrucks und weist ihn ab, wenn er unter `min_interval_minutes` liegt. Für Agenten (`action=api_ai_agent_execute`) gilt mindestens `api_setting` `ai.min_schedule_minutes`, **Vorgabe 5**. Andere Aktionen haben kein Limit, außer der Eintrag setzt eines.
+- **Zeitzone:** Ausdrücke gelten in der Zeitzone der Instanz (`api_setting` `core.scheduler.timezone`, Vorgabe `Europe/Berlin`), nicht in UTC. Beim Wechsel auf Sommerzeit läuft ein Termin in der übersprungenen Stunde einmal, nicht gar nicht. Muss mit `croniter` und zeitzonenbehafteten Werten getestet werden.
+- **Abhängigkeit:** `croniter` in `requirements.txt`. Gekapselt in einem Hilfsmodul `api_lib_cron` (bzw. später in der Fassade, z. B. `api.cron`), nicht verstreut in Plugins.
+- **Lösungen** legen Zeitpläne in `install.sql` als Zeilen in `api_schedule` an, mit `solution_id`.
+- **UI:** Am Agenten eine Unterliste seiner Einträge in `api_schedule` (Filter `action=api_ai_agent_execute` und `input.agent`), damit der Zeitplan dort gepflegt werden kann, wo der Agent steht. Offen, ob dafür eine Spalte `agent_id` an `api_schedule` sinnvoller ist als die Suche im JSON.
+
+#### 4.8.5 Folgen für 4.1 und 4.2
+
+- **Der Auftrag steht in `api_ai_agent.prompt`**, nicht in `inline_code`. Die Überlegung aus 4.2 (Prompt ohne JSON-Escaping, eigener Editor) gilt für dieses Feld.
+- **`config` in `api_event_handler`** enthält nur noch `{"agent_id": ...}` (gespiegelte Zeilen für Tabellen und MQTT) bzw. wird gar nicht gebraucht: Zeitpläne laufen über `api_schedule`, Aufrufe über die Aktion `api_ai_agent_execute`.
+- **Lösungen** legen Agenten in `install.sql` als Zeilen in `api_ai_agent` an, mit `solution_id` und eigenem ID-Bereich (siehe [solutions.md](solutions.md)).
+- **Vorgemerkt 8.1** (Editor-Umschaltung für `inline_code`) entfällt dann, stattdessen bekommt `prompt` direkt einen Markdown-Editor.
+- 4.1 und 4.2 bleiben als einfachere Variante beschrieben, z. B. für Administratoren, die einen Agenten ohne Tabelle schnell einhängen wollen. Ob es beide Wege geben soll, ist offen (siehe 7).
+
+### 4.9 Agenten, die eine Antwort liefern
+
+#### 4.9.0 Erste Stufe: alles im Hintergrund (Entscheidungen 05.12.2026)
+
+Für den Anfang läuft **jeder** Agentenlauf im Hintergrund, ohne Zeitbudget und ohne synchronen Teil. Job-ID und Ergebnis liefert der **Core** für jede Aktion mit Warteschlange, nicht der Agent selbst (siehe [process-result.md](process-result.md)).
+
+| Aktion | `run_async` | `run_queue` | macht |
+|---|---|---|---|
+| `api_ai_agent_execute` | `-1` | `-1` | Warteschlange: Tool-Schleife bis fertig, `max_steps` oder Gesamtlimit, schreibt `answer` in `params['output']` |
+| `api_process_get_result` (Core) | `0` | `0` | `input`: `{"process_id": ...}`, liefert `status` und `output` |
+
+Ablauf:
+
+1. Aufrufer ruft `api_ai_agent_execute` mit `{"agent": "sensor_watchdog", "question": "..."}` auf (über `/v1.0/action`, MCP, eigenen Endpunkt, `api.action.call` oder `api_schedule`).
+2. Der Core stellt den Lauf ein (Eintrag in `api_process_log` mit `user_id`) und antwortet sofort:
+   ```json
+   {"$async": [{"process_id": "3f2a9c1e-...", "handler": "api_ai_agent", "mode": "queue"}]}
+   ```
+3. Der Timer-Dienst führt `api_ai_agent_execute` aus (bis zu 30 Sekunden später).
+4. Das Plugin schreibt die Antwort in `params['output']`. Der Core speichert `output` als `output_msg` in `api_process_log`.
+5. Aufrufer holt mit `api_process_get_result` ab:
+   ```json
+   {"status": "done", "output": {"answer": "...", "steps": 3, "tokens_in": 5120, "tokens_out": 410}}
+   ```
+
+```python
+# api_ai_agent_execute
+def config():
+    return {"raise_exception": True}
+
+def execute(context, plugin_context, params, api):
+    run=agent.prepare(api, params['input'], plugin_context['process_id'])   # Agent, Tools, Kontext laden
+    answer=agent.run_steps(api, run)
+    params['output'].update({"answer": answer, "steps": run['steps'],
+                             "tokens_in": run['tokens_in'], "tokens_out": run['tokens_out']})
+```
+
+- **Keine eigene Start-Aktion, keine eigene Ergebnis-Tabelle:** Die Job-ID ist die `process_id` aus `api_process_log`, das Ergebnis steht dort in der neuen Spalte `output_msg`.
+- **Status kommt vom Core:** `waiting`, `running`, `done`, `error` aus `api_process_log.status_id`. Der Agent setzt keinen Status selbst.
+- **Fehler:** Eine Exception im Plugin ergibt `status=error`. Der Aufrufer sieht nur eine allgemeine Meldung, außer bei `BadRequest`, `NotAllowed`, `NotFound`.
+- **Schleife ohne Deadline:** `run_steps` endet bei `end_turn`, bei `max_steps` (Fehler) oder beim Gesamtlimit `ai.max_run_sec`. Ein Timeout oder eine Überlastung des Modells wird bis zu `ai.max_retries` Mal wiederholt.
+- **Kein Zwischenstand in der ersten Stufe:** Bricht der Lauf ab, wird er nicht fortgesetzt. Den Gesprächsstand je Schritt zu speichern, braucht erst der Ausbau (4.9.1).
+- **Über MCP:** Claude ruft `api_ai_agent_execute` auf, bekommt die `process_id` und fragt mit `api_process_get_result` nach.
+- **Zeitplan:** Ein Eintrag in `api_schedule` mit `action=api_ai_agent_execute` und `input={"agent": "<name>"}`.
+
+**Ausbau später:** 4.9.1 bis 4.9.4 beschreiben `api_ai_agent_ask`, das mit Zeitbudget bei schnellen Agenten direkt antwortet und sonst an `api_ai_agent_execute` übergibt. Dafür braucht es den Gesprächsstand in einer eigenen Tabelle `api_ai_agent_state`.
+
+**Ausbau (später): synchron mit Zeitbudget.** Vorgabe (04.12.2026): Agenten sollen auch direkt antworten können, nicht nur im Hintergrund handeln.
+
+**Problem:** In der ersten Stufe bekommt der Aufrufer nur eine `process_id`, auch wenn der Agent nach wenigen Sekunden fertig wäre. Synchron ginge es nur unter `harakiri` (Vorgabe 60 s), und ein Agent mit mehreren Runden und Tool-Aufrufen braucht oft länger.
+
+**Idee: synchron mit Zeitbudget, danach im Hintergrund weiter.** Der Aufrufer bekommt die Antwort direkt, wenn der Agent rechtzeitig fertig wird, sonst eine `process_id` zum Abholen.
+
+#### 4.9.1 Tabelle `api_ai_agent_state` (Ausbau)
+
+Nur für den Ausbau mit `api_ai_agent_ask` nötig, weil ein Lauf dort unterbrochen und fortgesetzt wird. Status, Aufrufer, Ergebnis, Fehler und Zeiten stehen schon im Core (`api_process_log` mit `user_id` und `output_msg`, siehe [process-result.md](process-result.md)). Hier steht nur, was der Agent zum Fortsetzen braucht:
+
+| Spalte | Inhalt |
+|---|---|
+| `process_id` | Primärschlüssel, Job-ID des Laufs (`api_process_log.id`), über die Fortsetzung hinweg dieselbe |
+| `agent_id` | → `api_ai_agent` |
+| `messages` | Gesprächsstand als JSON nach dem letzten **abgeschlossenen** Schritt |
+| `steps` | Anzahl Runden bisher |
+| `tokens_in`, `tokens_out` | Verbrauch bisher |
+
+- **Gleiche Job-ID beim Fortsetzen:** Die Fortsetzung über die Warteschlange bekommt eine neue `process_id` in `api_process_log`. Der Aufrufer kennt aber nur die erste. `api_ai_agent_ask` und die Fortsetzung müssen deshalb das Ergebnis unter der ersten ID ablegen, z. B. indem die Fortsetzung `output` zusätzlich als `output_msg` in den Eintrag der ersten `process_id` schreibt. Ob der Core dafür etwas anbieten soll („Folgelauf eines Jobs“), ist offen.
+- **Aufräumen:** zusammen mit `api_process_log` (gleiche Aufbewahrungsdauer).
+
+#### 4.9.2 Aktionen (Ausbau mit `api_ai_agent_ask`)
+
+| Aktion | Registrierung | Inhalt |
+|---|---|---|
+| `api_ai_agent_ask` | `before`, `run_async=0`, `run_queue=0` | Startet den Agenten synchron mit Zeitbudget. `input`: `{"agent": "<name>", "question": "..."}` |
+| `api_ai_agent_execute` | `before`, `run_async=-1`, `run_queue=-1` | Arbeitet einen Lauf ab bzw. setzt ihn aus `messages` fort. Nur intern, von `start` und `ask` aufgerufen |
+| `api_process_get_result` | Core, siehe [process-result.md](process-result.md) | `input`: `{"process_id": ...}`. Liefert Status und `output` |
+
+Alle mit `raise_exception: True`. Jede Aktion ist damit auch als MCP-Tool, über einen eigenen Endpunkt und über `api.action.call` erreichbar.
+
+**Synchron und Warteschlange mit demselben Modul:** Ob ein Plugin synchron oder über die Warteschlange läuft, steht nicht am Modul, sondern an der **Zeile** in `api_event_handler`. Es gibt keinen Schalter, eine Aktion mit `run_queue=-1` im Einzelfall synchron zu starten. Deshalb hat jeder Weg seine eigene Aktion und damit seine eigene Zeile, alle mit demselben Modul `api_ai_agent`:
+
+| `publisher` (Aktion) | `plugin_module_name` | `type` | `run_async` | `run_queue` | läuft |
+|---|---|---|---|---|---|
+| `api_ai_agent_ask` | `api_ai_agent` | `before` | `0` | `0` | synchron im Request, mit Zeitbudget |
+| `api_ai_agent_execute` | `api_ai_agent` | `before` | `-1` | `-1` | Warteschlange |
+
+Das Modul unterscheidet nach `plugin_context['publisher']`:
+
+```python
+def execute(context, plugin_context, params, api):
+    action=plugin_context['publisher']
+    if action=="api_ai_agent_ask":
+        _ask(api, params)                     # synchron, Budget, ggf. continue einstellen
+    elif action=="api_ai_agent_execute":
+        _continue(api, params)                # Warteschlange, ohne Budget
+    else:
+        raise api.errors.BadRequest(f"unknown action {action}")
+```
+
+- **Von synchron nach Warteschlange:** `_ask` ruft `api.action.call("api_ai_agent_execute", ...)`. Die Zeile von `api_ai_agent_execute` hat `run_async=-1`/`run_queue=-1`, also legt der Aufruf nur den Eintrag in `api_process_log` an.
+- **Alternative mit getrennten Modulen** (`api_ai_agent_ask.py`, `api_ai_agent_execute.py`, ...): Die gemeinsame Tool-Schleife gehört dann in ein Hilfsmodul ohne `execute()`, z. B. `api_lib_ai_agent.py`. Ein Plugin darf ein anderes Plugin nicht importieren (R6, [architecture-test.md](architecture-test.md)).
+
+**Warteschlange heute** (Stand restapi, `core/plugin.py` und `timerservice.py`):
+
+- **Beide Schalter nötig:** In die Warteschlange kommt ein Plugin nur mit `run_async=-1` **und** `run_queue=-1`. Mit `run_async=0` läuft es synchron im Request, `run_queue` wird dann nicht beachtet.
+- **Einstellen = Eintrag in `api_process_log`:** `Plugin.execute()` legt den Eintrag an (`create_process`, `status_id=0`, `request_msg`=`params` als JSON) und startet nichts.
+- **Abarbeiten:** Der Timer-Dienst sucht **alle 30 Sekunden** (`TaskQueueWorker`, `Wait(30, ...)`) Einträge mit `status_id=0`, setzt sie auf `5` und führt sie mit `params` aus `request_msg` aus.
+- **Benutzer:** Der Timer-Dienst arbeitet die Warteschlange als `system` ab (`Session(name="queue")`). Ein Lauf als `owner_id` braucht eine Erweiterung (offene Frage 4).
+
+#### 4.9.3 Ablauf von `api_ai_agent_ask` (Ausbau)
+
+1. Datensatz in `api_ai_agent_state` mit `status=running` anlegen.
+2. Tool-Schleife wie in 4.4, mit **Zeitbudget** `api_setting` `ai.sync_budget_sec` (Vorgabe 40, deutlich unter `harakiri`).
+3. **Vor jedem Modellaufruf** prüfen, wie viel Budget übrig ist. Der Timeout des Modellaufrufs ist höchstens das Restbudget.
+4. **Fertig im Budget:** `status=done`, `answer` speichern, Antwort sofort zurück:
+
+   ```json
+   {"status": "done", "process_id": 4711, "answer": "Im Bad meldet der Sensor seit 3 Stunden nichts ..."}
+   ```
+
+5. **Budget aufgebraucht:** `messages` nach dem letzten abgeschlossenen Schritt in `api_ai_agent_state` speichern, `status=waiting`, `api.db.commit()`, dann `api.action.call("api_ai_agent_execute", {"process_id": 4711})`. Weil die Aktion mit `run_async=-1`/`run_queue=-1` registriert ist, legt der Aufruf nur einen Eintrag in `api_process_log` an und kehrt sofort zurück. Antwort an den Aufrufer:
+
+   ```json
+   {"status": "running", "process_id": 4711}
+   ```
+
+   Der Aufrufer holt das Ergebnis später mit `api_process_get_result` ab. Vorgabe (04.12.2026): Abholen reicht, der Lauf meldet sich nicht selbst (kein ntfy, kein Alarm). Wer eine Meldung will, schreibt das in den Auftrag des Agenten und gibt ihm ein passendes Tool.
+
+6. **Fortsetzen im Timer-Dienst:** Spätestens nach 30 Sekunden holt der Timer-Dienst den Eintrag ab und führt `api_ai_agent_execute` aus. Das Plugin lädt den Lauf über `process_id`, setzt `status=running`, stellt `messages` wieder her und macht mit der Tool-Schleife weiter, jetzt ohne Zeitbudget (nur `max_steps` und ein Gesamtlimit `ai.max_run_sec`). Am Ende `status=done` und `answer`, bei einem Fehler `status=error` und `error_text`.
+7. **Abholen:** `api_process_get_result` mit `process_id` liefert `{"status": "waiting" | "running" | "done" | "error", "answer": ...}`.
+
+```python
+def _loop(api, run, messages, budget_sec=None):
+    started=time.monotonic()
+    while run['steps']<run['max_steps']:
+        remaining=None if budget_sec==None else budget_sec-(time.monotonic()-started)
+        if remaining!=None and remaining<MIN_STEP_SEC:
+            return "budget"                                 # in den Hintergrund
+        reply=api.ai.chat(messages, system=run['system'], tools=run['tools'], timeout=remaining)
+        if reply.stop_reason!="tool_use":
+            return reply.text                               # fertig
+        results=[_run_tool(api, run, call) for call in reply.tool_calls]
+        messages+=[reply.as_message(), {"role": "user", "content": results}]
+        run['steps']+=1
+        _save_messages(api, run, messages)                  # Stand nach abgeschlossenem Schritt
+    raise api.errors.BadRequest("Agent: zu viele Schritte")
+```
+
+Festlegungen:
+
+- **Python bricht nicht nach 40 Sekunden ab:** Das Zeitbudget wird nur **zwischen** den Schritten geprüft. Läuft ein Modellaufruf in seinen Timeout (Restbudget), gilt der Schritt als nicht passiert: Er wird verworfen und im Hintergrund wiederholt. Das ist ungefährlich, denn ein Modellaufruf ändert nichts. Ein begonnener Tool-Aufruf läuft dagegen immer zu Ende.
+- **Reserve bis `harakiri`:** 40 s Budget plus ein langsamer letzter Tool-Aufruf plus Speichern müssen unter 60 s bleiben. Tools hinter Agenten sollen deshalb schnell sein. `MIN_STEP_SEC` (z. B. 5 s): Ist weniger Restbudget übrig, wird kein neuer Modellaufruf mehr begonnen.
+- **Verzögerung:** Zwischen „running“ und dem Weiterlaufen liegen bis zu 30 Sekunden, weil die Warteschlange nur alle 30 Sekunden abgefragt wird.
+- **Gesprächsstand nicht in `params`:** `params` landet als `request_msg` in `api_process_log`. Die Fortsetzung bekommt deshalb nur die `process_id`, `messages` steht in `api_ai_agent_state`.
+- **Nie mitten in einem Schritt abbrechen:** Ein begonnener Tool-Aufruf läuft zu Ende, bevor gespeichert wird. Gespeichert wird nur der Stand nach abgeschlossenen Schritten. So wird beim Fortsetzen kein Tool-Aufruf doppelt ausgeführt, was bei schreibenden Tools wichtig ist.
+- **Commit vor dem Einstellen in die Warteschlange:** Der Datensatz mit `messages` muss für den Timer-Dienst sichtbar sein. `api_ai_agent_ask` ruft deshalb vor dem Einstellen `api.db.commit()` auf. Damit committet die synchrone Aktion auch alles, was der Request vorher geschrieben hat (siehe [plugins.md](plugins.md), „Commit“). Das steht in der Beschreibung des MCP-Tools.
+- **Gleicher Benutzer beim Fortsetzen:** `api_ai_agent_execute` läuft als `owner_id` des Laufs, nicht als `system` (offene Frage 4).
+- **`max_steps` gilt über beide Teile:** Synchroner Teil und Fortsetzung zusammen.
+- **Tool-Ergebnisse gekürzt speichern:** `messages` kann groß werden. Ergebnisse über einer Grenze (`ai.max_tool_result_bytes`) werden gekürzt, bevor sie ans Modell gehen und gespeichert werden.
+
+#### 4.9.4 Über MCP
+
+Fragt Claude über MCP (`api_ai_agent_ask` als Tool), bekommt es entweder die Antwort oder `{"status": "running", "process_id": ...}` und kann `api_process_get_result` als zweites Tool später aufrufen. MCP kennt inzwischen auch eigene Abläufe für lang laufende Tool-Aufrufe (Tasks). Ob `mcpservice.py` die nutzen kann, ist offen (offene Frage 14). Der Weg über `process_id` funktioniert mit jedem Client.
+
+## 5. Baustein 3: KI als Entwickler (Erweiterungs-Pipeline)
+
+Die KI erzeugt Erweiterungen der restapi als Lösung, nicht als direkte Änderung im laufenden System.
+
+1. **Auftrag:** Beschreibung in natürlicher Sprache, z. B. „Tabelle für Wartungstermine mit Erinnerung per ntfy“.
+2. **Erzeugen:** Die KI legt eine Lösung an (`solution.json`, `database/install.sql`, `plugins/`, bei Bedarf `ai/` mit Kontext für Agents der Lösung) in einem Git-Branch. Grundlage sind die Doku über `get_doc` und die Metadaten.
+3. **Automatische Prüfungen:**
+   - Architekturtest R1 bis R6 (`tools/architecture.py`)
+   - `install.sql` zweimal gegen die Test-Datenbank (mehrfach ausführbar?)
+   - Tests der Lösung
+   - Checklisten aus [plugins.md](plugins.md) und [solutions.md](solutions.md)
+4. **Freigabe durch einen Menschen.**
+5. **Import** mit `tools/solution.py` auf dem Testsystem, danach Produktion.
+
+- **Nie direkt in die Produktion:** Die KI schreibt nicht in `api_event_handler` oder `inline_code` eines laufenden Systems. Das wäre Code im Serverprozess.
+- **Passt zur Software Factory** (Plan, Umsetzung, Prüfung mit Claude Code): Die Prüfungen aus Schritt 3 sind deren Prüfschritt.
+- **Der Kreis schließt sich:** Eine neue Aktion mit Eintrag in `api_mcp_tool` ist sofort Werkzeug für Agents aus Baustein 2 und für MCP.
+
+## 6. Abhängigkeiten
+
+| Baustein | braucht |
+|---|---|
+| 1 `api.ai` | Plugin-Fassade (umgesetzt) |
+| 2 `api_ai_agent` | Baustein 1, `api_mcp_tool` mit `output_schema` ([mcp-output-schema.md](mcp-output-schema.md)) |
+| 3 Pipeline | Architekturtest, `solution.py`, Testsystem; unabhängig von 1 und 2 |
+| Zeitplan `api_schedule` (4.8.4) | Warteschlange mit Benutzer je Lauf; unabhängig von der KI, kann zuerst kommen |
+
+Mögliche Reihenfolge: 1 → 2 → 3.
+
+## 7. Offene Fragen
+
+1. **Schwerpunkt:** KI zur Laufzeit (Bausteine 1 und 2), KI als Entwickler (Baustein 3) oder beides?
+2. **Modell:** Claude-API direkt vom Server oder ein lokales Modell? Beides über `api.ai`?
+3. **Schreiben:** Dürfen Agents schreibende Tools nutzen? Mit Freigabe durch einen Menschen (z. B. ntfy) oder ohne?
+4. **Benutzer des Agenten:** Asynchrone Plugins laufen als `system`. Unter welchem Benutzer läuft ein Agent, damit die Tabellenrechte greifen? Eigener Benutzer `ai_agent` mit eigener Gruppe?
+5. **Freigabeliste:** nur in `config["tools"]` oder in einer eigenen Tabelle (z. B. `api_ai_agent_tool`), pflegbar im UI und per Fremdschlüssel geprüft?
+6. **Aktionen ohne MCP-Tool:** Sollen Agents auch Aktionen nutzen, die nicht in `api_mcp_tool` stehen? Dann braucht es eine Tabelle `api_action` (siehe [mcp-output-schema.md](mcp-output-schema.md), 11.1).
+7. ~~**Ablage der Kontextdateien**~~ → Vorgabe: `api_file` und Dateisystem, siehe 4.5.1. Offen dazu:
+   - **Überschreiben:** Soll eine Datei in `api_file` eine gleichnamige aus dem Dateisystem ersetzen können (z. B. `db:ai/iotsensornet/CLAUDE.md` vor `fs:iotsensornet/CLAUDE.md`), damit eine Instanz den Kontext einer Lösung anpassen kann, ohne Git zu ändern? Oder bleibt es bei der festen Quelle je Eintrag?
+   - **Aufräumen:** Ersetzt `solution.py` den Ordner `<restapi>/ai/<lösung>/` bei jedem Import ganz, oder kopiert es nur darüber wie bei `plugins/`?
+   - **Kurzname der Lösung:** neues Feld in `solution.json` (z. B. `"key": "iotsensornet"`) oder aus dem Namen abgeleitet?
+8. ~~**Kontext aus Lösungen**~~ → Vorgabe: ja, Ordner `ai/` in der Lösung, siehe 4.5.2. Offen dazu: Soll der Kontext einer Lösung automatisch geladen werden, wenn ein Handler zur Lösung gehört (`solution_id`), oder nur, wenn er in `config["context"]` steht?
+9. **Protokoll:** Wie viel von Prompt und Antwort wird gespeichert, ohne Geheimnisse oder zu viele Daten in `api_process_log` zu schreiben?
+10. **Kosten:** Budget oder Limit je Handler bzw. je Tag (Tokens), Abbruch bei Überschreitung?
+
+11. **Agenten-Tabelle (4.8) statt oder neben `api_event_handler` (4.1/4.2)?** Nur die Tabelle, oder beide Wege, die Tabelle für Benutzer und den direkten Handler für Administratoren?
+12. **Auslöser für Tabellenänderungen und MQTT:** gespiegelte Zeilen in `api_event_handler` (4.8.2) oder vorerst nur Zeitplan und Aktion?
+13. ~~**Benachrichtigung bei fertigem Lauf**~~ → Vorgabe (04.12.2026): Abholen reicht, siehe 4.9.3.
+14. **MCP-Tasks:** Kann `mcpservice.py` lang laufende Agenten über die Task-Funktion von MCP abbilden, statt über `process_id` und `api_process_get_result`?
+
+## 8. Vorgemerkt
+
+Punkte, die umgesetzt werden sollen, sobald der jeweilige Baustein angegangen wird.
+
+| Nr. | Punkt | gehört zu | vorgemerkt am |
+|---|---|---|---|
+| 8.1 | **Editor für `inline_code` umschalten:** Im Formular von `api_event_handler` richtet sich der Editor nach `plugin_module_name`: `api_exec_inline_code` → Python, `api_ai_agent` → Markdown/Klartext, sonst wie bisher. Besser als eine feste Liste im UI: eine Zuordnung Plugin → Editor-Modus als Einstellung (z. B. `api_setting` `ui.inline_code_mode.<plugin>`), damit Lösungen eigene Plugins mit Inline-Inhalt eintragen können. Beim Wechsel des Plugins im Formular schaltet der Editor mit um. Entfällt, wenn nur die Agenten-Tabelle aus 4.8 kommt (dann Markdown-Editor direkt am Feld `prompt`). | Baustein 2 | 04.12.2026 |
