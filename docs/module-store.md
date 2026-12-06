@@ -41,14 +41,16 @@ Zwei Tabellen mit getrennten Aufgaben (entschieden am 06.12.2026):
 - **`api_solution_store`:** der Katalog, also die Module, die es gibt, mit ihrer Adresse auf GitHub.
 - **`api_solution`:** wie bisher nur die installierten Lösungen. Sie bekommt zusätzlich den installierten Stand.
 
-Beide verbindet die Solution-ID aus `solution.json`: `api_solution_store.solution_id` = `api_solution.id`. Ein Fremdschlüssel ist das nicht, denn ein Modul im Katalog muss nicht installiert sein.
+Beide verbindet die Solution-ID aus `solution.json`: `api_solution_store.id` = `api_solution.id`, für IoTSensorNet also beide 10000. Die Katalog-Zeile ist eine 1:1-Ergänzung zu einer möglichen Zeile in `api_solution`. Ein Fremdschlüssel ist das nicht und darf auch keiner werden, denn ein Modul im Katalog muss nicht installiert sein.
+
+**Namen der Felder** nach der Konvention der restapi (entschieden am 06.12.2026): Der Primärschlüssel heißt `id`. `solution_id` bedeutet wie in jeder anderen Tabelle (z. B. `api_event_handler`) die Lösung, aus der die Zeile kommt, mit Fremdschlüssel auf `api_solution(id)`. Es ist also nicht das Modul, das die Zeile beschreibt.
 
 ### 4.1 Katalog `api_solution_store`
 
 | Spalte | Typ | Beispiel | Bedeutung |
 |---|---|---|---|
-| `solution_id` | int, PK | 10000 | Solution-ID aus `solution.json` |
-| `name` | varchar(50), eindeutig | IoTSensorNet | Name des Moduls. Auf der Kommandozeile gleichwertig zu `solution_id` (7) |
+| `id` | int, PK | 10000 | Solution-ID des Moduls aus `solution.json`, kein Verweis auf `api_solution` |
+| `name` | varchar(50), eindeutig | IoTSensorNet | Name des Moduls. Auf der Kommandozeile gleichwertig zu `id` (7) |
 | `description` | text, NULL | Sensoren, Aktoren, Displays | Beschreibung |
 | `repo_url` | varchar(250) | `https://github.com/dk9mbs/IoTSensorNet` | Repository auf GitHub |
 | `ref` | varchar(100) | `master` | Branch oder Tag, dessen neuester Commit installiert wird |
@@ -58,6 +60,7 @@ Beide verbindet die Solution-ID aus `solution.json`: `api_solution_store.solutio
 | `status_id` | varchar(20) | `INSTALLED` | Verweis auf `api_solution_store_status` (4.3) |
 | `status_info` | text, NULL | | Meldung der letzten Prüfung oder Installation, z. B. ein Fehlertext |
 | `is_enabled` | smallint | -1 | Modul wird bei `update` und `upgrade` ohne Angabe berücksichtigt. `0` heißt: nicht mehr von GitHub verfolgen |
+| `solution_id` | int, Standard `1`, FK auf `api_solution(id)` | 1 | Lösung, aus der die Zeile kommt: `1` (restapi) für die Vorbelegung, `2` (customizing) für Zeilen von `add` |
 
 Eine Zeile im Katalog kann man über die normale Datenansicht löschen, nichts verweist auf sie. Ein installiertes Modul bleibt dabei installiert.
 
@@ -105,9 +108,9 @@ Regeln:
 
 ### 4.5 Vorbelegung
 
-In `install/db/basedata.sql`, mit `INSERT IGNORE` in `api_solution_store`, Status `AVAILABLE`. Jede neue Instanz bekommt diese drei Module damit im Katalog (entschieden am 06.12.2026). Eine selbst geänderte Adresse bleibt bei einem erneuten Einspielen erhalten.
+In `install/db/basedata.sql`, mit `INSERT IGNORE` in `api_solution_store`, Status `AVAILABLE`, `solution_id=1`. Jede neue Instanz bekommt diese drei Module damit im Katalog (entschieden am 06.12.2026). Eine selbst geänderte Adresse bleibt bei einem erneuten Einspielen erhalten.
 
-| solution_id | name | repo_url | ref | sub_path |
+| id | name | repo_url | ref | sub_path |
 |---|---|---|---|---|
 | 10000 | IoTSensorNet | `https://github.com/dk9mbs/IoTSensorNet` | `master` | `restapi` |
 | 10001 | tuxlog | `https://github.com/dk9mbs/tuxlog` | `master` | `restapi` |
@@ -134,7 +137,7 @@ Installiert wird immer der neueste Commit von `ref`, einen älteren Stand kann m
 Bevor installiert wird, prüft der Store den ausgepackten Ordner:
 
 - `solution.json` muss vorhanden und gültiges JSON sein, mit `solution_id` (Zahl) und `solution_name`. Gelesen werden `solution_id` und, nur für `add`, `solution_name`. Die frühere Schreibweise `solition_id` ist ein Fehler: Ein Modul damit wird abgelehnt, mit einem Hinweis auf den richtigen Namen (entschieden am 06.12.2026). Die drei vorhandenen Module sind vorher korrigiert (10, Stufe 0).
-- Bei `install <modul>` muss die `solution_id` aus `solution.json` gleich der `solution_id` der Zeile in `api_solution_store` sein, sonst bricht der Store ab. So überschreibt kein Repository aus Versehen die Daten einer anderen Lösung.
+- Bei `install <modul>` muss die `solution_id` aus `solution.json` gleich der `id` der Zeile in `api_solution_store` sein, sonst bricht der Store ab. So überschreibt kein Repository aus Versehen die Daten einer anderen Lösung.
 - Die Architektur-Prüfung aus `solution.py` läuft wie bisher und meldet Warnungen (siehe [architecture-test.md](architecture-test.md), 7.5).
 
 ## 7. Ein Werkzeug: `tools/solution.py` als Paketmanager
@@ -159,9 +162,9 @@ python tools/solution.py install -p <ordner>     # aus dem Dateisystem (wie dpkg
 python tools/solution.py add <github-link> [--ref <ref>] [--sub-path <pfad>]
 ```
 
-**`<modul>`** ist der Name (`tuxlog`, Groß- und Kleinschreibung egal) oder die `solution_id` (`10001`) aus `api_solution_store`. Beides ist gleichwertig.
+**`<modul>`** ist der Name (`tuxlog`, Groß- und Kleinschreibung egal) oder die `id` (`10001`) aus `api_solution_store`. Beides ist gleichwertig.
 
-**`add`** lädt das Archiv einmal herunter und liest `solution_id` und `solution_name` aus `solution.json`, denn die ID ist vorher nicht bekannt. Fehlt die Zeile in `api_solution_store`, legt `add` sie an, mit `AVAILABLE` oder, wenn die Lösung schon installiert ist, mit `LOCAL`. Gibt es sie schon, überschreibt `add` nach Rückfrage `repo_url`, `ref` und `sub_path`, z. B. wenn ein Repository umgezogen ist.
+**`add`** lädt das Archiv einmal herunter und liest `solution_id` und `solution_name` aus `solution.json`, denn die ID ist vorher nicht bekannt. Fehlt die Zeile in `api_solution_store`, legt `add` sie mit `id` = `solution_id` aus `solution.json` und `solution_id=2` (customizing) an, mit `AVAILABLE` oder, wenn die Lösung schon installiert ist, mit `LOCAL`. Gibt es sie schon, überschreibt `add` nach Rückfrage `repo_url`, `ref` und `sub_path`, z. B. wenn ein Repository umgezogen ist.
 
 **Kurzformen** für die beiden häufigsten Fälle:
 
@@ -211,7 +214,7 @@ Netzwerkzugriff gibt es nur in `resolve_commit` und `download`. Beide bekommen d
 
 #### 7.1.2 `tools/module_catalog.py`: Katalog
 
-Ein eigenes Modul (Entscheidung vom 06.12.2026) mit einer kleinen Klasse `Catalog(context)` mit `find(modul)` (Name oder `solution_id` im Katalog), `all()`, `save(solution_id, **spalten)` und `add(solution_id, name, repo_url, ref, sub_path)` für `api_solution_store` sowie `installed(solution_id)` und `set_installed(solution_id, commit, source)` für die drei Spalten in `api_solution`. Gelöscht wird nichts.
+Ein eigenes Modul (Entscheidung vom 06.12.2026) mit einer kleinen Klasse `Catalog(context)` mit `find(modul)` (Name oder `id` im Katalog), `all()`, `save(id, **spalten)` und `add(id, name, repo_url, ref, sub_path)` für `api_solution_store` sowie `installed(id)` und `set_installed(id, commit, source)` für die drei Spalten in `api_solution`. Gelöscht wird nichts.
 
 - **Datenzugriff** mit FetchXML über `FetchXmlParser` und `DatabaseServices.exec`, wie in `tools/metadata.py`. `solution.py` ist ein Werkzeug in `tools/` und darf `core` und `services` nutzen (siehe [architecture-test.md](architecture-test.md), 8.4). Kein eigenes SQL.
 - **Context** aus einem System-Login (`AppInfo.init`, `AppInfo.system_credentials()`). Er wird nach jedem Befehl committet und abgemeldet.
@@ -248,11 +251,11 @@ cmd_install
   ├─ catalog.find(modul)                      Zeile aus api_solution_store, Adresse
   ├─ module_store.resolve_commit(...)         SHA von ref
   ├─ module_store.download(...) → tmp/        nur sub_path
-  ├─ module_store.read_solution_json(tmp)     gleiche solution_id wie im Katalog?
+  ├─ module_store.read_solution_json(tmp)     solution_id gleich id im Katalog?
   ├─ Rückfrage (außer --yes, Ende bei --dry-run)
   ├─ install_folder(tmp, root)                prüfen, install.sql, kopieren
-  ├─ catalog.set_installed(solution_id, SHA, 'github')
-  ├─ catalog.save(solution_id, latest_commit=SHA, status_id='INSTALLED', ...)
+  ├─ catalog.set_installed(id, SHA, 'github')
+  ├─ catalog.save(id, latest_commit=SHA, status_id='INSTALLED', ...)
   └─ tmp/ löschen, Hinweis auf metadata.py und services.sh restart
 ```
 
@@ -260,7 +263,7 @@ cmd_install
 
 ### 7.2 `install <modul>`: aus dem Store
 
-1. Zeile aus `api_solution_store` lesen (Name oder `solution_id`). Fehlt sie, Abbruch mit Hinweis auf `add`.
+1. Zeile aus `api_solution_store` lesen (Name oder `id`). Fehlt sie, Abbruch mit Hinweis auf `add`.
 2. Commit bestimmen (5, Schritt 1).
 3. Archiv laden und `sub_path` in einen temporären Ordner auspacken (5).
 4. Modulordner prüfen (6).
@@ -322,7 +325,7 @@ Ohne Datenbank und ohne Netz (`test/test_module_store.py`):
 - Status aus `installed_commit`, `latest_commit` und `LOCAL` (7.4, 7.3).
 - Kommandozeile: Zerlegen der Aufrufe, Kurzformen `-p` und `-s`, falscher Aufruf mit Rückgabewert 2.
 
-Mit Datenbank (`test/test_solution_store.py`): `Catalog` aus `tools/module_catalog.py` direkt (anlegen, nach Name und `solution_id` finden, speichern, Stand in `api_solution` setzen), außerdem `update` und `install <modul>` mit einem gefälschten Download (lokales Archiv statt GitHub) und einem kleinen Test-Modul, danach die Zeilen der Test-Lösung in `api_solution_store` und `api_solution` sowie kopierte Plugins prüfen und wieder aufräumen. Dazu `install -p` mit demselben Test-Modul aus einem Ordner: Pfad in `api_solution`, mit Katalog-Zeile zusätzlich `LOCAL`, ohne Katalog-Zeile bleibt der Katalog unverändert.
+Mit Datenbank (`test/test_solution_store.py`): `Catalog` aus `tools/module_catalog.py` direkt (anlegen, nach Name und `id` finden, speichern, Stand in `api_solution` setzen), außerdem `update` und `install <modul>` mit einem gefälschten Download (lokales Archiv statt GitHub) und einem kleinen Test-Modul, danach die Zeilen der Test-Lösung in `api_solution_store` und `api_solution` sowie kopierte Plugins prüfen und wieder aufräumen. Dazu `install -p` mit demselben Test-Modul aus einem Ordner: Pfad in `api_solution`, mit Katalog-Zeile zusätzlich `LOCAL`, ohne Katalog-Zeile bleibt der Katalog unverändert.
 
 ## 10. Einführung in Stufen
 
