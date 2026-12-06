@@ -36,6 +36,8 @@ cp config.skelet config.py      # then edit config.py (see below)
 3. builds the metadata cache with `tools/metadata.py`, then runs `install/db/post_metacache.sql`
 4. writes the systemd units `restapi.<instance>.service`, `restapi-timer.<instance>.service`, `restapi-msg.<instance>.service` and `restapi-mcp.<instance>.service`
 
+A detailed guide (in German) for installing and updating the restapi and for installing modules from the module store or from a folder is in [docs/installation.md](docs/installation.md).
+
 ### Configuration
 
 `config.py` is not under version control. Start from `config.skelet`:

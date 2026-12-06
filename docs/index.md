@@ -16,6 +16,7 @@
 
 | Dokument | Inhalt |
 |---|---|
+| [installation.md](installation.md) | Installation Schritt für Schritt: restapi mit `install.sh` neu installieren und aktualisieren, Module aus dem Modul-Store (`list`, `update`, `install`, `upgrade`, `add`) und aus dem Dateisystem (`-p`), Status der Module, Umstieg von Git-Klonen auf den Store, Skripte, Fehlerbehebung |
 | [uwsgi-threads.md](uwsgi-threads.md) | uWSGI mit Threads, `lazy-apps`, `harakiri` und `post-buffering`: Konfiguration über den Abschnitt `uwsgi` in `config.py`, Tests, Deployment und Rollback |
 
 ## Änderungen

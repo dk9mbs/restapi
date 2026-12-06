@@ -16,7 +16,7 @@ Eigene Lösungen wie IoTSensorNet oder tuxlog liegen in einem eigenen Repository
 
 ## Import
 
-`tools/solution.py` ist ein Paketmanager für Lösungen: Es installiert aus einem Ordner im Dateisystem und aus dem Modul-Store (Module auf GitHub, siehe [module-store.md](module-store.md)).
+`tools/solution.py` ist ein Paketmanager für Lösungen: Es installiert aus einem Ordner im Dateisystem und aus dem Modul-Store (Module auf GitHub, siehe [module-store.md](module-store.md)). Eine ausführliche Anleitung mit Beispielen und Fehlerbehebung steht in [installation.md](installation.md).
 
 ```bash
 cd /pfad/zur/restapi
