@@ -107,7 +107,7 @@ Installiert wird immer ein fester Commit, nie „der gerade aktuelle Stand des B
 
 Bevor installiert wird, prüft der Store den ausgepackten Ordner:
 
-- `solution.json` muss vorhanden und gültiges JSON sein, mit der ID der Lösung als Zahl und einem Namen. Gelesen werden `solution_id` und, für die vorhandenen Module, die bisherige Schreibweise `solition_id` (die drei Repositorys werden auf `solution_id` korrigiert).
+- `solution.json` muss vorhanden und gültiges JSON sein, mit `solution_id` (Zahl) und `solution_name`. Gelesen wird nur `solution_id`. Die frühere Schreibweise `solition_id` ist ein Fehler: Ein Modul damit wird abgelehnt, mit einem Hinweis auf den richtigen Namen (entschieden am 06.12.2026). Die drei vorhandenen Module sind vorher korrigiert (11, Stufe 0).
 - Ist `solution_id` in `api_module_source` schon gesetzt und weicht ab, bricht der Store ab. So überschreibt kein Repository aus Versehen die Daten einer anderen Lösung.
 - Die Architektur-Prüfung aus `solution.py` läuft wie bisher und meldet Warnungen (siehe [architecture-test.md](architecture-test.md), 7.5).
 
@@ -187,15 +187,16 @@ Ohne Datenbank und ohne Netz (`test/test_module_store.py`):
 
 - Zerlegen von GitHub-Links (4.2): mit und ohne `tree/<ref>/<pfad>`, mit `.git`, ungültige Hosts und Pfade mit `..` werden abgelehnt.
 - Auspacken eines selbst gebauten Archivs: nur `sub_path`, Wurzelverzeichnis, Einträge mit `..`, absolutem Pfad und Links werden übersprungen.
-- Lesen von `solution.json` mit `solution_id` und `solition_id`, fehlende Datei, ungültiges JSON.
+- Lesen von `solution.json`: mit `solution_id`, Ablehnung von `solition_id` mit Hinweis, fehlende Datei, ungültiges JSON, ID keine Zahl.
 - Status aus `installed_commit` und `latest_commit` (8.2).
 
 Mit Datenbank (`test/test_store.py`): `check` und `install` mit einem gefälschten Download (lokales Archiv statt GitHub) und einem kleinen Test-Modul, danach Spalten in `api_module_source` und kopierte Plugins prüfen und wieder aufräumen.
 
 ## 11. Einführung in Stufen
 
+0. **Voraussetzung:** `solition_id` in `solution.json` von IoTSensorNet, tuxlog und restapi.bank auf `solution_id` korrigieren (Branches `fix/solution-id` vom 06.12.2026). Bisher liest kein Werkzeug das Feld, die Korrektur ändert also nichts am Verhalten.
 1. **Tabellen und Katalog:** `api_module_source`, `api_module_source_status`, Vorbelegung (4.3), Registrierung in `api_table`.
-2. **`solution.py` als Funktion** (7), bisheriger Aufruf bleibt. `solution_id` in den drei Modul-Repositorys korrigieren.
+2. **`solution.py` als Funktion** (7), bisheriger Aufruf bleibt.
 3. **`tools/module_store.py` und `tools/store.py`** mit `list`, `check`, `install`, `update`, `add`, `remove`, Tests aus 10.
 4. **Aktion `api_store_check`** und Ansicht in der UI (9).
 
