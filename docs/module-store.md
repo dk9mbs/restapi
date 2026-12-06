@@ -229,7 +229,7 @@ Mit Datenbank (`test/test_solution_store.py`): `update` und `install <id>` mit e
 
 ## 11. Einführung in Stufen
 
-0. **Voraussetzung:** `solition_id` in `solution.json` von IoTSensorNet, tuxlog und restapi.bank auf `solution_id` korrigieren (Branches `fix/solution-id` vom 06.12.2026). Bisher liest kein Werkzeug das Feld, die Korrektur ändert also nichts am Verhalten.
+0. **Voraussetzung:** `solition_id` in `solution.json` von IoTSensorNet, tuxlog und restapi.bank auf `solution_id` korrigieren Bisher liest kein Werkzeug das Feld, die Korrektur ändert also nichts am Verhalten. Erledigt am 06.12.2026 (IoTSensorNet `fb29f5e`, tuxlog `ba68ccc`, restapi.bank `b478bb5`).
 1. **Tabellen und Katalog:** `api_module_source`, `api_module_source_status`, Vorbelegung (4.3), Registrierung in `api_table`.
 2. **`solution.py` umbauen:** Funktion `install_folder()`, Unterbefehle mit `install -p` und der Kurzform `-p` (bisheriger Aufruf bleibt), Eintrag des lokalen Stands im Katalog (7.3), `list`, `show`.
 3. **Store in `solution.py`:** `tools/module_store.py`, Unterbefehle `update`, `install <id>`/`-s`, `upgrade`, `add`, `forget`, Tests aus 10.
