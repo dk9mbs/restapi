@@ -28,10 +28,11 @@ Dabei fehlt einiges:
 ## 3. Abgrenzung
 
 - **Nur öffentliche Repositorys auf GitHub.** Private Repositorys gibt es vorerst nicht (entschieden am 06.12.2026). Ein Token ist deshalb nicht vorgesehen, die Downloads laufen ohne Anmeldung.
-- **Kein Deinstallieren.** Dafür bräuchte jedes Modul ein eigenes `uninstall.sql`. Eigenes Thema (12).
+- **Kein Deinstallieren.** Dafür bräuchte jedes Modul ein eigenes `uninstall.sql`. Eigenes Thema (11).
 - **Installieren nicht über das Web:** Die Installation führt SQL mit den Datenbank-Zugangsdaten aus `config.py` aus, kopiert Python-Code und braucht einen Neustart der Dienste. Sie läuft auf der Kommandozeile des Servers (7).
-- **Keine Aktion und keine eigene UI für den Store** (nicht geplant, entschieden am 06.12.2026). Abfragen und Installieren laufen nur über `solution.py`. Die Tabelle ist über die normale Datenansicht lesbar (9).
-- **Keine Abhängigkeiten zwischen Modulen** in der ersten Stufe (12).
+- **Keine Aktion und keine eigene UI für den Store** (nicht geplant, entschieden am 06.12.2026). Abfragen und Installieren laufen nur über `solution.py`. Die Tabelle ist über die normale Datenansicht lesbar (8).
+- **Keine Abhängigkeiten zwischen Modulen** in der ersten Stufe (11).
+- **Kein Aufräumen alter Dateien** (entschieden am 06.12.2026): `install` und `upgrade` kopieren nur. Wird ein Plugin in einem Modul entfernt oder umbenannt, bleibt die alte Datei in `plugins/` liegen und muss von Hand gelöscht werden. Ein Verzeichnis der kopierten Dateien je Modul gehört zum Deinstallieren (11.3).
 
 ## 4. Tabelle `api_module_source`
 
@@ -43,7 +44,7 @@ Dabei fehlt einiges:
 | `repo_url` | varchar(250) | `https://github.com/dk9mbs/IoTSensorNet` | Repository auf GitHub |
 | `ref` | varchar(100) | `master` | Branch oder Tag, dessen neuester Commit installiert wird |
 | `sub_path` | varchar(250) | `restapi` | Unterverzeichnis mit dem Modul, leer für das Wurzelverzeichnis |
-| `solution_id` | int, NULL | 10000 | Verweis auf `api_solution`. Wird bei der Installation aus `solution.json` gesetzt |
+| `solution_id` | int, NULL | 10000 | Verweis auf `api_solution`, eindeutig (Unique-Index, mehrere `NULL` erlaubt). Wird bei der Installation aus `solution.json` gesetzt |
 | `installed_commit` | varchar(40), NULL | `e1bde1d…` | installierter Commit (voller SHA) |
 | `installed_on` | datetime, NULL | | Zeitpunkt der Installation |
 | `installed_from` | varchar(250), NULL | `github` oder `/home/dk9mbs/src/IoTSensorNet/restapi` | Quelle der letzten Installation: `github` über den Store, sonst der Ordner von `solution.py -p` (7.3) |
@@ -83,7 +84,7 @@ Regeln:
 
 ### 4.3 Vorbelegung
 
-In `install/db/basedata.sql`, mit `INSERT IGNORE`, Status `AVAILABLE`:
+In `install/db/basedata.sql`, mit `INSERT IGNORE`, Status `AVAILABLE`. Jede neue Instanz bekommt diese drei Module damit im Katalog (entschieden am 06.12.2026):
 
 | id | name | repo_url | ref | sub_path |
 |---|---|---|---|---|
@@ -101,17 +102,17 @@ Der Store nutzt kein `git`, sondern die öffentlichen Endpunkte von GitHub:
 2. **Archiv dieses Commits laden:** `GET https://codeload.github.com/<owner>/<repo>/tar.gz/<sha>`.
 3. **Nur das Unterverzeichnis auspacken:** Das Archiv enthält einen Ordner `<repo>-<sha>/`. Ausgepackt werden nur die Einträge unter `<repo>-<sha>/<sub_path>/`, in einen temporären Ordner.
 
-Installiert wird immer ein fester Commit, nie „der gerade aktuelle Stand des Branches“. Prüfung und Installation sehen dadurch denselben Code, und `installed_commit` beschreibt genau, was installiert ist.
+Installiert wird immer der neueste Commit von `ref`, einen älteren Stand kann man nicht wählen (entschieden am 06.12.2026, kein `--commit`). Er wird aber als fester Commit geladen, nicht als „der gerade aktuelle Stand des Branches“. Prüfung und Installation sehen dadurch denselben Code, und `installed_commit` beschreibt genau, was installiert ist.
 
 **Auspacken:** Nur reguläre Dateien und Verzeichnisse. Einträge mit absolutem Pfad, mit `..`, Links und Gerätedateien werden übersprungen. Ab Python 3.12 mit `tarfile`-Filter `data`, darunter mit eigener Prüfung derselben Regeln.
 
-**Grenzen:** Zeitlimit je Anfrage (30 s), Größe des Archivs höchstens 50 MB. Ohne Anmeldung erlaubt die GitHub-API 60 Anfragen pro Stunde und IP. Ein `check` braucht eine Anfrage pro Modul, das reicht für den Betrieb.
+**Grenzen:** Zeitlimit je Anfrage (30 s), Größe des Archivs höchstens 50 MB. Ohne Anmeldung erlaubt die GitHub-API 60 Anfragen pro Stunde und IP. Ein `update` braucht eine Anfrage pro Modul, das reicht für den Betrieb.
 
 ## 6. Prüfen des Modulordners
 
 Bevor installiert wird, prüft der Store den ausgepackten Ordner:
 
-- `solution.json` muss vorhanden und gültiges JSON sein, mit `solution_id` (Zahl) und `solution_name`. Gelesen wird nur `solution_id`. Die frühere Schreibweise `solition_id` ist ein Fehler: Ein Modul damit wird abgelehnt, mit einem Hinweis auf den richtigen Namen (entschieden am 06.12.2026). Die drei vorhandenen Module sind vorher korrigiert (11, Stufe 0).
+- `solution.json` muss vorhanden und gültiges JSON sein, mit `solution_id` (Zahl) und `solution_name`. Gelesen wird nur `solution_id`. Die frühere Schreibweise `solition_id` ist ein Fehler: Ein Modul damit wird abgelehnt, mit einem Hinweis auf den richtigen Namen (entschieden am 06.12.2026). Die drei vorhandenen Module sind vorher korrigiert (10, Stufe 0).
 - Ist `solution_id` in `api_module_source` schon gesetzt und weicht ab, bricht der Store ab. So überschreibt kein Repository aus Versehen die Daten einer anderen Lösung.
 - Die Architektur-Prüfung aus `solution.py` läuft wie bisher und meldet Warnungen (siehe [architecture-test.md](architecture-test.md), 7.5).
 
@@ -130,7 +131,6 @@ python tools/solution.py update                  # neueste Stände von GitHub ab
 
 # Installieren
 python tools/solution.py install <id> [<id> ...] # aus dem Store, neuester Commit von ref (wie apt install)
-python tools/solution.py install <id> --commit <sha>
 python tools/solution.py upgrade [<id> ...]      # installierte Module mit Status UPDATE neu installieren (wie apt upgrade)
 python tools/solution.py install -p <ordner>     # aus dem Dateisystem (wie dpkg -i)
 
@@ -154,7 +154,7 @@ python tools/solution.py forget <id>             # Eintrag aus dem Katalog entfe
 
 **Rückgabewert:** `0` OK, `1` Fehler beim Installieren oder Abfragen, `2` falscher Aufruf. Warnungen der Architektur-Prüfung ändern den Rückgabewert nicht.
 
-`remove` (Modul deinstallieren) gibt es erst mit offener Frage 12.3. Bis dahin heißt das Entfernen aus dem Katalog bewusst `forget`, damit es nicht mit einer Deinstallation verwechselt wird.
+`remove` (Modul deinstallieren) gibt es erst mit offener Frage 11.3. Bis dahin heißt das Entfernen aus dem Katalog bewusst `forget`, damit es nicht mit einer Deinstallation verwechselt wird.
 
 ### 7.1 Architektur
 
@@ -183,7 +183,7 @@ Reine Funktionen, nur Standardbibliothek, ohne `config.py` und ohne `core`:
 | `local_commit(folder)` → `(sha, branch, dirty)` | Stand eines Git-Arbeitsordners (7.3), `None` ohne Git |
 | `status_for(installed_commit, latest_commit, installed_from)` | Statusregel aus 7.4 |
 
-Netzwerkzugriff gibt es nur in `resolve_commit` und `download`. Beide bekommen die Funktion zum Laden als Parameter `fetch` (Standard: `urllib.request`), die Tests geben stattdessen ein lokales Archiv. So laufen die Tests aus 10 ohne Netz und ohne Datenbank.
+Netzwerkzugriff gibt es nur in `resolve_commit` und `download`. Beide bekommen die Funktion zum Laden als Parameter `fetch` (Standard: `urllib.request`), die Tests geben stattdessen ein lokales Archiv. So laufen die Tests aus 9 ohne Netz und ohne Datenbank.
 
 #### 7.1.2 `tools/module_catalog.py`: Katalog
 
@@ -236,7 +236,7 @@ cmd_install
 ### 7.2 `install <id>`: aus dem Store
 
 1. Eintrag aus `api_module_source` lesen.
-2. Commit bestimmen (5, Schritt 1), mit `--commit` einen bestimmten.
+2. Commit bestimmen (5, Schritt 1).
 3. Archiv laden und `sub_path` in einen temporären Ordner auspacken (5).
 4. Modulordner prüfen (6).
 5. `install_folder(ordner, root)` (7.1.3).
@@ -280,13 +280,13 @@ Für jedes aktive Modul den Commit von `ref` abfragen und `latest_commit`, `chec
 
 Am Ende gibt `update` aus, wie viele Module ein Update haben, und den Befehl dafür (`solution.py upgrade`).
 
-## 9. Lesen über die API
+## 8. Lesen über die API
 
 - `api_module_source` wird in `api_table` registriert. Rechte nur für Admins (`api_group_permission`). Damit ist der Katalog über `/v1.0/data` und die normale Datenansicht lesbar, so wie `solution.py update` ihn zuletzt geschrieben hat.
-- Über den MCP-Server ist die Tabelle lesbar, wenn die Gruppe `mcp` das Leserecht bekommt (eigene Entscheidung).
+- **MCP:** Die Gruppe `mcp` (id 101) bekommt in `basedata.sql` das Leserecht (`mode_read`) auf `api_module_source` und `api_module_source_status`, wie heute für `api_table` und `api_mcp_tool` (entschieden am 06.12.2026). Damit ist der Stand der Module über den MCP-Server abfragbar, ändern lässt er sich darüber nicht.
 - Eine Aktion, die GitHub aus der restapi heraus abfragt, und eine eigene Oberfläche für den Store sind nicht geplant (3).
 
-## 10. Tests
+## 9. Tests
 
 Ohne Datenbank und ohne Netz (`test/test_module_store.py`):
 
@@ -298,19 +298,18 @@ Ohne Datenbank und ohne Netz (`test/test_module_store.py`):
 
 Mit Datenbank (`test/test_solution_store.py`): `Catalog` aus `tools/module_catalog.py` direkt (anlegen, lesen, speichern, vergessen), außerdem `update` und `install <id>` mit einem gefälschten Download (lokales Archiv statt GitHub) und einem kleinen Test-Modul, danach Spalten in `api_module_source` und kopierte Plugins prüfen und wieder aufräumen. Dazu `install -p` mit demselben Test-Modul aus einem Ordner: mit Katalog-Eintrag wird `LOCAL` und der Pfad gesetzt, ohne Eintrag bleibt der Katalog unverändert.
 
-## 11. Einführung in Stufen
+## 10. Einführung in Stufen
 
-0. **Voraussetzung:** `solition_id` in `solution.json` von IoTSensorNet, tuxlog und restapi.bank auf `solution_id` korrigieren Bisher liest kein Werkzeug das Feld, die Korrektur ändert also nichts am Verhalten. Erledigt am 06.12.2026 (IoTSensorNet `fb29f5e`, tuxlog `ba68ccc`, restapi.bank `b478bb5`).
-1. **Tabellen und Katalog:** `api_module_source`, `api_module_source_status`, Vorbelegung (4.3), Registrierung in `api_table`.
+0. **Voraussetzung:** `solition_id` in `solution.json` von IoTSensorNet, tuxlog und restapi.bank auf `solution_id` korrigieren. Bisher liest kein Werkzeug das Feld, die Korrektur ändert also nichts am Verhalten. Erledigt am 06.12.2026 (IoTSensorNet `fb29f5e`, tuxlog `ba68ccc`, restapi.bank `b478bb5`).
+1. **Tabellen und Katalog:** `api_module_source`, `api_module_source_status`, Vorbelegung (4.3), Registrierung in `api_table`, Leserecht für die Gruppe `mcp` (8).
 2. **`solution.py` umbauen:** Funktion `install_folder()`, Unterbefehle mit `install -p` und der Kurzform `-p` (bisheriger Aufruf bleibt), `tools/module_catalog.py`, Eintrag des lokalen Stands im Katalog (7.3), `list`, `show`.
-3. **Store in `solution.py`:** `tools/module_store.py`, Unterbefehle `update`, `install <id>`/`-s`, `upgrade`, `add`, `forget`, Tests aus 10.
+3. **Store in `solution.py`:** `tools/module_store.py`, Unterbefehle `update`, `install <id>`/`-s`, `upgrade`, `add`, `forget`, Tests aus 9.
 
 Nach Stufe 3 kann der Server ohne Git-Klone der Module auskommen. Die Klone dürfen bleiben, der Store nutzt sie nicht.
 
-## 12. Offene Fragen
+## 11. Offene Fragen
 
 1. **Branch oder Tags?** Vorschlag: `ref` darf beides sein. Mit einem Branch installiert `update` immer den neuesten Commit, mit einem Tag einen festen Stand, bis man `ref` ändert. Ob die Module Versionen als Tags bekommen, entscheidet jedes Repository selbst.
 2. **Abhängigkeiten:** z. B. `"requires": {"restapi": "<commit oder Version>"}` oder `"depends": [10000]` in `solution.json`. Dafür bräuchte die restapi selbst eine Version.
 3. **Deinstallieren:** `uninstall.sql` je Modul, Plugins und `wwwroot`-Dateien des Moduls entfernen. Dafür müsste der Store sich merken, welche Dateien ein Modul kopiert hat.
-4. **Installieren aus der UI:** nur, wenn es einen sicheren Weg für Neustart und Rückmeldung gibt. Vorerst nein (3).
-5. **Weitere Kataloge:** eine JSON-Datei in einem Repository statt einzelner Zeilen, damit andere ihre Module anbieten können.
+4. **Weitere Kataloge:** eine JSON-Datei in einem Repository statt einzelner Zeilen, damit andere ihre Module anbieten können.
