@@ -20,7 +20,7 @@ Dabei fehlt einiges:
 ## 2. Ziel
 
 - Eine Tabelle mit den Modulen und ihren GitHub-Adressen, einschließlich Unterverzeichnis.
-- Installieren und Aktualisieren mit einem Befehl, ohne Git-Klon auf dem Server.
+- Installieren und Aktualisieren mit einem Befehl, ohne Git-Klon auf dem Server, mit demselben Werkzeug wie aus dem Dateisystem (`tools/solution.py`, wie ein Paketmanager, 7).
 - Der installierte Stand jedes Moduls ist als Commit gespeichert, ein Update ist erkennbar.
 - Die Installation selbst bleibt die von `solution.py` (gleiche Schritte, gleiche Architektur-Prüfung).
 - **Installieren aus dem Dateisystem bleibt** (Anforderung vom 06.12.2026): `python solution.py -p <ordner>` funktioniert weiter wie bisher, für jedes Modul, auch für eines, das nicht im Katalog steht, z. B. während der Entwicklung (7.1).
@@ -29,7 +29,7 @@ Dabei fehlt einiges:
 
 - **Nur öffentliche Repositorys auf GitHub.** Private Repositorys gibt es vorerst nicht (entschieden am 06.12.2026). Ein Token ist deshalb nicht vorgesehen, die Downloads laufen ohne Anmeldung.
 - **Kein Deinstallieren.** Dafür bräuchte jedes Modul ein eigenes `uninstall.sql`. Eigenes Thema (12).
-- **Installieren nicht über das Web:** Die Installation führt SQL mit den Datenbank-Zugangsdaten aus `config.py` aus, kopiert Python-Code und braucht einen Neustart der Dienste. Sie läuft auf der Kommandozeile des Servers (8). Lesen (Katalog, Update-Status) geht auch über die API.
+- **Installieren nicht über das Web:** Die Installation führt SQL mit den Datenbank-Zugangsdaten aus `config.py` aus, kopiert Python-Code und braucht einen Neustart der Dienste. Sie läuft auf der Kommandozeile des Servers (7). Lesen (Katalog, Update-Status) geht auch über die API.
 - **Keine Abhängigkeiten zwischen Modulen** in der ersten Stufe (12).
 
 ## 4. Tabelle `api_module_source`
@@ -45,12 +45,12 @@ Dabei fehlt einiges:
 | `solution_id` | int, NULL | 10000 | Verweis auf `api_solution`. Wird bei der Installation aus `solution.json` gesetzt |
 | `installed_commit` | varchar(40), NULL | `e1bde1d…` | installierter Commit (voller SHA) |
 | `installed_on` | datetime, NULL | | Zeitpunkt der Installation |
-| `installed_from` | varchar(250), NULL | `github` oder `/home/dk9mbs/src/IoTSensorNet/restapi` | Quelle der letzten Installation: `github` über den Store, sonst der Ordner von `solution.py -p` (7.1) |
+| `installed_from` | varchar(250), NULL | `github` oder `/home/dk9mbs/src/IoTSensorNet/restapi` | Quelle der letzten Installation: `github` über den Store, sonst der Ordner von `solution.py -p` (7.3) |
 | `latest_commit` | varchar(40), NULL | | neuester Commit von `ref` bei der letzten Prüfung |
 | `checked_on` | datetime, NULL | | Zeitpunkt der letzten Prüfung |
 | `status_id` | varchar(20) | `INSTALLED` | Verweis auf `api_module_source_status` (4.1) |
 | `status_info` | text, NULL | | Meldung der letzten Prüfung oder Installation, z. B. ein Fehlertext |
-| `is_enabled` | smallint | -1 | Modul wird bei `list`, `check` und `update --all` berücksichtigt |
+| `is_enabled` | smallint | -1 | Modul wird bei `list`, `update` und `upgrade` ohne `<id>` berücksichtigt |
 
 ### 4.1 Status (`api_module_source_status`)
 
@@ -59,12 +59,12 @@ Dabei fehlt einiges:
 | `AVAILABLE` | im Katalog, nicht installiert |
 | `INSTALLED` | installiert, `installed_commit` ist der neueste bekannte Stand |
 | `UPDATE` | installiert, `latest_commit` ist neuer als `installed_commit` |
-| `LOCAL` | zuletzt aus dem Dateisystem installiert (`solution.py -p`), Stand auf GitHub nicht vergleichbar (7.1) |
+| `LOCAL` | zuletzt aus dem Dateisystem installiert (`solution.py -p`), Stand auf GitHub nicht vergleichbar (7.3) |
 | `ERROR` | letzte Prüfung oder Installation fehlgeschlagen, Text in `status_info` |
 
 ### 4.2 Adresse eines Moduls
 
-`repo_url`, `ref` und `sub_path` sind getrennte Spalten. Beim Anlegen über die Kommandozeile (8) darf man auch einen GitHub-Link auf das Verzeichnis angeben, der Store zerlegt ihn:
+`repo_url`, `ref` und `sub_path` sind getrennte Spalten. Beim Anlegen über die Kommandozeile (`solution.py add`, 7) darf man auch einen GitHub-Link auf das Verzeichnis angeben, der Store zerlegt ihn:
 
 ```
 https://github.com/dk9mbs/IoTSensorNet/tree/master/restapi
@@ -90,7 +90,7 @@ In `install/db/basedata.sql`, mit `INSERT IGNORE`, Status `AVAILABLE`:
 | `tuxlog` | tuxlog | `https://github.com/dk9mbs/tuxlog` | `master` | `restapi` |
 | `bank` | Kassenbuch | `https://github.com/dk9mbs/restapi.bank` | `main` | |
 
-Auf einer Instanz, auf der ein Modul schon von Hand installiert ist, setzt der erste `check` bzw. `install` den richtigen Status (8.2).
+Auf einer Instanz, auf der ein Modul schon von Hand installiert ist, setzt das erste `install` den richtigen Stand (7.2).
 
 ## 5. Herunterladen
 
@@ -114,31 +114,72 @@ Bevor installiert wird, prüft der Store den ausgepackten Ordner:
 - Ist `solution_id` in `api_module_source` schon gesetzt und weicht ab, bricht der Store ab. So überschreibt kein Repository aus Versehen die Daten einer anderen Lösung.
 - Die Architektur-Prüfung aus `solution.py` läuft wie bisher und meldet Warnungen (siehe [architecture-test.md](architecture-test.md), 7.5).
 
-## 7. Installation: `solution.py` als Funktion
+## 7. Ein Werkzeug: `tools/solution.py` als Paketmanager
 
-`tools/solution.py` ist heute ein Skript, dessen Schritte beim Laden laufen. Es wird umgebaut:
+Es gibt **ein** Skript für beide Quellen, wie ein Paketmanager unter Linux (`apt`, `dnf`): `tools/solution.py` installiert Module aus dem Dateisystem und aus dem Store, pflegt den Katalog und zeigt den Stand (Anforderung vom 06.12.2026). Ein eigenes `store.py` gibt es nicht.
 
-```python
-# tools/solution.py
-def install(path, restapi_root, log=print):
-    """Installiert den Modulordner path (mit solution.json). Gibt die Architektur-Warnungen zurück."""
-    ...
+```bash
+cd /usr/local/restapi
+. ./init.sh
 
-if __name__ == '__main__':
-    # bisheriger Aufruf: python solution.py -p <ordner>
-    ...
+# Katalog
+python tools/solution.py list                    # alle Module: id, Name, Status, installiert, neuester Stand, Quelle
+python tools/solution.py show <id>               # Details eines Moduls (Adresse, Commits, status_info)
+python tools/solution.py update                  # neueste Stände von GitHub abfragen (wie apt update), installiert nichts
+
+# Installieren
+python tools/solution.py install <id> [<id> ...] # aus dem Store, neuester Commit von ref (wie apt install)
+python tools/solution.py install <id> --commit <sha>
+python tools/solution.py upgrade [<id> ...]      # installierte Module mit Status UPDATE neu installieren (wie apt upgrade)
+python tools/solution.py install -p <ordner>     # aus dem Dateisystem (wie dpkg -i)
+
+# Katalog pflegen
+python tools/solution.py add <github-link> [--id <id>] [--ref <ref>] [--sub-path <pfad>]
+python tools/solution.py forget <id>             # Eintrag aus dem Katalog entfernen, das Modul bleibt installiert
 ```
 
-- `install()` macht dieselben fünf Schritte wie heute: `install.sql`, `api_proc_prepare_api_tables()`, Architektur-Prüfung, Plugins kopieren, `wwwroot` kopieren.
-- Das Verzeichnis der restapi wird übergeben, nicht mehr aus dem aktuellen Verzeichnis abgeleitet. `solution.py` muss dann nicht mehr aus `tools/` aufgerufen werden, der bisherige Aufruf funktioniert weiter.
-- Fehler werden als Exception gemeldet statt mit `sys.exit()`, damit der Store den Status `ERROR` setzen kann.
-- `install()` prüft `solution.json` wie in 6, für beide Wege gleich.
+**Kurzformen** für die beiden häufigsten Fälle:
 
-### 7.1 Installieren aus dem Dateisystem
+| Kurzform | entspricht |
+|---|---|
+| `solution.py -p <ordner>` | `solution.py install -p <ordner>`, der bisherige Aufruf, unverändert |
+| `solution.py -s <id>` | `solution.py install <id>` (aus dem Store) |
 
-`python solution.py -p <ordner>` bleibt der Weg für Module, die schon auf dem Server liegen: ein eigener Git-Klon, ein Modul in Entwicklung oder eines, das nicht auf GitHub liegt. Es braucht keinen Katalog-Eintrag und kein Netz.
+**Gemeinsame Optionen:** `--root <restapi>` (Standard: das Verzeichnis über `tools/`, `solution.py` muss nicht mehr aus `tools/` aufgerufen werden), `--yes` (keine Rückfrage), `--dry-run` (nur anzeigen, was passieren würde: Modul, Commit, Quelle, Warnungen der Architektur-Prüfung).
 
-Damit der Katalog trotzdem stimmt, trägt `solution.py -p` nach einer erfolgreichen Installation den Stand ein, **wenn** es in `api_module_source` einen Eintrag mit derselben `solution_id` gibt:
+**Rückfrage:** `install`, `upgrade` und `install -p` zeigen vor dem Installieren Modul, Quelle und Commit und fragen nach, wie `apt`. `--yes` überspringt das, z. B. in Skripten.
+
+**Danach** wie bisher: wenn sich Tabellen oder Felder geändert haben `tools/metadata.py`, dann `services.sh restart`. `solution.py` gibt diese Schritte am Ende als Hinweis aus, führt sie aber nicht selbst aus.
+
+**Rückgabewert:** `0` OK, `1` Fehler beim Installieren oder Abfragen, `2` falscher Aufruf. Warnungen der Architektur-Prüfung ändern den Rückgabewert nicht.
+
+`remove` (Modul deinstallieren) gibt es erst mit offener Frage 12.3. Bis dahin heißt das Entfernen aus dem Katalog bewusst `forget`, damit es nicht mit einer Deinstallation verwechselt wird.
+
+### 7.1 Aufbau
+
+- `tools/solution.py`: Kommandozeile und die Funktion `install_folder(path, root, source)`, die die fünf Schritte von heute macht: `install.sql`, `api_proc_prepare_api_tables()`, Architektur-Prüfung, Plugins kopieren, `wwwroot` kopieren. Beide Quellen laufen über diese eine Funktion. Fehler meldet sie als Exception statt mit `sys.exit()`, damit der Katalog den Status `ERROR` bekommen kann.
+- `tools/module_store.py`: Adresse zerlegen (4.2), Commit abfragen und Archiv laden (5), auspacken, `solution.json` prüfen (6), Status bestimmen (7.4). Ohne Datenbank, nur Standardbibliothek, damit es ohne Datenbank und ohne Netz getestet werden kann.
+- **Datenzugriff:** `solution.py` ist ein Werkzeug in `tools/` und darf wie `metadata.py` `core` und `services` nutzen (siehe [architecture-test.md](architecture-test.md), 8.4). `api_module_source` liest und schreibt es mit FetchXML über `DatabaseServices.exec` mit einem System-Login, nicht mit eigenem SQL. `install.sql` läuft wie heute mit dem `mysql`-Client.
+
+### 7.2 `install <id>`: aus dem Store
+
+1. Eintrag aus `api_module_source` lesen.
+2. Commit bestimmen (5, Schritt 1), mit `--commit` einen bestimmten.
+3. Archiv laden und `sub_path` in einen temporären Ordner auspacken (5).
+4. Modulordner prüfen (6).
+5. `install_folder(ordner, root, source='github')`.
+6. `solution_id`, `installed_commit`, `installed_on`, `latest_commit`, `installed_from=github`, `status_id=INSTALLED`, Warnungen in `status_info` speichern.
+7. Temporären Ordner löschen.
+
+Bei einem Fehler in Schritt 2 bis 5: `status_id=ERROR`, Text in `status_info`, `installed_commit` bleibt unverändert, Rückgabewert 1.
+
+Ein Modul, das vor dem Store von Hand installiert wurde, hat keinen `installed_commit` und erscheint als `AVAILABLE`. `install <id>` setzt den Stand, ohne dass dafür etwas Besonderes nötig ist: Die `install.sql` der Module sind wiederholbar (`CREATE TABLE IF NOT EXISTS`, `INSERT IGNORE`, siehe [solutions.md](solutions.md)).
+
+### 7.3 `install -p <ordner>`: aus dem Dateisystem
+
+Der Weg für Module, die schon auf dem Server liegen: ein eigener Git-Klon, ein Modul in Entwicklung oder eines, das nicht auf GitHub liegt. Es braucht keinen Katalog-Eintrag und kein Netz. Die Prüfung von `solution.json` (6) gilt genauso.
+
+Nach einer erfolgreichen Installation trägt `solution.py` den Stand im Katalog ein, **wenn** es dort einen Eintrag mit derselben `solution_id` gibt:
 
 | Spalte | Wert |
 |---|---|
@@ -148,62 +189,29 @@ Damit der Katalog trotzdem stimmt, trägt `solution.py -p` nach einer erfolgreic
 | `status_id` | `LOCAL` |
 | `status_info` | Hinweis, z. B. „lokal installiert, Branch features/x, Änderungen nicht committet“ |
 
-Ohne Katalog-Eintrag wird nichts eingetragen, `solution.py` gibt nur einen Hinweis aus. Ein Modul nimmt man mit `store.py add` in den Katalog auf.
+Ohne Katalog-Eintrag wird nichts eingetragen, `solution.py` gibt nur einen Hinweis aus. Aufnehmen kann man das Modul mit `add`.
 
 Ein Modul mit Status `LOCAL`:
 
-- `check` vergleicht `installed_commit` mit dem Stand auf GitHub, wenn ein Commit bekannt ist und auf GitHub vorkommt, und setzt dann `INSTALLED` oder `UPDATE`. Sonst bleibt `LOCAL`.
-- `update --all` lässt es aus, damit ein Stand aus der Entwicklung nicht ungefragt überschrieben wird. Ein ausdrückliches `store.py install <id>` installiert wieder von GitHub und setzt `installed_from=github`.
+- `update` vergleicht `installed_commit` mit dem Stand auf GitHub, wenn ein Commit bekannt ist, und setzt dann `INSTALLED` oder `UPDATE`. Sonst bleibt `LOCAL`.
+- `upgrade` ohne `<id>` lässt es aus, damit ein Stand aus der Entwicklung nicht ungefragt überschrieben wird. Ein ausdrückliches `install <id>` installiert wieder von GitHub und setzt `installed_from=github`.
 
-## 8. Kommandozeile `tools/store.py`
-
-```bash
-cd /usr/local/restapi
-. ./init.sh
-python tools/store.py list                       # Katalog: id, Name, Status, installiert, neuester Stand
-python tools/store.py check [id ...]             # neuesten Commit abfragen, Status setzen
-python tools/store.py install <id> [--commit <sha>]
-python tools/store.py update <id> | --all        # installierte Module mit Status UPDATE
-python tools/store.py add <github-link> [--id <id>] [--ref <ref>] [--sub-path <pfad>]
-python tools/store.py remove <id>                # nur den Katalog-Eintrag, nicht das Modul
-```
-
-Danach wie bisher, wenn sich Tabellen oder Felder geändert haben `tools/metadata.py`, und `services.sh restart`. `store.py` gibt diese Schritte am Ende als Hinweis aus, führt sie aber nicht selbst aus.
-
-### 8.1 Ablauf von `install`
-
-1. Eintrag aus `api_module_source` lesen.
-2. Commit bestimmen (5.1), mit `--commit` einen bestimmten.
-3. Archiv laden und `sub_path` auspacken (5.2, 5.3).
-4. Modulordner prüfen (6).
-5. `solution.install(ordner, restapi_root)` (7).
-6. `solution_id`, `installed_commit`, `installed_on`, `latest_commit`, `status_id=INSTALLED`, Warnungen in `status_info` speichern.
-7. Temporären Ordner löschen.
-
-Bei einem Fehler in Schritt 2 bis 5: `status_id=ERROR`, Text in `status_info`, `installed_commit` bleibt unverändert, Rückgabewert ungleich 0.
-
-### 8.2 Ablauf von `check`
+### 7.4 `update`: Stand abfragen
 
 Für jedes aktive Modul den Commit von `ref` abfragen und `latest_commit`, `checked_on` setzen. Der Status ergibt sich so:
 
 | installed_commit | Status |
 |---|---|
-| leer | `AVAILABLE` |
+| leer | `AVAILABLE`, bei `installed_from` ungleich `github` `LOCAL` |
 | gleich `latest_commit` | `INSTALLED` |
 | ungleich `latest_commit` | `UPDATE` |
 
-Ausnahme: Ein Modul mit Status `LOCAL` behält ihn, solange sein Commit auf GitHub nicht bekannt ist (7.1).
-
-Ein Modul, das vor dem Store von Hand installiert wurde, hat keinen `installed_commit` und erscheint als `AVAILABLE`. Ein `install` setzt den Stand, ohne dass dafür etwas Besonderes nötig ist: Die `install.sql` der Module sind wiederholbar (`CREATE TABLE IF NOT EXISTS`, `INSERT IGNORE`, siehe [solutions.md](solutions.md)).
-
-### 8.3 Datenzugriff in `store.py`
-
-`store.py` ist ein Werkzeug in `tools/` und darf wie `metadata.py` `core` und `services` nutzen (siehe [architecture-test.md](architecture-test.md), 8.4). Die Tabelle liest und schreibt es mit FetchXML über `DatabaseServices.exec`, mit einem System-Login, nicht mit eigenem SQL. Die Logik für Adresse, Download und Auspacken liegt in einem Modul ohne Datenbankzugriff (`tools/module_store.py`), damit sie ohne Datenbank getestet werden kann.
+Am Ende gibt `update` aus, wie viele Module ein Update haben, und den Befehl dafür (`solution.py upgrade`).
 
 ## 9. Lesen über die API
 
 - `api_module_source` wird in `api_table` registriert, mit Ansicht für die UI. Rechte nur für Admins (`api_group_permission`).
-- Aktion `api_store_check` (Plugin der neuen Form): wie `store.py check`, für einen Admin aus der UI oder als Zeitplan (Timer), damit die Liste „Update verfügbar“ aktuell bleibt. Sie fragt nur GitHub ab und schreibt die Spalten aus 8.2, sie installiert nichts.
+- Aktion `api_store_check` (Plugin der neuen Form): wie `solution.py update`, für einen Admin aus der UI oder als Zeitplan (Timer), damit die Liste „Update verfügbar“ aktuell bleibt. Sie fragt nur GitHub ab und schreibt die Spalten aus 7.4, sie installiert nichts.
 - Über den MCP-Server ist die Tabelle lesbar, wenn die Gruppe `mcp` das Leserecht bekommt (eigene Entscheidung).
 
 Für die Aktion braucht die Fassade einen Weg zu GitHub. Vorschlag: Die Funktionen aus `tools/module_store.py` werden für `api_store_check` zu einem Hilfsmodul unter `plugins/` (nur Standardbibliothek, `urllib.request`), dann ist keine Erweiterung der Fassade nötig.
@@ -215,16 +223,17 @@ Ohne Datenbank und ohne Netz (`test/test_module_store.py`):
 - Zerlegen von GitHub-Links (4.2): mit und ohne `tree/<ref>/<pfad>`, mit `.git`, ungültige Hosts und Pfade mit `..` werden abgelehnt.
 - Auspacken eines selbst gebauten Archivs: nur `sub_path`, Wurzelverzeichnis, Einträge mit `..`, absolutem Pfad und Links werden übersprungen.
 - Lesen von `solution.json`: mit `solution_id`, Ablehnung von `solition_id` mit Hinweis, fehlende Datei, ungültiges JSON, ID keine Zahl.
-- Status aus `installed_commit`, `latest_commit` und `LOCAL` (8.2, 7.1).
+- Status aus `installed_commit`, `latest_commit` und `LOCAL` (7.4, 7.3).
+- Kommandozeile: Zerlegen der Aufrufe, Kurzformen `-p` und `-s`, falscher Aufruf mit Rückgabewert 2.
 
-Mit Datenbank (`test/test_store.py`): `check` und `install` mit einem gefälschten Download (lokales Archiv statt GitHub) und einem kleinen Test-Modul, danach Spalten in `api_module_source` und kopierte Plugins prüfen und wieder aufräumen. Dazu `solution.py -p` mit demselben Test-Modul aus einem Ordner: mit Katalog-Eintrag wird `LOCAL` und der Pfad gesetzt, ohne Eintrag bleibt der Katalog unverändert.
+Mit Datenbank (`test/test_solution_store.py`): `update` und `install <id>` mit einem gefälschten Download (lokales Archiv statt GitHub) und einem kleinen Test-Modul, danach Spalten in `api_module_source` und kopierte Plugins prüfen und wieder aufräumen. Dazu `install -p` mit demselben Test-Modul aus einem Ordner: mit Katalog-Eintrag wird `LOCAL` und der Pfad gesetzt, ohne Eintrag bleibt der Katalog unverändert.
 
 ## 11. Einführung in Stufen
 
 0. **Voraussetzung:** `solition_id` in `solution.json` von IoTSensorNet, tuxlog und restapi.bank auf `solution_id` korrigieren (Branches `fix/solution-id` vom 06.12.2026). Bisher liest kein Werkzeug das Feld, die Korrektur ändert also nichts am Verhalten.
 1. **Tabellen und Katalog:** `api_module_source`, `api_module_source_status`, Vorbelegung (4.3), Registrierung in `api_table`.
-2. **`solution.py` als Funktion** (7), bisheriger Aufruf bleibt, Eintrag des lokalen Stands im Katalog (7.1).
-3. **`tools/module_store.py` und `tools/store.py`** mit `list`, `check`, `install`, `update`, `add`, `remove`, Tests aus 10.
+2. **`solution.py` umbauen:** Funktion `install_folder()`, Unterbefehle mit `install -p` und der Kurzform `-p` (bisheriger Aufruf bleibt), Eintrag des lokalen Stands im Katalog (7.3), `list`, `show`.
+3. **Store in `solution.py`:** `tools/module_store.py`, Unterbefehle `update`, `install <id>`/`-s`, `upgrade`, `add`, `forget`, Tests aus 10.
 4. **Aktion `api_store_check`** und Ansicht in der UI (9).
 
 Nach Stufe 3 kann der Server ohne Git-Klone der Module auskommen. Die Klone dürfen bleiben, der Store nutzt sie nicht.
