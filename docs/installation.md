@@ -235,12 +235,12 @@ Repository......: https://github.com/dk9mbs/IoTSensorNet
 Ref.............: master
 Sub path........: restapi
 Latest commit...: fb29f5e19cdc97a510ee511a169c426405205e13
-Checked on......: 2026-12-06 18:30:12
+Checked on......: 2026-12-06T18:30:12
 Status..........: INSTALLED
 Enabled.........: yes
 Catalog row of..: solution 1
 Installed commit: fb29f5e19cdc97a510ee511a169c426405205e13
-Installed on....: 2026-12-06 18:30:15
+Installed on....: 2026-12-06T18:30:15
 Installed from..: github
 ```
 
