@@ -175,7 +175,7 @@ python tools/solution.py add <github-link> [--ref <ref>] [--sub-path <pfad>]
 
 **Gemeinsame Optionen:** `--root <restapi>` (Standard: das Verzeichnis über `tools/`, `solution.py` muss nicht mehr aus `tools/` aufgerufen werden), `--yes` (keine Rückfrage), `--dry-run` (nur anzeigen, was passieren würde: Modul, Commit, Quelle, Warnungen der Architektur-Prüfung).
 
-**Rückfrage:** `install`, `upgrade` und `install -p` zeigen vor dem Installieren Modul, Quelle und Commit und fragen nach, wie `apt`. `--yes` überspringt das, z. B. in Skripten.
+**Rückfrage:** `install <modul>` und `upgrade` zeigen vor dem Installieren Modul, Quelle und Commit und fragen nach, wie `apt`. `--yes` überspringt das, z. B. in Skripten. `install -p` (und die Kurzform `-p`) installiert ohne Rückfrage, wie der Aufruf vor dem Store (entschieden am 06.12.2026).
 
 **Danach** wie bisher: wenn sich Tabellen oder Felder geändert haben `tools/metadata.py`, dann `services.sh restart`. `solution.py` gibt diese Schritte am Ende als Hinweis aus, führt sie aber nicht selbst aus.
 

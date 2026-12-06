@@ -549,10 +549,7 @@ def install_path(args):
         print("dry run: nothing installed")
         return RC_OK
 
-    if not confirm(args, f"Install {name} from {folder}?"):
-        print("aborted")
-        return RC_ERROR
-
+    # no question: install -p works like the call before the module store (decided on 06.12.2026)
     try:
         install_folder(folder, args.root, verbose=args.loglevel!=None)
     except InstallError as err:

@@ -295,7 +295,7 @@ python tools/solution.py -p /home/dk9mbs/src/IoTSensorNet/restapi
 python tools/solution.py install -p /home/dk9mbs/src/IoTSensorNet/restapi
 ```
 
-Die Installation läuft wie in 5.2 ab Schritt 4, mit derselben Prüfung von `solution.json`, derselben Architektur-Prüfung und derselben Rückfrage. Danach trägt `solution.py` in `api_solution` ein:
+Die Installation läuft wie in 5.2 ab Schritt 4, mit derselben Prüfung von `solution.json` und derselben Architektur-Prüfung, aber ohne Rückfrage (wie der Aufruf vor dem Modul-Store). Wer vorher sehen will, was passiert, nimmt `--dry-run`. Danach trägt `solution.py` in `api_solution` ein:
 
 | Spalte | Wert |
 |---|---|
@@ -305,7 +305,7 @@ Die Installation läuft wie in 5.2 ab Schritt 4, mit derselben Prüfung von `sol
 
 Steht das Modul im Katalog, bekommt es dort den Status `LOCAL` mit einem Hinweis in `status_info`, z. B. „lokal installiert, Branch features/x, Änderungen nicht committet“. Ein späteres `update` vergleicht einen bekannten Commit mit GitHub und setzt dann `INSTALLED` oder `UPDATE`. Ohne bekannten Commit bleibt `LOCAL`. Zurück auf den Stand von GitHub geht es mit `install <modul>`.
 
-**Achtung:** Seit dem Modul-Store fragt auch `-p` vor dem Installieren nach. In Skripten, die den alten Aufruf verwenden, muss `--yes` dazu.
+Skripte mit dem bisherigen Aufruf `solution.py -p <ordner>` laufen unverändert weiter.
 
 ### 5.6 Umstieg von Git-Klonen auf den Store
 
@@ -327,7 +327,7 @@ Prüfe vor dem Umstieg, ob `ref` im Katalog der Branch ist, den der Server bishe
 
 | Option | Wirkung |
 |---|---|
-| `--yes`, `-y` | keine Rückfrage |
+| `--yes`, `-y` | keine Rückfrage bei `install <modul>`, `upgrade` und `add` (`-p` fragt nie) |
 | `--dry-run` | nur laden, prüfen und anzeigen |
 | `--root <pfad>` | andere restapi (Standard: das Verzeichnis über `tools/`) |
 | `-l <wert>` | ausführliche Ausgabe des `mysql`-Clients (`-vv`) |

@@ -36,7 +36,7 @@ python tools/solution.py add <github-link> [--ref <ref>] [--sub-path <pfad>]   #
 
 `<modul>` ist der Name (`tuxlog`, Groß- und Kleinschreibung egal) oder die ID (`10001`) aus `api_solution_store`.
 
-Gemeinsame Optionen: `--root <restapi>` (Standard: das Verzeichnis über `tools/`; das Skript muss nicht mehr aus `tools/` aufgerufen werden), `--yes`/`-y` (keine Rückfrage), `--dry-run` (nur prüfen und anzeigen, nichts installieren), `-l` (ausführliche Ausgabe des `mysql`-Clients). Vor dem Installieren zeigt `solution.py` Modul, Quelle und Commit und fragt nach. In Skripten deshalb `--yes` angeben. Rückgabewert: `0` OK, `1` Fehler, `2` falscher Aufruf.
+Gemeinsame Optionen: `--root <restapi>` (Standard: das Verzeichnis über `tools/`; das Skript muss nicht mehr aus `tools/` aufgerufen werden), `--yes`/`-y` (keine Rückfrage), `--dry-run` (nur prüfen und anzeigen, nichts installieren), `-l` (ausführliche Ausgabe des `mysql`-Clients). Vor dem Installieren aus dem Store (`install <modul>`, `upgrade`) zeigt `solution.py` Modul, Quelle und Commit und fragt nach, in Skripten deshalb `--yes` angeben. `-p <ordner>` installiert ohne Rückfrage wie bisher. Rückgabewert: `0` OK, `1` Fehler, `2` falscher Aufruf.
 
 Eine Installation macht Folgendes, egal ob aus dem Ordner oder aus dem Store:
 
