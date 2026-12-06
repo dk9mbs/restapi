@@ -166,7 +166,7 @@ tools/solution.py          Kommandozeile: Argumente, Rückfragen, Ausgabe, Rück
    ├── Befehle             cmd_list / cmd_show / cmd_update / cmd_install / cmd_upgrade / cmd_add / cmd_forget
    │      │
    │      ├── tools/module_store.py   GitHub und Dateien, ohne Datenbank (7.1.1)
-   │      ├── Katalog                 api_module_source lesen und schreiben (7.1.2)
+   │      ├── tools/module_catalog.py api_module_source lesen und schreiben (7.1.2)
    │      └── install_folder()        die eigentliche Installation (7.1.3)
 ```
 
@@ -185,14 +185,14 @@ Reine Funktionen, nur Standardbibliothek, ohne `config.py` und ohne `core`:
 
 Netzwerkzugriff gibt es nur in `resolve_commit` und `download`. Beide bekommen die Funktion zum Laden als Parameter `fetch` (Standard: `urllib.request`), die Tests geben stattdessen ein lokales Archiv. So laufen die Tests aus 10 ohne Netz und ohne Datenbank.
 
-#### 7.1.2 Katalog
+#### 7.1.2 `tools/module_catalog.py`: Katalog
 
-Eine kleine Klasse `Catalog(context)` mit `get(id)`, `by_solution_id(solution_id)`, `all()`, `save(id, **spalten)`, `add(...)` und `forget(id)`.
+Ein eigenes Modul (Entscheidung vom 06.12.2026) mit einer kleinen Klasse `Catalog(context)` mit `get(id)`, `by_solution_id(solution_id)`, `all()`, `save(id, **spalten)`, `add(...)` und `forget(id)`.
 
 - **Datenzugriff** mit FetchXML über `FetchXmlParser` und `DatabaseServices.exec`, wie in `tools/metadata.py`. `solution.py` ist ein Werkzeug in `tools/` und darf `core` und `services` nutzen (siehe [architecture-test.md](architecture-test.md), 8.4). Kein eigenes SQL.
 - **Context** aus einem System-Login (`AppInfo.init`, `AppInfo.system_credentials()`). Er wird nach jedem Befehl committet und abgemeldet.
 - **Erst nach `install.sql` öffnen:** Bei einer neuen Instanz legt erst die Installation der restapi die Tabelle an. Gibt es `api_module_source` nicht, läuft `install -p` trotzdem, nur ohne Eintrag im Katalog, mit einem Hinweis.
-- Ob die Klasse in `solution.py` bleibt oder ein eigenes Modul `tools/module_catalog.py` wird, ist offen (12.6).
+- **Eigenes Modul**, damit `solution.py` nur noch die Kommandozeile enthält und die Tests mit Datenbank den Katalog direkt nutzen können, ohne die Kommandozeile zu laden. `module_store.py` kennt den Katalog nicht, die Verbindung stellen die Befehle in `solution.py` her.
 
 #### 7.1.3 `install_folder(path, root, warn)`
 
@@ -296,13 +296,13 @@ Ohne Datenbank und ohne Netz (`test/test_module_store.py`):
 - Status aus `installed_commit`, `latest_commit` und `LOCAL` (7.4, 7.3).
 - Kommandozeile: Zerlegen der Aufrufe, Kurzformen `-p` und `-s`, falscher Aufruf mit Rückgabewert 2.
 
-Mit Datenbank (`test/test_solution_store.py`): `update` und `install <id>` mit einem gefälschten Download (lokales Archiv statt GitHub) und einem kleinen Test-Modul, danach Spalten in `api_module_source` und kopierte Plugins prüfen und wieder aufräumen. Dazu `install -p` mit demselben Test-Modul aus einem Ordner: mit Katalog-Eintrag wird `LOCAL` und der Pfad gesetzt, ohne Eintrag bleibt der Katalog unverändert.
+Mit Datenbank (`test/test_solution_store.py`): `Catalog` aus `tools/module_catalog.py` direkt (anlegen, lesen, speichern, vergessen), außerdem `update` und `install <id>` mit einem gefälschten Download (lokales Archiv statt GitHub) und einem kleinen Test-Modul, danach Spalten in `api_module_source` und kopierte Plugins prüfen und wieder aufräumen. Dazu `install -p` mit demselben Test-Modul aus einem Ordner: mit Katalog-Eintrag wird `LOCAL` und der Pfad gesetzt, ohne Eintrag bleibt der Katalog unverändert.
 
 ## 11. Einführung in Stufen
 
 0. **Voraussetzung:** `solition_id` in `solution.json` von IoTSensorNet, tuxlog und restapi.bank auf `solution_id` korrigieren Bisher liest kein Werkzeug das Feld, die Korrektur ändert also nichts am Verhalten. Erledigt am 06.12.2026 (IoTSensorNet `fb29f5e`, tuxlog `ba68ccc`, restapi.bank `b478bb5`).
 1. **Tabellen und Katalog:** `api_module_source`, `api_module_source_status`, Vorbelegung (4.3), Registrierung in `api_table`.
-2. **`solution.py` umbauen:** Funktion `install_folder()`, Unterbefehle mit `install -p` und der Kurzform `-p` (bisheriger Aufruf bleibt), Eintrag des lokalen Stands im Katalog (7.3), `list`, `show`.
+2. **`solution.py` umbauen:** Funktion `install_folder()`, Unterbefehle mit `install -p` und der Kurzform `-p` (bisheriger Aufruf bleibt), `tools/module_catalog.py`, Eintrag des lokalen Stands im Katalog (7.3), `list`, `show`.
 3. **Store in `solution.py`:** `tools/module_store.py`, Unterbefehle `update`, `install <id>`/`-s`, `upgrade`, `add`, `forget`, Tests aus 10.
 
 Nach Stufe 3 kann der Server ohne Git-Klone der Module auskommen. Die Klone dürfen bleiben, der Store nutzt sie nicht.
@@ -314,4 +314,3 @@ Nach Stufe 3 kann der Server ohne Git-Klone der Module auskommen. Die Klone dür
 3. **Deinstallieren:** `uninstall.sql` je Modul, Plugins und `wwwroot`-Dateien des Moduls entfernen. Dafür müsste der Store sich merken, welche Dateien ein Modul kopiert hat.
 4. **Installieren aus der UI:** nur, wenn es einen sicheren Weg für Neustart und Rückmeldung gibt. Vorerst nein (3).
 5. **Weitere Kataloge:** eine JSON-Datei in einem Repository statt einzelner Zeilen, damit andere ihre Module anbieten können.
-6. **Katalog als eigenes Modul?** `Catalog` in `solution.py` lassen oder nach `tools/module_catalog.py` auslagern (7.1.2). Ein eigenes Modul wäre für die Tests mit Datenbank etwas sauberer.
