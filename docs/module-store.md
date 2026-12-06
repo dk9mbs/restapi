@@ -1,6 +1,6 @@
 # Spezifikation: Modul-Store
 
-Stand: 06.12.2026 · Status: Vorschlag, nicht umgesetzt · Repository: restapi (Core)
+Stand: 06.12.2026 · Status: umgesetzt (Stufen 0 bis 3) · Repository: restapi (Core)
 
 ## 1. Problem
 
@@ -333,6 +333,15 @@ Mit Datenbank (`test/test_solution_store.py`): `Catalog` aus `tools/module_catal
 1. **Tabellen und Katalog:** `api_solution_store`, `api_solution_store_status`, drei neue Spalten in `api_solution`, Vorbelegung (4.5), Registrierung in `api_table`/`api_table_field`, Leserecht für die Gruppe `mcp` (8).
 2. **`solution.py` umbauen:** Funktion `install_folder()`, Unterbefehle mit `install -p` und der Kurzform `-p` (bisheriger Aufruf bleibt), `tools/module_catalog.py`, Eintrag des lokalen Stands im Katalog (7.3), `list`, `show`.
 3. **Store in `solution.py`:** `tools/module_store.py`, Unterbefehle `update`, `install <modul>`/`-s`, `upgrade`, `add`, Tests aus 9.
+
+Stufen 1 bis 3 sind umgesetzt (06.12.2026). Abweichungen und Ergänzungen gegenüber dem Text oben:
+
+- `api_solution_store.sub_path` darf `NULL` sein und steht dann wie `''` für das Wurzelverzeichnis. FetchXML speichert einen leeren Wert als `NULL`.
+- `module_store.status_for()` hat einen vierten Parameter `installed` (gibt es eine Zeile in `api_solution`?). Ohne bekannten `latest_commit` gilt `INSTALLED` bei `installed_from=github`, sonst `LOCAL`.
+- `module_store.default_branch()` fragt den Standard-Branch für `add` ohne `ref` ab (eine weitere Anfrage an die GitHub-API).
+- `update <modul> ...` fragt nur die genannten Module ab, auch wenn `is_enabled=0`. `list` zeigt die Kern-Lösungen 1 bis 3 nicht.
+- `local_commit()` wertet `git status --porcelain` nur für den Modulordner aus. Änderungen an anderer Stelle im Repository (z. B. Firmware) machen den Stand nicht ungültig.
+- Die Felder der drei Tabellen legt `basedata.sql` mit Beschriftung an (`api_table` 56 `api_solution_store`, 57 `api_solution_store_status`), damit sie vor dem nächsten `tools/metadata.py` lesbar sind.
 
 Nach Stufe 3 kann der Server ohne Git-Klone der Module auskommen. Die Klone dürfen bleiben, der Store nutzt sie nicht.
 
