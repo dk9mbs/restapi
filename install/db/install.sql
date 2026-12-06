@@ -177,6 +177,11 @@ CREATE TABLE IF NOT EXISTS api_solution(
     UNIQUE KEY(name)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8;
 
+/* installed state of a solution (module store, docs/module-store.md 4.2) */
+ALTER TABLE api_solution ADD COLUMN IF NOT EXISTS installed_commit varchar(40) NULL COMMENT 'installed commit (full SHA), empty if unknown';
+ALTER TABLE api_solution ADD COLUMN IF NOT EXISTS installed_on datetime NULL COMMENT 'time of the last installation';
+ALTER TABLE api_solution ADD COLUMN IF NOT EXISTS installed_from varchar(250) NULL COMMENT 'github or the folder of solution.py -p';
+
 
 /* controls */
 CREATE TABLE IF NOT EXISTS api_table_field_control(
@@ -1168,5 +1173,32 @@ CREATE TABLE IF NOT EXISTS api_mcp_tool (
     UNIQUE KEY(name)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8;
 /* End MCP Server */
+
+/* Module store (docs/module-store.md) */
+CREATE TABLE IF NOT EXISTS api_solution_store_status (
+    id varchar(20) NOT NULL,
+    name varchar(100) NOT NULL,
+    PRIMARY KEY(id)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8;
+
+CREATE TABLE IF NOT EXISTS api_solution_store (
+    id int NOT NULL COMMENT 'solution_id of the module from solution.json, no reference to api_solution',
+    name varchar(50) NOT NULL COMMENT 'name of the module',
+    description text NULL,
+    repo_url varchar(250) NOT NULL COMMENT 'repository on GitHub',
+    ref varchar(100) NOT NULL COMMENT 'branch or tag',
+    sub_path varchar(250) NULL COMMENT 'folder of the module, empty for the root folder',
+    latest_commit varchar(40) NULL COMMENT 'latest commit of ref at the last check',
+    checked_on datetime NULL COMMENT 'time of the last check',
+    status_id varchar(20) NOT NULL DEFAULT 'AVAILABLE',
+    status_info text NULL COMMENT 'message of the last check or installation',
+    is_enabled smallint NOT NULL DEFAULT '-1' COMMENT '-1: followed by update/upgrade 0: not followed',
+    solution_id int NOT NULL DEFAULT '1',
+    FOREIGN KEY(solution_id) REFERENCES api_solution(id),
+    FOREIGN KEY(status_id) REFERENCES api_solution_store_status(id),
+    PRIMARY KEY(id),
+    UNIQUE KEY(name)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8;
+/* End module store */
 
 call api_proc_prepare_api_tables();
