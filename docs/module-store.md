@@ -60,7 +60,7 @@ Beide verbindet die Solution-ID aus `solution.json`: `api_solution_store.id` = `
 | `status_id` | varchar(20) | `INSTALLED` | Verweis auf `api_solution_store_status` (4.3) |
 | `status_info` | text, NULL | | Meldung der letzten Prüfung oder Installation, z. B. ein Fehlertext |
 | `is_enabled` | smallint | -1 | Modul wird bei `update` und `upgrade` ohne Angabe berücksichtigt. `0` heißt: nicht mehr von GitHub verfolgen |
-| `solution_id` | int, Standard `1`, FK auf `api_solution(id)` | 1 | Lösung, aus der die Zeile kommt: `1` (restapi) für die Vorbelegung, `2` (customizing) für Zeilen von `add` |
+| `solution_id` | int, Standard `1`, FK auf `api_solution(id)` | 1 | Lösung, aus der die Zeile kommt: `1` (restapi) für die Vorbelegung, `2` (customizing) für Zeilen von `add`. Beide Zeilen legt `basedata.sql` auf jeder Instanz an, der Fremdschlüssel findet sein Ziel also immer |
 
 Eine Zeile im Katalog kann man über die normale Datenansicht löschen, nichts verweist auf sie. Ein installiertes Modul bleibt dabei installiert.
 
