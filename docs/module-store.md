@@ -23,7 +23,7 @@ Dabei fehlt einiges:
 - Installieren und Aktualisieren mit einem Befehl, ohne Git-Klon auf dem Server, mit demselben Werkzeug wie aus dem Dateisystem (`tools/solution.py`, wie ein Paketmanager, 7).
 - Der installierte Stand jedes Moduls ist als Commit gespeichert, ein Update ist erkennbar.
 - Die Installation selbst bleibt die von `solution.py` (gleiche Schritte, gleiche Architektur-Prüfung).
-- **Installieren aus dem Dateisystem bleibt** (Anforderung vom 06.12.2026): `python solution.py -p <ordner>` funktioniert weiter wie bisher, für jedes Modul, auch für eines, das nicht im Katalog steht, z. B. während der Entwicklung (7.1).
+- **Installieren aus dem Dateisystem bleibt** (Anforderung vom 06.12.2026): `python solution.py -p <ordner>` funktioniert weiter wie bisher, für jedes Modul, auch für eines, das nicht im Katalog steht, z. B. während der Entwicklung (7.3).
 
 ## 3. Abgrenzung
 
@@ -156,11 +156,82 @@ python tools/solution.py forget <id>             # Eintrag aus dem Katalog entfe
 
 `remove` (Modul deinstallieren) gibt es erst mit offener Frage 12.3. Bis dahin heißt das Entfernen aus dem Katalog bewusst `forget`, damit es nicht mit einer Deinstallation verwechselt wird.
 
-### 7.1 Aufbau
+### 7.1 Architektur
 
-- `tools/solution.py`: Kommandozeile und die Funktion `install_folder(path, root, source)`, die die fünf Schritte von heute macht: `install.sql`, `api_proc_prepare_api_tables()`, Architektur-Prüfung, Plugins kopieren, `wwwroot` kopieren. Beide Quellen laufen über diese eine Funktion. Fehler meldet sie als Exception statt mit `sys.exit()`, damit der Katalog den Status `ERROR` bekommen kann.
-- `tools/module_store.py`: Adresse zerlegen (4.2), Commit abfragen und Archiv laden (5), auspacken, `solution.json` prüfen (6), Status bestimmen (7.4). Ohne Datenbank, nur Standardbibliothek, damit es ohne Datenbank und ohne Netz getestet werden kann.
-- **Datenzugriff:** `solution.py` ist ein Werkzeug in `tools/` und darf wie `metadata.py` `core` und `services` nutzen (siehe [architecture-test.md](architecture-test.md), 8.4). `api_module_source` liest und schreibt es mit FetchXML über `DatabaseServices.exec` mit einem System-Login, nicht mit eigenem SQL. `install.sql` läuft wie heute mit dem `mysql`-Client.
+Drei Teile, die sich getrennt testen lassen:
+
+```
+tools/solution.py          Kommandozeile: Argumente, Rückfragen, Ausgabe, Rückgabewert
+   │
+   ├── Befehle             cmd_list / cmd_show / cmd_update / cmd_install / cmd_upgrade / cmd_add / cmd_forget
+   │      │
+   │      ├── tools/module_store.py   GitHub und Dateien, ohne Datenbank (7.1.1)
+   │      ├── Katalog                 api_module_source lesen und schreiben (7.1.2)
+   │      └── install_folder()        die eigentliche Installation (7.1.3)
+```
+
+#### 7.1.1 `tools/module_store.py`: ohne Datenbank
+
+Reine Funktionen, nur Standardbibliothek, ohne `config.py` und ohne `core`:
+
+| Funktion | Aufgabe |
+|---|---|
+| `parse_github_url(link)` → `(repo_url, ref, sub_path)` | Link zerlegen und prüfen (4.2) |
+| `resolve_commit(repo_url, ref, fetch=...)` → SHA | eine Anfrage an die GitHub-API (5, Schritt 1) |
+| `download(repo_url, sha, sub_path, target, fetch=...)` | Archiv laden und nur `sub_path` auspacken (5, Schritte 2 und 3) |
+| `read_solution_json(folder)` → `(solution_id, name)` | Prüfung aus 6, nur `solution_id` |
+| `local_commit(folder)` → `(sha, branch, dirty)` | Stand eines Git-Arbeitsordners (7.3), `None` ohne Git |
+| `status_for(installed_commit, latest_commit, installed_from)` | Statusregel aus 7.4 |
+
+Netzwerkzugriff gibt es nur in `resolve_commit` und `download`. Beide bekommen die Funktion zum Laden als Parameter `fetch` (Standard: `urllib.request`), die Tests geben stattdessen ein lokales Archiv. So laufen die Tests aus 10 ohne Netz und ohne Datenbank.
+
+#### 7.1.2 Katalog
+
+Eine kleine Klasse `Catalog(context)` mit `get(id)`, `by_solution_id(solution_id)`, `all()`, `save(id, **spalten)`, `add(...)` und `forget(id)`.
+
+- **Datenzugriff** mit FetchXML über `FetchXmlParser` und `DatabaseServices.exec`, wie in `tools/metadata.py`. `solution.py` ist ein Werkzeug in `tools/` und darf `core` und `services` nutzen (siehe [architecture-test.md](architecture-test.md), 8.4). Kein eigenes SQL.
+- **Context** aus einem System-Login (`AppInfo.init`, `AppInfo.system_credentials()`). Er wird nach jedem Befehl committet und abgemeldet.
+- **Erst nach `install.sql` öffnen:** Bei einer neuen Instanz legt erst die Installation der restapi die Tabelle an. Gibt es `api_module_source` nicht, läuft `install -p` trotzdem, nur ohne Eintrag im Katalog, mit einem Hinweis.
+- Ob die Klasse in `solution.py` bleibt oder ein eigenes Modul `tools/module_catalog.py` wird, ist offen (12.6).
+
+#### 7.1.3 `install_folder(path, root, warn)`
+
+Die bisherigen Schritte von `solution.py` als Funktion, ohne Seiteneffekte beim Laden des Moduls:
+
+1. `solution.json` prüfen (`module_store.read_solution_json`, 6).
+2. Architektur-Prüfung der Plugins (`architecture.check_file`), Warnungen über `warn` sammeln.
+3. `install.sql` mit dem `mysql`-Client.
+4. `api_proc_prepare_api_tables()`.
+5. Plugins nach `<restapi>/plugins/`, `wwwroot/` nach `<restapi>/wwwroot/` kopieren.
+
+Gegenüber heute ändert sich:
+
+- **Erst prüfen, dann installieren.** Heute läuft `install.sql` vor der Architektur-Prüfung. Neu kommen die Prüfungen (Schritte 1 und 2) zuerst. Warnungen bleiben Warnungen, aber ein ungültiges `solution.json` bricht ab, bevor die Datenbank geändert wird.
+- **Fehler als Exception** (`InstallError` mit Text) statt `sys.exit()`, damit der Aufrufer `ERROR` in den Katalog schreiben kann.
+- **Zugangsdaten für den `mysql`-Client** kommen aus einer temporären Optionsdatei (`--defaults-extra-file`, nur für den aufrufenden Benutzer lesbar, nach dem Aufruf gelöscht), nicht als Argumente auf der Kommandozeile.
+
+#### 7.1.4 Kommandozeile
+
+- `argparse` mit Unterbefehlen. Vor dem Parsen übersetzt `solution.py` die Kurzformen: `-p <ordner>` → `install -p <ordner>`, `-s <id>` → `install <id>`. Der bisherige Aufruf funktioniert damit unverändert.
+- Jeder Befehl ist eine Funktion `cmd_<befehl>(args, ...)` und gibt den Rückgabewert zurück (`0` OK, `1` Fehler, `2` falscher Aufruf).
+- `main(argv)` ist aufrufbar wie in `tools/architecture.py`, die Tests rufen `main([...])` direkt auf.
+- `--dry-run` läuft bis vor Schritt 3 von `install_folder`: Commit bestimmen, laden, prüfen, anzeigen. `--yes` überspringt die Rückfrage.
+
+#### 7.1.5 Zusammenspiel bei `install <id>`
+
+```
+cmd_install
+  ├─ catalog.get(id)                          Adresse aus dem Katalog
+  ├─ module_store.resolve_commit(...)         SHA von ref
+  ├─ module_store.download(...) → tmp/        nur sub_path
+  ├─ module_store.read_solution_json(tmp)     passt die solution_id zum Katalog?
+  ├─ Rückfrage (außer --yes, Ende bei --dry-run)
+  ├─ install_folder(tmp, root)                prüfen, install.sql, kopieren
+  ├─ catalog.save(id, installed_commit=SHA, installed_from='github', status_id='INSTALLED', ...)
+  └─ tmp/ löschen, Hinweis auf metadata.py und services.sh restart
+```
+
+`install -p <ordner>` lässt `resolve_commit` und `download` weg und nimmt den Stand aus `module_store.local_commit(ordner)` (7.3).
 
 ### 7.2 `install <id>`: aus dem Store
 
@@ -168,7 +239,7 @@ python tools/solution.py forget <id>             # Eintrag aus dem Katalog entfe
 2. Commit bestimmen (5, Schritt 1), mit `--commit` einen bestimmten.
 3. Archiv laden und `sub_path` in einen temporären Ordner auspacken (5).
 4. Modulordner prüfen (6).
-5. `install_folder(ordner, root, source='github')`.
+5. `install_folder(ordner, root)` (7.1.3).
 6. `solution_id`, `installed_commit`, `installed_on`, `latest_commit`, `installed_from=github`, `status_id=INSTALLED`, Warnungen in `status_info` speichern.
 7. Temporären Ordner löschen.
 
@@ -243,3 +314,4 @@ Nach Stufe 3 kann der Server ohne Git-Klone der Module auskommen. Die Klone dür
 3. **Deinstallieren:** `uninstall.sql` je Modul, Plugins und `wwwroot`-Dateien des Moduls entfernen. Dafür müsste der Store sich merken, welche Dateien ein Modul kopiert hat.
 4. **Installieren aus der UI:** nur, wenn es einen sicheren Weg für Neustart und Rückmeldung gibt. Vorerst nein (3).
 5. **Weitere Kataloge:** eine JSON-Datei in einem Repository statt einzelner Zeilen, damit andere ihre Module anbieten können.
+6. **Katalog als eigenes Modul?** `Catalog` in `solution.py` lassen oder nach `tools/module_catalog.py` auslagern (7.1.2). Ein eigenes Modul wäre für die Tests mit Datenbank etwas sauberer.
