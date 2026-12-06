@@ -29,7 +29,8 @@ Dabei fehlt einiges:
 
 - **Nur öffentliche Repositorys auf GitHub.** Private Repositorys gibt es vorerst nicht (entschieden am 06.12.2026). Ein Token ist deshalb nicht vorgesehen, die Downloads laufen ohne Anmeldung.
 - **Kein Deinstallieren.** Dafür bräuchte jedes Modul ein eigenes `uninstall.sql`. Eigenes Thema (12).
-- **Installieren nicht über das Web:** Die Installation führt SQL mit den Datenbank-Zugangsdaten aus `config.py` aus, kopiert Python-Code und braucht einen Neustart der Dienste. Sie läuft auf der Kommandozeile des Servers (7). Lesen (Katalog, Update-Status) geht auch über die API.
+- **Installieren nicht über das Web:** Die Installation führt SQL mit den Datenbank-Zugangsdaten aus `config.py` aus, kopiert Python-Code und braucht einen Neustart der Dienste. Sie läuft auf der Kommandozeile des Servers (7).
+- **Keine Aktion und keine eigene UI für den Store** (nicht geplant, entschieden am 06.12.2026). Abfragen und Installieren laufen nur über `solution.py`. Die Tabelle ist über die normale Datenansicht lesbar (9).
 - **Keine Abhängigkeiten zwischen Modulen** in der ersten Stufe (12).
 
 ## 4. Tabelle `api_module_source`
@@ -210,11 +211,9 @@ Am Ende gibt `update` aus, wie viele Module ein Update haben, und den Befehl daf
 
 ## 9. Lesen über die API
 
-- `api_module_source` wird in `api_table` registriert, mit Ansicht für die UI. Rechte nur für Admins (`api_group_permission`).
-- Aktion `api_store_check` (Plugin der neuen Form): wie `solution.py update`, für einen Admin aus der UI oder als Zeitplan (Timer), damit die Liste „Update verfügbar“ aktuell bleibt. Sie fragt nur GitHub ab und schreibt die Spalten aus 7.4, sie installiert nichts.
+- `api_module_source` wird in `api_table` registriert. Rechte nur für Admins (`api_group_permission`). Damit ist der Katalog über `/v1.0/data` und die normale Datenansicht lesbar, so wie `solution.py update` ihn zuletzt geschrieben hat.
 - Über den MCP-Server ist die Tabelle lesbar, wenn die Gruppe `mcp` das Leserecht bekommt (eigene Entscheidung).
-
-Für die Aktion braucht die Fassade einen Weg zu GitHub. Vorschlag: Die Funktionen aus `tools/module_store.py` werden für `api_store_check` zu einem Hilfsmodul unter `plugins/` (nur Standardbibliothek, `urllib.request`), dann ist keine Erweiterung der Fassade nötig.
+- Eine Aktion, die GitHub aus der restapi heraus abfragt, und eine eigene Oberfläche für den Store sind nicht geplant (3).
 
 ## 10. Tests
 
@@ -234,7 +233,6 @@ Mit Datenbank (`test/test_solution_store.py`): `update` und `install <id>` mit e
 1. **Tabellen und Katalog:** `api_module_source`, `api_module_source_status`, Vorbelegung (4.3), Registrierung in `api_table`.
 2. **`solution.py` umbauen:** Funktion `install_folder()`, Unterbefehle mit `install -p` und der Kurzform `-p` (bisheriger Aufruf bleibt), Eintrag des lokalen Stands im Katalog (7.3), `list`, `show`.
 3. **Store in `solution.py`:** `tools/module_store.py`, Unterbefehle `update`, `install <id>`/`-s`, `upgrade`, `add`, `forget`, Tests aus 10.
-4. **Aktion `api_store_check`** und Ansicht in der UI (9).
 
 Nach Stufe 3 kann der Server ohne Git-Klone der Module auskommen. Die Klone dürfen bleiben, der Store nutzt sie nicht.
 
