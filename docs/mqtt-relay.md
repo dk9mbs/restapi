@@ -1,0 +1,449 @@
+# Spezifikation: MQTT-Relay zwischen restapi-Instanzen (Remote-Aktionen)
+
+Stand: 10.12.2026 · Status: **Spezifikation**, Konzept abgestimmt, nicht umgesetzt · Repository: restapi (Core) und Plugins
+
+Instanz-IDs: `prod` (Server, öffentlich erreichbar) und `home` (zu Hause, aus dem Internet nicht erreichbar).
+
+## 1. Problem
+
+Zwei restapi-Instanzen sollen Informationen austauschen. Die Instanz zu Hause ist aus dem Internet nicht erreichbar.
+
+- **Kein eingehender Zugriff:** Die öffentliche Instanz kann die Heim-Instanz nicht per HTTP aufrufen.
+- **Kein Polling:** Ein regelmäßiges Abfragen durch die Heim-Instanz scheidet wegen der Verzögerung aus.
+- **Ein Broker pro Instanz:** `msgservice.py` und `services/mqtt_client.py` verbinden sich nur mit dem Broker aus `mqtt.host`, ohne TLS. Zu Hause ist das der lokale Broker der Geräte (Shellys). Er lässt sich nicht einfach auf einen öffentlichen Broker umstellen.
+- **Fester Port:** `msgservice.py` liest `mqtt.port`, verbindet sich aber fest mit `1883`.
+
+## 2. Ziel
+
+1. Die öffentliche Instanz kann Aktionen der Heim-Instanz aufrufen und bekommt die Antwort **synchron** zurück (Request/Response über MQTT).
+2. Beide Instanzen verbinden sich nur **ausgehend** mit einem gemeinsamen **Relay-Broker** auf dem öffentlichen Server, per TLS.
+3. Die restapi kann mit **mehreren Brokern** arbeiten. Die Broker stehen in einer Tabelle `api_mqtt_broker`.
+4. Remote-Aktionen sind **einzeln freigegeben**: Ziel, Zielaktion und Rechte stehen in der Konfiguration eines Event-Handlers.
+5. Remote-Aktionen lassen sich ohne Code als **MCP-Tool** eintragen.
+6. Ist das Ziel offline, erfährt der Aufrufer das **sofort** (Präsenz).
+
+## 3. Abgrenzung
+
+- **Nur Aktionen**, keine Tabellenereignisse oder Events (z. B. Sensorwerte spiegeln). Später möglich, siehe 16.
+- **Nur synchron:** Jeder Aufruf wartet auf die Antwort, höchstens 25 Sekunden. Fire-and-forget und das spätere Abholen eines Ergebnisses kommen erst mit [process-result.md](process-result.md).
+- **Kein eigenes Protokoll** der Remote-Aufrufe (keine Tabelle `remote_action_call`). Der Aufruf steht auf beiden Seiten in `api_process_log`. Eine Antwort, die nach Ablauf von `wait` kommt, geht verloren.
+- **Kein Schutz gegen doppelte Ausführung** (`relay_inbox`). Bis dahin gilt: Remote-Aktionen nur mit idempotenten Befehlen (siehe 11).
+- **Kein eigener Dienst** (`relayservice.py`) und **keine Mosquitto-Bridge**. Der Relay-Broker wird von `msgservice.py` als zweiter Broker bedient.
+- **Erste Richtung:** `prod` → `home`. Der Aufbau ist symmetrisch. Die Gegenrichtung braucht nur Einträge in den Tabellen, keinen weiteren Code.
+
+## 4. Überblick
+
+```
+prod                                     Relay-Broker (Server)                 home
+──────                                   ────────────────────                  ────
+POST /v1.0/action/home_device_switch
+  └─ Plugin remote_action_send
+       1 Rechte prüfen (config.permission)
+       2 subscribe status + response/<id> ◄─ retained "online"/"offline"
+       3 publish request ────────────────► restapi/relay/home/request ──────► msgservice (Worker "relay")
+       4 wait (max. 25 s)                                                        └─ Plugin remote_action_receive
+                                                                                      Whitelist, Ablaufzeit
+                                                                                      api.action.call(...)
+       5 Antwort ◄─────────────────────── restapi/relay/prod/response/<id> ◄─ publish response
+```
+
+| Baustein | Ort | Art |
+|---|---|---|
+| Tabelle `api_mqtt_broker`, Spalte `api_mqtt_message_bus.broker_id` | Core | neu |
+| `msgservice.py`: ein `MqttWorker` je Broker, Präsenz | Core | Änderung |
+| `services/mqtt_client.py`, Fassade `api.mqtt`: Broker-Profile | Core | Änderung |
+| Plugin `remote_action_send` | Plugin (Lösung oder Core-Plugin) | neu |
+| Plugin `remote_action_receive` | Plugin | neu |
+| Tabelle `remote_action_permission` (Rechteträger) | Core oder Lösung | neu |
+
+## 5. Tabelle `api_mqtt_broker`
+
+```sql
+CREATE TABLE IF NOT EXISTS api_mqtt_broker(
+    id varchar(20) NOT NULL COMMENT 'Profilname, z. B. default, relay',
+    name varchar(50) NOT NULL,
+    host varchar(250) NOT NULL,
+    port int NOT NULL DEFAULT '1883',
+    use_tls smallint NOT NULL DEFAULT '0' COMMENT '-1: TLS mit Prüfung des Zertifikats',
+    ca_file varchar(250) NULL COMMENT 'eigene CA, leer: CA-Zertifikate des Systems',
+    username varchar(100) NULL,
+    password varchar(250) NULL COMMENT 'nur Admin, nicht im Audit-Log, siehe 5.3',
+    client_id varchar(100) NULL COMMENT 'für msgservice, leer: zufällig',
+    clean_session smallint NOT NULL DEFAULT '-1' COMMENT '0: persistente Session',
+    keepalive int NOT NULL DEFAULT '60',
+    qos smallint NOT NULL DEFAULT '0' COMMENT 'Vorgabe für Subscriptions und Publish',
+    run_as_user_id int NULL COMMENT 'Benutzer für msgservice-Plugins dieses Brokers, leer: system',
+    status_topic varchar(250) NULL COMMENT 'Präsenz, z. B. restapi/relay/$instance/status, leer: keine',
+    is_enabled smallint NOT NULL DEFAULT '-1',
+    solution_id int NOT NULL DEFAULT '1',
+    PRIMARY KEY(id),
+    FOREIGN KEY(run_as_user_id) REFERENCES api_user(id),
+    FOREIGN KEY(solution_id) REFERENCES api_solution(id)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8;
+
+ALTER TABLE api_mqtt_message_bus ADD COLUMN IF NOT EXISTS broker_id varchar(20) NOT NULL DEFAULT 'default';
+ALTER TABLE api_mqtt_message_bus ADD CONSTRAINT FOREIGN KEY IF NOT EXISTS fk_api_mqtt_message_bus_broker
+    (broker_id) REFERENCES api_mqtt_broker(id);
+```
+
+- **`$instance`** in `status_topic` wird wie bei `api.mqtt.publish` durch die Instanz-ID ersetzt.
+- **`qos`** gilt für alle Subscriptions des Brokers in msgservice und als Vorgabe für `api.mqtt.publish`. Empfehlung: `default` 0 (wie heute), `relay` 1.
+- **`run_as_user_id`** gilt nur für msgservice. `api.mqtt.client()` und `api.mqtt.publish()` laufen im Context des aufrufenden Plugins.
+
+### 5.1 Übergang
+
+- Das Install-Skript legt die Zeile `default` aus den vorhandenen Einstellungen `mqtt.host`, `mqtt.port`, `mqtt.username`, `mqtt.password` an (`INSERT IGNORE`).
+- Fehlt die Zeile `default` (Instanz ohne Update), liest der Core weiter `api_setting`. Bestehende Instanzen laufen ohne Migration.
+- Die Einstellungen `mqtt.*` bleiben vorerst bestehen und werden in einer späteren Version entfernt.
+
+### 5.2 Beispiel `relay` (Heim-Instanz)
+
+| Spalte | Wert |
+|---|---|
+| `id` | `relay` |
+| `host` / `port` | `<relay-host>` / `8883` |
+| `use_tls` | `-1` |
+| `username` | `home` |
+| `client_id` | `restapi-home-relay` |
+| `clean_session` | `0` |
+| `keepalive` | `60` |
+| `qos` | `1` |
+| `run_as_user_id` | Benutzer `relay` |
+| `status_topic` | `restapi/relay/$instance/status` |
+
+### 5.3 Passwort in der Tabelle
+
+Das Passwort steht im Klartext in `password` (Entscheidung 10.12.2026). Dafür gilt:
+
+- **Tabellenrechte nur für Administratoren.** Keine Gruppe bekommt Rechte auf `api_mqtt_broker`. Der Core liest mit `run_as_system`. Der MCP-Benutzer sieht die Tabelle weder über REST noch über die allgemeinen MCP-Tools.
+- **Im UI verborgen:** Die Spalte erscheint nicht in Listen. Im Formular ist sie ein Passwortfeld, das nur geschrieben wird. Ein leeres Feld ändert das gespeicherte Passwort nicht. Umsetzung im UI siehe offene Frage 3.
+- **Kein Audit-Log:** `api_table.enable_audit_log` bleibt für `api_mqtt_broker` auf `0`. Sonst stünden alte und neue Passwörter in `api_audit_log`.
+- **Keine Plugins auf der Tabelle:** `params` wird bei jedem Plugin-Lauf in `api_process_log.request_msg` gespeichert. Ein Plugin auf `insert`/`update` von `api_mqtt_broker` würde das Passwort protokollieren.
+- **Backup:** Das Passwort steht im nächtlichen `mysqldump`, wie heute `mqtt.password` in `api_setting`.
+
+## 6. `msgservice.py`: ein Worker je Broker
+
+`main()` startet für jeden aktiven Broker, der mindestens einen aktiven Eintrag in `api_mqtt_message_bus` hat, einen eigenen `MqttWorker`. Ohne Eintrag für `relay` verhält sich msgservice wie heute.
+
+```
+msgservice.py
+├─ MqttWorker(broker="default")  → lokaler Broker, Geräte (wie heute)
+└─ MqttWorker(broker="relay")    → Relay-Broker per TLS
+```
+
+Pro Worker:
+
+| Punkt | Umsetzung |
+|---|---|
+| Verbindung | Host, Port, TLS, CA, Benutzer, Passwort aus `api_mqtt_broker`. Behebt den festen Port `1883` |
+| Session | `client_id` (fest, wenn gesetzt), `clean_session`, `keepalive` |
+| Subscriptions | nur die Topics mit `broker_id` dieses Brokers, mit `qos` des Brokers |
+| Benutzer | Session als `run_as_user_id`, sonst `system`. Anmeldung wie heute für `system` über die Zugangsdaten aus `api_user` (Hilfsfunktion `AppInfo.user_credentials_by_id`, neu) |
+| Threads | Jeder Worker hat seinen eigenen paho-Thread (`loop_start`). Eine lange Remote-Aktion blockiert nur den Relay-Worker, nicht die Geräte-Nachrichten |
+| Präsenz | siehe 6.1 |
+
+### 6.1 Präsenz
+
+Ist `status_topic` gesetzt:
+
+- **Vor `connect()`:** `client.will_set(status_topic, "offline", qos=qos, retain=True)` (Last Will).
+- **In `on_connect`:** `client.publish(status_topic, "online", qos=qos, retain=True)`.
+- **Beim sauberen Beenden** (`kill()`): `offline` publizieren, dann trennen.
+
+Bricht die Verbindung ohne sauberes Trennen ab (Stromausfall, DSL), verschickt der Broker den Last Will erst nach dem 1,5-Fachen von `keepalive`, bei 60 Sekunden also nach bis zu 90 Sekunden. `keepalive` darf nicht unter etwa 45 Sekunden sinken: Eine Remote-Aktion läuft bis zu 20 Sekunden im Netzwerk-Thread und blockiert in dieser Zeit die Keepalive-Pings.
+
+### 6.2 Fehler in `on_message` mitbeheben
+
+`topic` wird innerhalb der Schleife über die Einträge überschrieben. Passen zwei Einträge auf dasselbe Topic, bekommt der zweite den Präfix doppelt (`a/b/topic`). Lösung: je Eintrag eine eigene Variable aus `msg.topic` bilden.
+
+### 6.3 Neustart
+
+Wie heute liest msgservice `api_mqtt_broker` und `api_mqtt_message_bus` nur beim Start. Nach Änderungen: msgservice neu starten.
+
+## 7. Fassade `api.mqtt`
+
+```python
+api.mqtt.client(broker="default")                                  # Context-Manager, paho-Client
+api.mqtt.publish(topic, payload, retain=False, broker="default", qos=None)
+```
+
+- **Nur Profile aus `api_mqtt_broker`:** Ein unbekannter oder inaktiver Name löst eine Exception aus. Plugins können keinen Host angeben.
+- **`qos=None`:** Vorgabe des Brokers.
+- **Client-ID:** Für `client()` und `publish()` immer zufällig, mit `clean_session=True`. Die feste Client-ID aus der Tabelle gehört msgservice. Eine Plugin-Verbindung mit derselben ID würde die persistente Session von msgservice verdrängen.
+- **`$instance`** im Topic wird wie bisher ersetzt.
+- **Bestehende Aufrufe** ohne `broker` laufen unverändert.
+- **Kosten:** Jede Plugin-Verbindung baut Verbindung und TLS-Handshake neu auf, grob 50 bis 150 ms.
+
+`services/mqtt_client.py` (`MqttClient`) bekommt dazu den Parameter `broker` und liest seine Einstellungen aus der Tabelle (Fallback `api_setting`, siehe 5.1).
+
+## 7a. paho-mqtt 1.x und 2.x
+
+paho-mqtt 2.0 hat die Signaturen der Callbacks geändert und den ersten Parameter von `mqtt.Client()` zur Callback-Version gemacht (`CallbackAPIVersion`).
+
+| Aufruf | paho 1.x | paho 2.x |
+|---|---|---|
+| `mqtt.Client()` | läuft | läuft als `VERSION1`, mit `DeprecationWarning` |
+| `mqtt.Client("meine-id")` | Client-ID `meine-id` | `TypeError: Unsupported callback API version` |
+| `mqtt.Client(client_id="meine-id")` | läuft | läuft als `VERSION1`, mit `DeprecationWarning` |
+
+Stand der Installation (geprüft am 10.12.2026):
+
+- `install/python/debian/default/requirements.txt`: `paho-mqtt==1.6.1`
+- `install/python/debian/bookworm/requirements.txt`: `paho-mqtt` ohne Version, installiert damit 2.x
+
+Festlegungen:
+
+- **Nur benannte Parameter:** Alle neuen und geänderten Clients (msgservice, `MqttClient`) rufen `mqtt.Client(client_id=..., clean_session=...)` nur mit benannten Parametern auf. Das läuft unter 1.x und 2.x gleich.
+- **Callbacks in der alten Form** (`on_connect(client, userdata, flags, rc)`, `on_message(client, userdata, msg)`), wie im vorhandenen Code.
+- **Version eingrenzen:** Beide requirements-Dateien bekommen `paho-mqtt>=1.6,<3`, damit keine Version unbemerkt installiert wird, die `VERSION1` entfernt.
+- **Umstellung auf `VERSION2`** (neue Callback-Signaturen in msgservice, `mqtt_client.py` und Plugins, die `api.mqtt.client()` mit eigenen Callbacks nutzen) ist ein eigener, späterer Schritt.
+
+## 8. Topics und Nachrichten
+
+| Topic | Richtung | Inhalt |
+|---|---|---|
+| `restapi/relay/<ziel>/request` | Aufrufer → Ziel | Anfrage |
+| `restapi/relay/<quelle>/response/<id>` | Ziel → Aufrufer | Antwort |
+| `restapi/relay/<instanz>/status` | Instanz → alle, retained | `online` / `offline` |
+
+**Anfrage:**
+
+```json
+{"v": 1, "id": "3f2a9c1e...", "source": "prod", "action": "iot_device_switch",
+ "input": {"device": "...", "command": "on"}, "expires": 1765400000}
+```
+
+**Antwort:**
+
+```json
+{"v": 1, "id": "3f2a9c1e...", "status": "done", "output": {...}, "error_text": null}
+```
+
+| Feld | Bedeutung |
+|---|---|
+| `v` | Version des Formats, damit es sich später ändern lässt, ohne beide Instanzen gleichzeitig umzustellen |
+| `id` | Correlation-ID, `uuid4().hex` (32 Zeichen `[0-9a-f]`) |
+| `source` | Instanz-ID des Aufrufers, daraus baut das Ziel das Antwort-Topic |
+| `expires` | Unix-Zeit, nach der das Ziel die Anfrage nicht mehr ausführt |
+| `status` | `done` oder `error` |
+
+- **Die ID steht in der Payload**, nicht in MQTT-v5-Properties (`ResponseTopic`, `CorrelationData`). `api.mqtt` und msgservice arbeiten mit MQTT 3.1.1.
+- **Das Antwort-Topic baut das Ziel selbst** aus `source` und `id`. Es wird nicht aus der Nachricht übernommen.
+- **Payload immer JSON:** msgservice setzt die Payload in einen JSON-Text ein. Ungültiges JSON führt dort zu einer Exception.
+
+## 9. Senden: Plugin `remote_action_send`
+
+Das Modul wird **nicht** unter seinem eigenen Namen als Aktion registriert, sondern einmal je Remote-Aktion unter deren Namen. Ziel und Zielaktion stehen fest in der Konfiguration.
+
+| plugin_module_name | publisher | event | type | run_async | config |
+|---|---|---|---|---|---|
+| `remote_action_send` | `home_device_switch` | `execute` | `before` | `0` | siehe unten |
+
+```json
+{"target": "home", "action": "iot_device_switch", "wait": 25,
+ "permission": {"table": "iot_device", "mode": "update"}}
+```
+
+| Schlüssel | Pflicht | Bedeutung |
+|---|---|---|
+| `target` | ja | Instanz-ID des Ziels |
+| `action` | ja | Aktion auf dem Ziel |
+| `wait` | nein | Wartezeit in Sekunden, Vorgabe und Höchstwert 25 |
+| `permission` | nein | Rechteprüfung mit `api.permission.validate(mode, table)`. Ohne: nur Administratoren |
+
+### 9.1 Ablauf
+
+1. **Konfiguration prüfen:** Fehlt `target` oder `action`, `BadRequest("Remote-Aktion nicht konfiguriert")`. Beide gegen `^[a-z0-9_]{1,50}$` prüfen.
+2. **Rechte prüfen:** mit `permission` über `api.permission.validate()`, sonst `api.permission.is_admin()`. Ohne Recht `NotAllowed`.
+3. **Eingabe:** Das komplette `params['input']` geht als `input` an die Zielaktion. Es muss ein JSON-Objekt sein.
+4. **Nachricht bauen:** `id`, `source=api.instance_id`, `expires=jetzt+wait`.
+5. **Verbindung** mit `api.mqtt.client(broker="relay")`, `on_message` setzen, Status-Topic des Ziels und eigenes Antwort-Topic abonnieren, `loop_start()`.
+6. **Präsenz:** Eine retained Statusnachricht kommt sofort nach dem Abonnieren. Kommt innerhalb von 1 Sekunde `offline`, Ende mit `status: "offline"`. Kommt keine Statusnachricht, weiter wie bei `online`.
+7. **Anfrage publizieren** (QoS des Brokers) und mit einem lokalen `threading.Event` bis `wait` auf die Antwort warten.
+8. **`finally`:** `loop_stop()`, Verbindung trennen (Context-Manager).
+
+Event und Antwortpuffer sind lokale Variablen der Funktion, kein Zustand auf Modulebene ([plugins.md](plugins.md), „Threads, Prozesse und Modul-Code“).
+
+### 9.2 Ausgabe
+
+```json
+{"id": "3f2a9c1e...", "status": "done", "output": {...}, "error_text": null}
+```
+
+| `status` | Bedeutung |
+|---|---|
+| `done` | Zielaktion ausgeführt, `output` ist ihr `output` |
+| `error` | Fehler auf dem Ziel, Text in `error_text` |
+| `offline` | Ziel laut Präsenz offline, nichts gesendet |
+| `pending` | keine Antwort innerhalb von `wait`. Die Aktion kann auf dem Ziel trotzdem gelaufen sein |
+
+- **`raise_exception: True`**, damit Konfigurations- und Rechtefehler als 400/403 beim Aufrufer ankommen.
+- `error`, `offline` und `pending` sind **keine Exceptions**, sondern normale Ausgaben mit HTTP 200. Der Aufrufer (auch Claude über MCP) wertet `status` aus.
+- **Laufzeit:** höchstens etwa 26 Sekunden, deutlich unter `harakiri` (60).
+
+## 10. Empfangen: Plugin `remote_action_receive`
+
+Auf der Zielinstanz ein normales `mqtt_message`-Plugin am Broker `relay`.
+
+| Tabelle | Eintrag |
+|---|---|
+| `api_mqtt_message_bus` | `topic=restapi/relay/home/request`, `regex=^restapi/relay/home/request$`, `alias=remote_action/`, `broker_id=relay` |
+| `api_event_handler` | `plugin_module_name=remote_action_receive`, `publisher=remote_action`, `event=mqtt_message`, `type=after`, `run_async=0` |
+
+`config`:
+
+```json
+{"allowed_actions": ["iot_device_switch"]}
+```
+
+### 10.1 Ablauf
+
+1. `params['data']` muss ein JSON-Objekt sein. `id` gegen `^[0-9a-f]{32}$`, `source` gegen `^[a-z0-9_]{1,50}$` prüfen, sonst verwerfen (Log, keine Antwort).
+2. **Antwort-Topic** bauen: `restapi/relay/<source>/response/<id>`.
+3. **Ablaufzeit:** Ist `expires` vorbei, nicht ausführen und nicht antworten (Log). Schützt davor, dass eine Anfrage nach einem Ausfall verspätet ausgeführt wird. Beide Server brauchen eine per NTP gestellte Uhr.
+4. **Whitelist:** Steht `action` nicht in `allowed_actions`, Antwort `error` mit „Aktion nicht erlaubt“.
+5. **Ausführen:** `output=api.action.call(action, input)`, Laufzeit messen.
+6. **Antwort** mit `api.mqtt.publish(reply_topic, ..., broker="relay")`:
+   - Erfolg: `status=done`, `output`
+   - `BadRequest`, `NotAllowed`, `NotFound`: `status=error`, Text der Exception
+   - andere Exception: `status=error`, allgemeiner Text „Aktion fehlgeschlagen, Details im Protokoll der Zielinstanz“, Details per `api.log.exception`
+7. **Laufzeit über 20 Sekunden:** Warnung ins Log. Die Antwort geht trotzdem raus.
+
+- **Benutzer:** Das Plugin läuft als `run_as_user_id` des Brokers `relay` (Benutzer `relay` mit normalen Tabellenrechten). Die Whitelist ist die zweite Absicherung.
+- **Fehler der Zielaktion:** Nur Aktionen mit `raise_exception: True` melden Fehler an `api.action.call`. Sonst kommt `done` mit leerem oder unvollständigem `output`.
+
+## 11. Regeln für Remote-Aktionen
+
+1. **In 20 Sekunden fertig.** Längere Läufe gehören auf dem Ziel in eine asynchrone Aktion.
+2. **Idempotent:** zweimal ausgeführt gleiches Ergebnis. Also `on`/`off` statt `toggle`, nichts hochzählen, nichts anlegen, keine Benachrichtigungen. Grund: QoS 1 kann eine Anfrage doppelt zustellen (siehe 15, Frage 1).
+3. **Asynchrone Zielaktionen** (`run_async=-1`): `api.action.call` kehrt sofort zurück, `done` heißt dann nur „gestartet“. Thread-Handler laufen im Prozess von msgservice und enden bei dessen Neustart. Für lange Läufe besser die Warteschlange (`run_queue=-1`) des Timer-Dienstes.
+4. **Auf die Whitelist** der Zielinstanz.
+
+Die Regeln 1 und 2 stehen zusätzlich in der `description` jedes MCP-Tools einer Remote-Aktion.
+
+## 12. Rechte
+
+| Ebene | Prüfung |
+|---|---|
+| Relay-Broker | ACL je Broker-Benutzer, siehe 12.1 |
+| Aufrufer (prod) | `permission` aus der Konfiguration der Remote-Aktion, sonst nur Admin |
+| Ziel (home) | Whitelist `allowed_actions`, Ausführung als Benutzer `relay` mit Tabellenrechten |
+
+**Rechteträger ohne passende Tabelle:** `validate()` prüft nur Tabellen aus `api_table`. Für Remote-Aktionen ohne fachlich passende Tabelle gibt es die Tabelle `remote_action_permission` (nur `id`, `name`), eingetragen in `api_table`. Rechte darauf vergeben die Gruppen wie gewohnt, z. B. `{"table": "remote_action_permission", "mode": "update"}`.
+
+### 12.1 ACL auf dem Relay-Broker
+
+Ein Broker-Benutzer je Instanz. msgservice und die Plugins (`api.mqtt`, `broker="relay"`) lesen dieselbe Zeile `relay` aus `api_mqtt_broker` und melden sich mit denselben Zugangsdaten an. Der Benutzer bekommt die Rechte, die seine Instanz insgesamt braucht.
+
+```
+# prod: sendet Anfragen, liest Antworten und Präsenz
+#         (read auf eigene Anfragen erst für die Gegenrichtung nötig)
+user prod
+topic write restapi/relay/+/request
+topic read  restapi/relay/prod/response/+
+topic read  restapi/relay/+/status
+topic write restapi/relay/prod/status
+topic read  restapi/relay/prod/request
+
+# home: empfängt Anfragen, schreibt Antworten und Präsenz
+user home
+topic read  restapi/relay/home/request
+topic write restapi/relay/+/response/+
+topic write restapi/relay/home/status
+```
+
+- **Getrennt wird zwischen den Instanzen:** `home` kann keine Anfragen an `prod` lesen und umgekehrt.
+- **Keine Trennung zwischen Plugins und msgservice einer Instanz:** Beide Zugangsdaten stünden in derselben Datenbank auf demselben Server. Getrennte Benutzer würden nur gegen Programmierfehler schützen, nicht gegen einen Angreifer (Entscheidung 10.12.2026).
+
+- **TLS** am Relay-Broker (`listener 8883` mit Zertifikat), kein unverschlüsselter Listener nach außen.
+- Mosquitto-ACLs dürfen kein `#` für Instanz-Benutzer enthalten.
+
+## 13. MCP
+
+Je Remote-Aktion eine Zeile in `api_mcp_tool`, die auf den Aktionsnamen aus 9 zeigt:
+
+```sql
+INSERT INTO api_mcp_tool (name, description, action, input_schema, is_read_only)
+VALUES ('home_device_switch',
+ 'Schaltet ein Gerät im Haus über die Heim-Instanz. Ergebnis in status: done, error, offline (Haus nicht erreichbar) oder pending (keine Antwort in 25 Sekunden). Nur on/off, kein toggle.',
+ 'home_device_switch',
+ '{"type":"object","properties":{
+    "device":{"type":"string","description":"ID des Geräts"},
+    "command":{"type":"string","enum":["on","off"]}},
+   "required":["device","command"]}',
+ 0);
+```
+
+- **`input_schema`** von der Zielaktion übernehmen, wenn sie auf dem Ziel schon ein MCP-Tool ist.
+- **`is_read_only=0`** für schaltende Aktionen. Ein read-only MCP-Server überspringt das Tool.
+- **Rechte:** Der Benutzer des MCP-API-Keys braucht das Recht aus `permission`, kein Admin.
+- **Neu laden:** `systemctl reload restapi-mcp.<instance>.service`.
+
+## 14. Einrichtung
+
+**Relay-Broker (öffentlicher Server):** Mosquitto mit TLS-Listener, Benutzer und ACL nach 12.1.
+
+**prod:**
+
+1. Core-Update (5 bis 7), `tools/metadata.py`, Dienste neu starten.
+2. Zeile `relay` in `api_mqtt_broker` (TLS, Benutzer, `status_topic`; `client_id`, `clean_session=0` und `run_as_user_id` erst für die Gegenrichtung nötig).
+3. Je Remote-Aktion: Zeile in `api_event_handler` (9) und in `api_mcp_tool` (13).
+
+**home:**
+
+1. Core-Update, `tools/metadata.py`, Dienste neu starten.
+2. Benutzer `relay` mit den Tabellenrechten, die die freigegebenen Aktionen brauchen.
+3. Zeile `relay` in `api_mqtt_broker` (5.2).
+4. Eintrag in `api_mqtt_message_bus` und `api_event_handler` mit Whitelist (10).
+5. msgservice neu starten, Präsenz prüfen: `mosquitto_sub -t 'restapi/relay/+/status' -v` zeigt `home online`.
+
+## 15. Offene Fragen
+
+1. **Doppelte Ausführung (`relay_inbox`):** QoS 1 stellt mindestens einmal zu. paho bestätigt eine Nachricht erst nach `on_message`, also nach der Aktion. Reißt die Verbindung in diesem Fenster ab, liefert der Broker die Anfrage nach dem Reconnect erneut. Später eine Tabelle mit bearbeiteten IDs, die bei einer Wiederholung nur die gespeicherte Antwort erneut schickt. Bis dahin Regel 11.2.
+2. **Ergebnisse nach `wait` und Fire-and-forget:** mit [process-result.md](process-result.md). Dann Status `accepted` statt `done`, wenn `api.action.call` `$async` liefert, und Abholen des Ergebnisses über eine Remote-Aktion auf `api_process_get_result`.
+3. **Passwortfeld im UI:** Wie wird eine Spalte in Listen verborgen und im Formular nur schreibbar? Vorhandene Mechanik (`control_config`) prüfen, sonst ergänzen.
+4. **Gegenrichtung (`home` → `prod`):** gleiche Bausteine, auf `prod` zusätzlich `client_id`, `clean_session=0`, `run_as_user_id` und der Eintrag aus 10. Wann?
+
+## 16. Später denkbar
+
+- Events statt nur Aktionen, z. B. Sensorwerte spiegeln: ein Plugin auf `insert` publiziert über `relay`, das Ziel schreibt per `mqtt_message`-Plugin.
+- Die Plugins und `remote_action_permission` als eigene Lösung `restapi.relay`. Die Core-Teile (5 bis 7) bleiben im Core.
+
+## 17. Tests
+
+- `api_mqtt_broker` ohne Zeile `default`: `api.mqtt` und msgservice lesen `api_setting` wie bisher.
+- msgservice mit nur `default`: Verhalten wie heute, aber mit `port` aus der Tabelle.
+- msgservice mit `default` und `relay`: zwei Worker, jeder abonniert nur seine Topics. Eine Aktion mit 20 Sekunden Laufzeit auf `relay` verzögert keine Geräte-Nachricht auf `default`.
+- Zwei Einträge im Message-Bus passen auf dasselbe Topic: beide Plugins bekommen den richtigen Präfix (6.2).
+- Präsenz: Start → `online` retained. Sauberes Beenden → `offline`. Netzwerk trennen → `offline` nach spätestens 1,5 × `keepalive`.
+- `api.mqtt.publish(..., broker="unbekannt")`: Exception. `broker="relay"` mit TLS: Verbindung mit Zertifikatsprüfung, falsches Zertifikat schlägt fehl.
+- Plugin-Verbindung mit `api.mqtt.client(broker="relay")` verdrängt die Session von msgservice nicht (zufällige Client-ID).
+- Remote-Aktion: `done` mit `output` der Zielaktion. Zielaktion löst `NotFound` aus: `error` mit Text. Andere Exception: `error` mit allgemeinem Text.
+- Aktion nicht auf der Whitelist: `error`, „Aktion nicht erlaubt“.
+- Ziel offline (retained `offline`): `offline` innerhalb von etwa 1 Sekunde, keine Anfrage gesendet.
+- Ziel online, aber Aktion braucht 30 Sekunden: `pending` nach 25 Sekunden, Warnung im Log des Ziels.
+- Anfrage mit abgelaufenem `expires` (z. B. Ziel war offline, Broker liefert nach): nicht ausgeführt, Log-Eintrag.
+- Handler `remote_action_send` ohne `target` in der Konfiguration: 400 „Remote-Aktion nicht konfiguriert“.
+- Rechte: Benutzer ohne Recht aus `permission`: 403. Mit Recht, aber kein Admin: erlaubt. Ohne `permission`: nur Admin.
+- MCP: Tool `home_device_switch` mit Nicht-Admin-Key mit passendem Recht schaltet. Ohne Recht: Fehler.
+- msgservice und `api.mqtt` mit paho 1.6.1 und mit paho 2.x: gleiches Verhalten, feste Client-ID wird übernommen.
+- `api_mqtt_broker`: Nicht-Admin sieht die Tabelle nicht (REST, MCP `query_records`). Update eines Passworts erzeugt keinen Eintrag in `api_audit_log`.
+
+## 18. Entscheidungen
+
+| Datum | Entscheidung |
+|---|---|
+| 10.12.2026 | Kanal über MQTT, kein Polling (Verzögerung). Beide Instanzen verbinden sich ausgehend mit einem Relay-Broker auf dem öffentlichen Server. |
+| 10.12.2026 | Keine Mosquitto-Bridge und kein eigener `relayservice.py`. msgservice bedient den Relay-Broker als zweiten Broker (ein `MqttWorker` je Broker). |
+| 10.12.2026 | Broker in eigener Tabelle `api_mqtt_broker` statt in `api_setting`. `api_mqtt_message_bus` verweist mit `broker_id` darauf. |
+| 10.12.2026 | Broker-Passwort in der Tabelle, abgesichert durch Admin-Rechte, verborgene Spalte, kein Audit-Log (5.3). |
+| 10.12.2026 | `qos` am Broker, nicht je Eintrag im Message-Bus. |
+| 10.12.2026 | Das Send-Plugin sendet direkt über den Relay-Broker (`api.mqtt.client(broker="relay")`), nicht über den lokalen Broker und msgservice. |
+| 10.12.2026 | Antwortweg synchron: Warten im Request mit eigener Subscription und lokalem `threading.Event`, höchstens 25 Sekunden. Kein gemeinsamer Zustand zwischen Prozessen. |
+| 10.12.2026 | Remote-Aktionen müssen in 20 Sekunden fertig sein. Kein Worker-Pool, kein Abbruch, kein hartes Zeitlimit. |
+| 10.12.2026 | Nur konfigurierte Remote-Aktionen: Ziel und Zielaktion aus `api_event_handler.config`. `remote_action_send` wird nicht unter eigenem Namen registriert. |
+| 10.12.2026 | Rechte über Tabellenrechte (`api.permission.validate`), ohne Konfiguration nur Admin. Ersatz-Tabelle `remote_action_permission` als Rechteträger. |
+| 10.12.2026 | Schutz gegen doppelte Ausführung (`relay_inbox`) später. Bis dahin nur idempotente Remote-Aktionen. |
+| 10.12.2026 | Präsenz über retained Status-Topic und Last Will gleich in der ersten Stufe. |
+| 10.12.2026 | Ein Broker-Benutzer je Instanz für msgservice und Plugins (eine Zeile `relay`). Keine getrennten Benutzer für Senden und Empfangen. |
+| 10.12.2026 | paho-mqtt: nur benannte Parameter, Callbacks in der alten Form, Version auf `>=1.6,<3` eingegrenzt. Umstellung auf `CallbackAPIVersion.VERSION2` später (7a). |
