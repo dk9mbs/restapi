@@ -1,6 +1,6 @@
 # Spezifikation: Output-Schema für MCP-Tools (`api_mcp_tool.output_schema`)
 
-Stand: 04.12.2026 · Status: Spezifikation, nicht umgesetzt · Repository: restapi (Core)
+Stand: 13.12.2026 · Status: **umgesetzt** (13.12.2026, siehe 12) · Repository: restapi (Core)
 
 ## 1. Problem
 
@@ -130,8 +130,8 @@ Der Agent ist nicht Teil dieser Spezifikation.
 
 ## 10. Offene Fragen
 
-1. **Prüfung durch das SDK:** Prüft das in `mcpservice.py` verwendete MCP-SDK `structuredContent` bereits gegen `outputSchema`? Dann entfällt die eigene Prüfung aus 6.3.
-2. **Reihenfolge der Einführung:** `outputSchema` erst melden, wenn `structuredContent` umgesetzt ist (beides in einem Schritt), damit kein Tool ein Schema ohne passendes Ergebnis meldet.
+1. ~~**Prüfung durch das SDK**~~ → beantwortet: Das MCP-SDK 2.3 meldet ein von Hand gesetztes `outputSchema`, prüft das Ergebnis aber nicht dagegen (nur bei Schemas aus der Funktionssignatur). `mcpservice.py` prüft deshalb selbst (12).
+2. ~~**Reihenfolge der Einführung**~~ → entschieden in [core-ai-preparation.md](core-ai-preparation.md), 4: `outputSchema` und `structuredContent` kommen in einem Schritt.
 3. ~~**Output-Schema für alle Aktionen**~~ → entschieden, siehe 11.
 
 ## 11. Entscheidungen
@@ -143,3 +143,12 @@ Der Agent ist nicht Teil dieser Spezifikation.
 - **Grund:** Eine Aktion hat heute keinen eigenen Datensatz, sie existiert nur als `publisher` in `api_event_handler`. Ein Schema an der Aktion bräuchte eine neue Tabelle. Am Tool ist die Änderung klein und sofort nutzbar.
 - **Bekannter Nachteil:** Fachlich gehört der Output zur Aktion: Sie liefert dasselbe `output` über MCP, `/v1.0/action/<action>`, eigene Endpunkte und `api.action.call`, und ein Tool kann es nicht ändern. Zeigen mehrere Tools auf dieselbe Aktion, steht das Schema mehrfach da und muss gleich gehalten werden.
 - **Später:** Brauchen eigene Endpunkte (Swagger-Doku, [plugin-api.md](plugin-api.md), 8.6) oder der KI-Agent (9) das Schema auch ohne MCP-Tool, kommt eine Tabelle `api_action` (`name`, `description`, `output_schema`). `output_schema` wandert dann dorthin, und das Tool erbt es. `input_schema` bleibt am Tool, weil ein Tool die Eingabe bewusst enger fassen kann als die Aktion.
+
+## 12. Stand der Umsetzung (13.12.2026)
+
+- **Datenbank:** `install/db/install.sql` legt `output_schema` als `text NULL` an (wie `input_schema`), mit `ADD COLUMN IF NOT EXISTS` direkt nach dem `CREATE TABLE api_mcp_tool`. `basedata.sql` trägt für das Beispiel-Tool `api_mcp_demo` ein Schema ein, nur wenn die Spalte leer ist. Danach `tools/metadata.py`.
+- **`mcpservice.py`:** `load_action_tools()` liest `output_schema` mit. `_load_output_schema()` liest das Schema und lässt es weg (Warnung im Log), wenn es kein JSON ist, die Wurzel kein Objekt ist oder `check_schema()` scheitert (Draft 2020-12, wenn das Schema kein `$schema` nennt). `ActionTool` meldet es als `output_schema` und prüft in `run()` das Ergebnis mit `jsonschema` vor dem Senden. Bei einer Abweichung: `ToolError` mit allgemeiner Meldung, Pfad und Grund im Log.
+- **`json_serial`:** Das `output` kommt als JSON-Antwort von `/v1.0/action/<action>` an. Datum und `Decimal` sind dort schon Text, ein zweites Serialisieren ist nicht nötig.
+- **Abhängigkeit:** `mcpservice.py` liest die Spalte immer mit. Der MCP-Server braucht deshalb eine restapi, deren Datenbank `output_schema` hat (`install.sh` bzw. `install.sql` vor dem Update des MCP-Servers einspielen). Fehlt die Spalte, kann er `api_mcp_tool` nicht lesen und meldet keine Plugin-Tools.
+- **Tests:** `test/test_mcp_output_schema.py` (Fälle aus 7), Aufruf mit `venv/mcp/bin/python -m unittest discover -v -s test -p 'test_mcp_output_schema.py'`.
+- **Offen:** `output_schema` für `api_process_get_result` kommt mit Stufe 1 aus [core-ai-preparation.md](core-ai-preparation.md) ([process-result.md](process-result.md)).

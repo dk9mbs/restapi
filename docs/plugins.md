@@ -228,6 +228,8 @@ id=output.get('id')
 Das aufgerufene Plugin ist eine normale Aktion (`api_event_handler`: `publisher=<action>`, `event=execute`, `type=before` bzw. `after`). Es gilt derselbe Vertrag wie bei `POST /api/v1.0/action/<action>` und bei den MCP-Tools: `input` rein, `output` raus, erst `before`, dann `after`. Welches Modul die Aktion ausführt, steht in `api_event_handler` und lässt sich ohne Codeänderung austauschen. Jeder Aufruf steht in `api_process_log`.
 
 - **Rückgabewerte nur synchron:** Nur ein Handler mit `run_async=0` füllt `output`, bevor `call()` zurückkehrt.
+- **Asynchrone Handler liefern eine Job-ID:** Hat die Aktion Handler mit `run_async=-1` (Warteschlange oder Thread), steht im `output` zusätzlich `$async`, eine Liste mit `process_id`, `handler` und `mode` (`queue` oder `thread`). Das Ergebnis holt der Aufrufer später mit der Aktion `api_process_get_result` ab: `api.action.call("api_process_get_result", {"process_id": ...})` liefert `status` (`waiting`, `running`, `done`, `error`), `output` und `error_text`. Abholen darf nur, wer die Aktion aufgerufen hat, oder ein Administrator. Der Schlüssel `$async` ist reserviert, Plugins schreiben ihn nicht selbst.
+- **Fehlertexte asynchroner Läufe:** Der Aufrufer sieht nur den Text von `api.errors.BadRequest`, `NotAllowed` und `NotFound`, bei jeder anderen Exception eine allgemeine Meldung. Details stehen in `api_process_log` (Spec: [process-result.md](process-result.md)).
 - **Fehlender Handler:** Ist die Aktion nicht registriert oder ausgeschaltet, löst `call()` `api.errors.ActionNotRegistered` aus (`err.action` ist der Name). Mit `required=False` gibt `call()` stattdessen `None` zurück, aber nur für die aufgerufene Aktion selbst, nicht für eine, die weiter unten in der Kette fehlt.
 - **Fehler:** Beim Aufrufer kommt eine Exception nur an, wenn die Aktion `raise_exception: True` hat. Sie kommt unverändert an, z. B. `api.errors.NotFound`.
 - **Gleiche Verbindung:** Ein synchroner Handler arbeitet mit dem Context des Aufrufers, also in derselben Transaktion.
@@ -239,7 +241,7 @@ Das aufgerufene Plugin ist eine normale Aktion (`api_event_handler`: `publisher=
 Alles in `params` kommt potenziell von außen: HTTP-Body, Query-Parameter, Geräte, MQTT.
 
 - **Pflichtfelder:** Fehlende Pflichtfelder sofort mit einer klaren Fehlermeldung abweisen.
-- **Typen und Wertebereiche:** Prüfen, zum Beispiel mit `int()`, `float()` oder einem regulären Ausdruck. Für Aktionen, die als MCP-Tool freigegeben sind, gibt `input_schema` in `api_mcp_tool` das Format vor. Prüfe trotzdem im Plugin.
+- **Typen und Wertebereiche:** Prüfen, zum Beispiel mit `int()`, `float()` oder einem regulären Ausdruck. Für Aktionen, die als MCP-Tool freigegeben sind, gibt `input_schema` in `api_mcp_tool` das Format vor. Prüfe trotzdem im Plugin. Das Gegenstück für das Ergebnis ist `output_schema` (siehe [Als MCP-Tool freigeben](#als-mcp-tool-freigeben)): Wer das `output` einer solchen Aktion ändert, passt auch das Schema an.
 - **Längen begrenzen:** besonders bei Texten, die gespeichert oder weitergeschickt werden.
 - **Kein `eval()` oder `exec()`** und kein `subprocess` mit Werten aus `params`.
 - **Pfade:** Dateipfade aus Eingaben gegen ein festes Basisverzeichnis prüfen (kein `..`).
@@ -345,6 +347,33 @@ def execute(context, plugin_context, params, api):
 - **Nur JSON:** Antworten, die kein JSON sind (Download, Text, HTML), und eigene Header pro Antwort sind nicht vorgesehen. Wer die volle Kontrolle über Flask braucht, schreibt den Endpunkt im Core unter `api/`.
 
 Vorhandene Endpunkte als `Resource`-Klasse, die ein `$app_start`-Plugin der alten Form mit `AppInfo.get_api("solution").add_resource(...)` registriert, laufen unverändert weiter. Für sie gilt: Anmeldung über `before_request` (`g.context`), Rechte selbst prüfen, mit `abort(400, ...)` bzw. `abort(500, ...)` antworten, keine Tracebacks und internen Details an den Client.
+
+## Als MCP-Tool freigeben
+
+Eine Aktion wird zum MCP-Tool, wenn sie eine aktive Zeile in `api_mcp_tool` hat. `mcpservice.py` liest die Tabelle beim Start und bei `systemctl reload restapi-mcp.<instance>.service` und ruft die Aktion über `/v1.0/action/<action>` auf.
+
+| Spalte | Inhalt |
+|---|---|
+| `name` | Name des Tools für das Modell |
+| `description` | Wann und wofür das Modell das Tool nutzt |
+| `action` | Name der Aktion (`api_event_handler.publisher`, `event=execute`) |
+| `input_schema` | JSON Schema der Argumente. `mcpservice.py` prüft die Argumente vor dem Aufruf dagegen. |
+| `output_schema` | Optional: JSON Schema des `output` der Aktion. Gemeldet als `outputSchema`, das Ergebnis kommt zusätzlich als `structuredContent`. |
+| `is_read_only` | `-1` liest nur, `0` schreibt (ein Server mit `DK9MBS_READ_ONLY=1` meldet schreibende Tools nicht) |
+| `is_enabled` | `-1` aktiv, `0` aus |
+
+Beispiel: das Tool `api_mcp_demo` in `install/db/basedata.sql`.
+
+Regeln für `output_schema` (Details in [mcp-output-schema.md](mcp-output-schema.md)):
+
+- **Wurzel ist ein Objekt** (`"type": "object"`), wie `params['output']`.
+- **Datum, Zeit und `Decimal` sind Text** (`"type": "string"`, bei Zeitpunkten optional `"format": "date-time"`), weil das `output` mit `json_serial` als JSON übertragen wird.
+- **`description` an den Feldern** sagt dem Modell, was ein Feld bedeutet und in welcher Einheit.
+- **Nicht zu eng:** `additionalProperties: false` nur, wenn die Aktion wirklich nichts anderes liefert.
+- **Prüfung:** Ist das Schema kein gültiges JSON oder kein gültiges JSON Schema, wird das Tool ohne `outputSchema` gemeldet (Warnung im Log). Passt ein Ergebnis nicht zum Schema, bekommt das Modell einen Fehler mit allgemeiner Meldung, die Abweichung steht im Log von `mcpservice.py`.
+- **Kein Ersatz für Prüfungen im Plugin:** Die Aktion ist auch ohne MCP erreichbar.
+
+**Asynchrone Aktionen:** Hat die Aktion eines Tools einen aktiven Handler mit `run_async=-1`, hängt `mcpservice.py` beim Laden an die Beschreibung einen festen Hinweis an: Das Tool liefert sofort `$async` mit der `process_id`, das Ergebnis holt das Modell mit dem Tool `api_process_get_result` ab. In `description` steht deshalb nur, was das Tool fachlich tut.
 
 ## Plugins in einer eigenen Lösung
 

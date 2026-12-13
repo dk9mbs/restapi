@@ -1,6 +1,6 @@
 # Spezifikation: Betroffene Datensätze für Plugins bei `update` und `delete` (restapi-Core)
 
-Stand: 28.11.2026 · Status: umgesetzt im Branch `features/plugin-affected-record-ids`, außer 4.5 · Repository: restapi (Core) · Auslöser: IoTSensorNet, `iot-room.md`, Abschnitt 5
+Stand: 28.11.2026 · Status: umgesetzt, 4.5 am 13.12.2026 nachgezogen · Repository: restapi (Core) · Auslöser: IoTSensorNet, `iot-room.md`, Abschnitt 5
 
 ## 1. Problem
 
@@ -100,11 +100,15 @@ Vorschlag:
 - Passen mehr Datensätze auf den Filter, wird `params['affected_record_ids']=None` gesetzt, zusätzlich `params['affected_record_ids_truncated']=True`.
 - Ein Plugin, das die IDs zwingend braucht, entscheidet dann selbst: abbrechen (Exception) oder ignorieren.
 
-### 4.5 Datensatzrechte mit beliebigem PK (später)
+### 4.5 Datensatzrechte mit beliebigem PK
 
-`_get_record_permission_clause()` (`core/baseparser.py`) setzt heute die Spalte `id` fest ein: `api_fn_rec_permission(..., <alias>.id, 'READ')`. Bei einer Tabelle mit `enable_record_permission` und einem anders benannten PK schlägt die Anweisung mit einem SQL-Fehler fehl. `get_select_ids()` verwendet dieselbe Klausel und hätte denselben Fehler.
+`_get_record_permission_clause()` (`core/baseparser.py`) setzte anfangs die Spalte `id` fest ein: `api_fn_rec_permission(..., <alias>.id, 'READ')`. Bei einer Tabelle mit `enable_record_permission` und einem anders benannten PK schlug die Anweisung mit einem SQL-Fehler fehl. `get_select_ids()` verwendet dieselbe Klausel und hatte denselben Fehler.
 
-Entscheidung vom 28.11.2026: Das Feature wird ohne diesen Fix umgesetzt, der Fix folgt später. Bis dahin betrifft der Fehler nur Tabellen mit Datensatzrechten und einem PK, der nicht `id` heißt. Geplant ist: Die Klausel nimmt `id_field_name` aus `self._table_aliases[alias]['meta']`. Dort steht die ganze `api_table`-Zeile. `api_fn_rec_permission` erwartet `record_id varchar(50)`, String-PKs gehen also. Issue: [#167](https://github.com/dk9mbs/restapi/issues/167).
+Entscheidung vom 28.11.2026: Das Feature wird ohne diesen Fix umgesetzt, der Fix folgt später (Issue [#167](https://github.com/dk9mbs/restapi/issues/167)).
+
+**Umgesetzt am 13.12.2026:** Die Klausel nimmt `id_field_name` aus `self._table_aliases[alias]['meta']` (die ganze `api_table`-Zeile), ohne Eintrag weiter `id`. Alias und Spaltenname werden wie in `get_select_ids()` als Bezeichner geprüft. Tests: `test/test_record_permission_pk.py` (`select` über FetchXML und FetchSQL, `update`, `delete` und `get_select_ids()` mit Int-PK, String-PK, unverändertes Verhalten bei `id`).
+
+Die Anweisung läuft damit auch bei einem String-PK. `api_fn_rec_permission` vergleicht den Wert aber nur mit `api_group_rec_permission.record_id_int`. Freigaben für String-PKs (`record_id_str`) werden deshalb noch nicht berücksichtigt, solche Datensätze sind nicht sichtbar. Das ist ein eigenes Folgethema (9).
 
 ### 4.6 Eigenheit im `after`-Lauf
 
@@ -153,6 +157,7 @@ def execute(context, plugin_context, params):
 - `old_value` in `params['data']` unabhängig vom Audit-Log befüllen.
 - Das `SELECT` des Audit-Logs läuft über `get_select()`. Es trifft deshalb nicht genau die Datensätze des `UPDATE` (Filter `_only_unreaded`, Paging, Reihenfolge zu den Datensatzrechten, siehe 4.3).
 - `params['data'][<id_field_name>]` im `after`-Lauf nur bei `insert` setzen (4.6).
+- `api_fn_rec_permission` auch mit `record_id_str` vergleichen, damit Freigaben für String-PKs wirken (4.5).
 
 ## 10. Tests (restapi `test/`)
 
@@ -169,7 +174,7 @@ Mit einem Test-Plugin, das `params` in eine Testtabelle oder ein Modul-Attribut 
 9. Alle drei Parser: `FetchXmlParser`, `FetchSqlParser`, ORM.
 10. `cancel` in `before`: Die Anweisung entfällt, und `params['affected_record_ids']` war trotzdem gesetzt.
 11. Tabelle mit anders benanntem PK (nicht `id`, z. B. String-PK): `params['id_field_name']` ist der Name aus `api_table`, `params['affected_record_ids']` enthält dessen Werte.
-12. Dasselbe mit `enable_record_permission` (setzt 4.5 voraus).
+12. Dasselbe mit `enable_record_permission` (4.5, `test/test_record_permission_pk.py`).
 
 ## 11. Auswirkung auf IoTSensorNet
 

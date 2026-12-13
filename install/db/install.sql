@@ -677,6 +677,16 @@ delimiter ;
 call api_proc_process_log_cascade();
 DROP PROCEDURE IF EXISTS api_proc_process_log_cascade;
 
+/* Job id and result of async actions (docs/process-result.md, 5) */
+ALTER TABLE api_process_log
+    ADD COLUMN IF NOT EXISTS output_msg longtext NULL COMMENT 'params[output] of async action runs' AFTER response_msg,
+    ADD COLUMN IF NOT EXISTS public_error_text varchar(1000) NULL COMMENT 'error text the caller of an async action may see' AFTER error_text,
+    ADD COLUMN IF NOT EXISTS user_id int NULL COMMENT 'caller of an async action';
+ALTER TABLE api_process_log
+    ADD CONSTRAINT api_process_log_user FOREIGN KEY IF NOT EXISTS (user_id) REFERENCES api_user(id) ON DELETE SET NULL;
+ALTER TABLE api_process_log
+    MODIFY status_id int NOT NULL DEFAULT '0' COMMENT '0=Pending 5=Worker (running, queue) 10=Success 20=Error 30=Timeout';
+
 /* Bugfixing api_process_log */
 
 
@@ -1172,6 +1182,8 @@ CREATE TABLE IF NOT EXISTS api_mcp_tool (
     PRIMARY KEY(id),
     UNIQUE KEY(name)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8;
+-- docs/mcp-output-schema.md: JSON Schema of the output of the action (outputSchema, structuredContent)
+ALTER TABLE api_mcp_tool ADD COLUMN IF NOT EXISTS output_schema text NULL COMMENT 'JSON-Schema des Ergebnisses (output der Aktion)' AFTER input_schema;
 /* End MCP Server */
 
 /* Module store (docs/module-store.md) */

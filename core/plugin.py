@@ -10,11 +10,18 @@ from core import log
 from core.appinfo import AppInfo
 from core.context import ContextProxy
 from core.database import Recordset
-from core.exceptions import ActionNotRegistered
+from core.exceptions import ActionNotRegistered, RestApiBadRequest, RestApiNotAllowed, RestApiNotFound
 
 from core.jsontools import json_serial
 
 logger=log.create_logger(__name__)
+
+# reserved key in params['output'] of an action with async handlers (docs/process-result.md, 4)
+ASYNC_KEY="$async"
+
+# errors whose text the caller of an async action may see (public_error_text, docs/process-result.md, 7)
+PUBLIC_ERRORS=(RestApiBadRequest, RestApiNotAllowed, RestApiNotFound)
+PUBLIC_ERROR_MAX_LEN=1000
 
 #
 # True if execute() can be called with four positional arguments
@@ -98,25 +105,31 @@ class AsyncWrapper(threading.Thread):
         self._context=AppInfo.create_context(session_id)
 
     def run(self):
-        connection=self._context.get_connection()
-        cursor=connection.cursor()
         status_id=10
+        public_error_text=None
 
         try:
-            call_plugin(self._fn, self._context, self._plugin_context, self._params)
-        except Exception as err:
-            logger.exception(f"Exception: {err}")
-            self._plugin_context['response']['error_text']=str(err)
-            status_id=20
+            try:
+                call_plugin(self._fn, self._context, self._plugin_context, self._params)
+            except Exception as err:
+                logger.exception(f"Exception: {err}")
+                self._plugin_context['response']['error_text']=str(err)
+                status_id=20
+                if isinstance(err, PUBLIC_ERRORS):
+                    public_error_text=str(err)
+                # the thread has no caller that could get the exception (raise_exception):
+                # write the end status instead (docs/process-result.md, 5.1)
 
-            # copy from sync event on 18.06.2023
-            if self._config.get_value('raise_exception', False)==True:
-                raise err
-
-        ProcessTools.set_process_status(self._context,self._plugin_context,status_id)
-
-        AppInfo.save_context(self._context, True)
-        AppInfo.logoff(self._context)
+            # status and result in one statement: a caller never sees the end status without result
+            if self._plugin_context['trigger']=="execute":
+                output=self._params.get('output', None) if isinstance(self._params, dict) else None
+                ProcessTools.set_process_status(self._context,self._plugin_context,status_id,
+                    result=ProcessTools.process_result(output, public_error_text))
+            else:
+                ProcessTools.set_process_status(self._context,self._plugin_context,status_id)
+        finally:
+            AppInfo.save_context(self._context, True)
+            AppInfo.logoff(self._context)
 
 
 class Config():
@@ -181,6 +194,11 @@ class Plugin:
         if not cancelled:
             handler.execute('after', params)
 
+        # job ids of the async handlers (queue and thread), docs/process-result.md, 4
+        async_runs=handler.get_async_runs()
+        if async_runs!=[] and isinstance(params['output'], dict):
+            params['output'][ASYNC_KEY]=async_runs
+
         return params['output']
 
     def __init__(self,context, publisher, trigger, process_id=None):
@@ -189,6 +207,7 @@ class Plugin:
         self._trigger=trigger
         self._process_id=process_id
         self._plugins=[]
+        self._async_runs=[]
         self.read()
 
     def read(self):
@@ -237,6 +256,13 @@ class Plugin:
         return list(self._plugins)
 
     #
+    # Async handlers started or queued by execute() (not in the timer service, which
+    # runs an existing entry): [{"process_id", "handler", "mode": "queue"|"thread"}]
+    #
+    def get_async_runs(self):
+        return list(self._async_runs)
+
+    #
     # Returns True if a sync plugin of this type set plugin_context['cancel']
     # (or plugin_context['response']['cancel']). All plugins run to the end first.
     # Async and queued plugins cannot cancel.
@@ -266,6 +292,11 @@ class Plugin:
                     if SyncWrapper.is_cancelled(plugin_context, status_id):
                         cancelled=True
                 else:
+                    if self._process_id==None:
+                        self._async_runs.append({"process_id": plugin_context['process_id'],
+                            "handler": p['plugin_module_name'],
+                            "mode": "queue" if p['run_queue']==-1 else "thread"})
+
                     if p['run_queue']==0:
                         task=AsyncWrapper(mod.execute, self._context, plugin_context, params, config)
                         task.setDaemon(False)
@@ -293,17 +324,31 @@ class ProcessTools(object):
         finally:
             connection.close()
 
+    #
+    # Caller of an async action (user_id in api_process_log), None otherwise.
+    # Only known here: the timer service and AsyncWrapper run as system.
+    #
+    @staticmethod
+    def _caller_user_id(context, plugin_context):
+        if plugin_context['run_async']==0 or plugin_context['trigger']!="execute":
+            return None
+        try:
+            return context.get_user_id()
+        except Exception:
+            return None
+
     @staticmethod
     def create_process(context, plugin_context, params):
         connection=context.get_connection()
         cursor=connection.cursor()
-        sql=f"""INSERT INTO api_process_log (id,request_msg,event_handler_id,run_async,config)
-        VALUES (%s,%s,%s,%s,%s)
+        sql=f"""INSERT INTO api_process_log (id,request_msg,event_handler_id,run_async,config,user_id)
+        VALUES (%s,%s,%s,%s,%s,%s)
         ON DUPLICATE KEY UPDATE status_id=status_id, retries=retries+1;
         """
         cursor.execute(sql,[plugin_context['process_id'],
                     json.dumps(params, default=json_serial), plugin_context['event_handler_id'],
-                    plugin_context['run_async'], str(plugin_context['config'])
+                    plugin_context['run_async'], str(plugin_context['config']),
+                    ProcessTools._caller_user_id(context, plugin_context)
                 ])
         connection.commit()
 
@@ -317,20 +362,29 @@ class ProcessTools(object):
         connection.commit()
         cursor.close()
 
+    #
+    # End status of a plugin run. result: (output_msg, public_error_text) of an async
+    # action (process_result), written in the same statement as the status.
+    #
     @staticmethod
-    def set_process_status(context,plugin_context, status_id):
+    def set_process_status(context,plugin_context, status_id, result=None):
         connection=context.get_connection()
         cursor=connection.cursor()
 
         if str(plugin_context['response']['status_code'])!="0" and str(plugin_context['response']['status_code'])!="200":
             status_id=20
 
+        values=[plugin_context['response']['status_code'],plugin_context['response']['payload'],
+                status_id,plugin_context['response']['error_text'],datetime.datetime.now()]
+        result_sql=""
+        if result!=None:
+            result_sql=",output_msg=%s,public_error_text=%s"
+            values.extend(result)
+
         sql=f"""UPDATE api_process_log
-        SET response_code=%s,response_msg=%s,status_id=%s,error_text=%s,response_on=NOW(),last_retry_on=%s
+        SET response_code=%s,response_msg=%s,status_id=%s,error_text=%s,response_on=NOW(),last_retry_on=%s{result_sql}
         WHERE id=%s"""
-        cursor.execute(sql,[plugin_context['response']['status_code'],plugin_context['response']['payload'],
-                            status_id,plugin_context['response']['error_text'],datetime.datetime.now(),
-                            plugin_context['process_id']])
+        cursor.execute(sql,values+[plugin_context['process_id']])
 
         connection.commit()
         
@@ -340,6 +394,21 @@ class ProcessTools(object):
 
         connection.commit()
         cursor.close()
+
+    #
+    # Result of an async action run for api_process_get_result (docs/process-result.md, 5.1):
+    # (output_msg, public_error_text) for set_process_status. output_msg is params['output']
+    # without the reserved key $async as json.
+    #
+    @staticmethod
+    def process_result(output, public_error_text=None):
+        if isinstance(output, dict):
+            output={k: v for k, v in output.items() if k!=ASYNC_KEY}
+
+        if public_error_text!=None:
+            public_error_text=public_error_text[:PUBLIC_ERROR_MAX_LEN]
+
+        return (json.dumps(output, default=json_serial) if output!=None else None, public_error_text)
 
     @staticmethod
     def create_context(publisher, trigger, type, event_handler_id, run_async, plugin_config, process_id, inline_code,is_single_instance, **kwargs):

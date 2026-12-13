@@ -36,6 +36,7 @@ from mcp.server.mcpserver import MCPServer
 from mcp.server.mcpserver.exceptions import ToolError
 from mcp.server.mcpserver.resources import FunctionResource
 from mcp.server.mcpserver.tools import Tool
+from mcp.types import CallToolResult
 from pydantic import BaseModel, Field
 
 # --------------------------------------------------------------------------- Konfiguration
@@ -313,7 +314,16 @@ def load_doc_resources() -> None:
 # --------------------------------------------------------------------------- Plugin-Tools (Actions)
 class ActionTool(Tool):
     """MCP-Tool mit frei definiertem JSON-Schema aus api_mcp_tool.input_schema.
-    Validiert die Argumente selbst und reicht sie 1:1 an die Action weiter."""
+    Validiert die Argumente selbst und reicht sie 1:1 an die Action weiter.
+    Mit api_mcp_tool.output_schema meldet es ein outputSchema und liefert das output
+    der Action zusätzlich als structuredContent (docs/mcp-output-schema.md)."""
+
+    action_output_schema: dict[str, Any] | None = None
+
+    @property
+    def output_schema(self) -> dict[str, Any] | None:
+        # Das MCP-SDK prüft ein von Hand gesetztes outputSchema nicht, das macht run().
+        return self.action_output_schema
 
     async def run(self, arguments: dict[str, Any], context: Any, convert_result: bool = False) -> Any:
         try:
@@ -321,13 +331,73 @@ class ActionTool(Tool):
         except jsonschema.ValidationError as err:
             raise ToolError(f"Ungültige Argumente für {self.name}: {err.message}") from err
         result = await self.fn(arguments)
-        return self.fn_metadata.convert_result(result) if convert_result else result
+        if not convert_result:
+            return result
+
+        converted = self.fn_metadata.convert_result(result)
+        if self.action_output_schema is None or not isinstance(converted, CallToolResult):
+            return converted
+
+        # Das output kommt als JSON von der restapi (json_serial): Datum und Decimal sind schon Text.
+        try:
+            jsonschema.validate(result, self.action_output_schema)
+        except jsonschema.ValidationError as err:
+            path = "/".join(str(p) for p in err.absolute_path) or "(Wurzel)"
+            log.error("Tool '%s': Ergebnis passt nicht zum output_schema bei %s: %s", self.name, path, err.message)
+            raise ToolError(f"Ergebnis von {self.name} passt nicht zum gemeldeten Schema.") from None
+        return converted.model_copy(update={"structured_content": result})
+
+
+def _load_output_schema(name: str, text: Any) -> dict[str, Any] | None:
+    """api_mcp_tool.output_schema als JSON Schema, None ohne Schema. Ein ungültiges Schema ist
+    ein Konfigurationsfehler: Warnung im Log, das Tool bleibt ohne outputSchema nutzbar."""
+    if text is None or str(text).strip() == "":
+        return None
+    try:
+        schema = json.loads(text)
+    except ValueError:
+        log.warning("Tool '%s': output_schema ist kein gültiges JSON – Tool ohne outputSchema", name)
+        return None
+    if not isinstance(schema, dict) or schema.get("type") != "object":
+        log.warning("Tool '%s': output_schema muss ein Objekt beschreiben (\"type\": \"object\") – "
+                    "Tool ohne outputSchema", name)
+        return None
+    try:
+        jsonschema.validators.validator_for(schema, default=jsonschema.Draft202012Validator).check_schema(schema)
+    except jsonschema.SchemaError as err:
+        log.warning("Tool '%s': output_schema ist kein gültiges JSON Schema (%s) – Tool ohne outputSchema",
+                    name, err.message)
+        return None
+    return schema
 
 
 _action_tool_names: set[str] = set()   # aktuell registrierte Plugin-Tools (für das Neuladen)
 
+# Hinweis an der Beschreibung von Tools, deren Aktion asynchron läuft (docs/process-result.md, 6.1)
+ASYNC_HINT = ("Hinweis: Dieses Tool läuft asynchron. Es liefert sofort eine process_id in $async, "
+              "nicht das Ergebnis. Das Ergebnis mit api_process_get_result und dieser process_id abholen.")
 
-def _build_action_tool(row: dict[str, Any]) -> Tool | None:
+
+def _describe(description: str, is_async: bool) -> str:
+    """Beschreibung des Tools, bei asynchronen Aktionen mit ASYNC_HINT (nicht doppelt)."""
+    if not is_async or ASYNC_HINT in description:
+        return description
+    return f"{description}\n\n{ASYNC_HINT}"
+
+
+async def _load_async_actions() -> set[str]:
+    """Aktionen der MCP-Tools mit asynchronem Handler (Aktion api_mcp_async_actions).
+    Fehlt die Aktion (ältere restapi) oder schlägt der Aufruf fehl: keine Hinweise."""
+    try:
+        result = await _request("/v1.0/action/api_mcp_async_actions", payload={})
+    except Exception as err:
+        log.warning("Asynchrone Aktionen nicht lesbar (%s) – Tools ohne Hinweis zu $async", err)
+        return set()
+    actions = result.get("actions", []) if isinstance(result, dict) else []
+    return {a for a in actions if isinstance(a, str)}
+
+
+def _build_action_tool(row: dict[str, Any], async_actions: set[str] | None = None) -> Tool | None:
     name = row["name"]
     action = row["action"]
     is_read_only = str(row.get("is_read_only", "0")) == "-1"
@@ -343,9 +413,11 @@ def _build_action_tool(row: dict[str, Any]) -> Tool | None:
     async def call_action(arguments: dict[str, Any]) -> Any:
         return await _request(f"/v1.0/action/{action}", payload=arguments)
 
-    base = Tool.from_function(call_action, name=name, description=row.get("description") or name)
+    description = _describe(row.get("description") or name, action in (async_actions or set()))
+    base = Tool.from_function(call_action, name=name, description=description)
     tool = ActionTool(**{k: getattr(base, k) for k in Tool.model_fields})
     tool.parameters = schema
+    tool.action_output_schema = _load_output_schema(name, row.get("output_schema"))
     return tool
 
 
@@ -353,18 +425,20 @@ async def load_action_tools() -> None:
     """Liest alle aktiven Einträge aus api_mcp_tool und registriert sie als MCP-Tools.
     Beim erneuten Aufruf (SIGHUP) werden neue Tools ergänzt, geänderte ersetzt und
     gelöschte bzw. deaktivierte entfernt. Generische Tools bleiben unberührt."""
-    xml = _select_xml("api_mcp_tool", ["name", "description", "action", "input_schema", "is_read_only"],
+    xml = _select_xml("api_mcp_tool", ["name", "description", "action", "input_schema", "output_schema",
+                                      "is_read_only"],
                       [Condition(field="is_enabled", value="-1")])
     try:
         rows = await _post(xml)
     except Exception:
         log.exception("api_mcp_tool konnte nicht gelesen werden – Plugin-Tools bleiben unverändert")
         return
+    async_actions = await _load_async_actions()
 
     tools: dict[str, Tool] = {}
     for row in rows if isinstance(rows, list) else []:
         try:
-            tool = _build_action_tool(row)
+            tool = _build_action_tool(row, async_actions)
         except Exception:
             log.exception("Tool '%s' konnte nicht registriert werden", row.get("name"))
             continue

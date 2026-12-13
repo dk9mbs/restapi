@@ -1,6 +1,6 @@
 # Spezifikation: Core-Vorbereitung für die KI
 
-Stand: 05.12.2026 · Status: **Spezifikation, zur Umsetzung freigegeben** · Repository: restapi (Core)
+Stand: 13.12.2026 · Status: **Spezifikation, zur Umsetzung freigegeben**, Stufen 1 und 2 umgesetzt (13.12.2026) · Repository: restapi (Core)
 
 Dieses Dokument ist der Umsetzungsauftrag für alle Änderungen am Core, die die KI-Agenten aus [ai-agent.md](ai-agent.md) voraussetzen. Die Agenten selbst sind **nicht** Teil davon. Die Einzelheiten stehen in den verlinkten Specs; hier stehen Umfang, Reihenfolge, Festlegungen für offene Fragen und die Abnahmekriterien.
 
@@ -8,8 +8,8 @@ Dieses Dokument ist der Umsetzungsauftrag für alle Änderungen am Core, die die
 
 | Stufe | Inhalt | Details in |
 |---|---|---|
-| 1 | Job-ID und Ergebnis für asynchrone Aktionen | [process-result.md](process-result.md) |
-| 2 | `output_schema` für MCP-Tools | [mcp-output-schema.md](mcp-output-schema.md) |
+| 1 | Job-ID und Ergebnis für asynchrone Aktionen (umgesetzt) | [process-result.md](process-result.md) |
+| 2 | `output_schema` für MCP-Tools (umgesetzt) | [mcp-output-schema.md](mcp-output-schema.md) |
 | 3 | Zeitplan mit Cron (`api_schedule`, `api_scheduler`) | [ai-agent.md](ai-agent.md), 4.8.4 |
 | 4 | Kontextordner `ai/` für Core und Lösungen | [ai-agent.md](ai-agent.md), 4.5.1 und 4.5.2 |
 | 5 | Fassade `api.ai` mit Adapter für die Claude-API | [ai-agent.md](ai-agent.md), 3; dieses Dokument, 6 |

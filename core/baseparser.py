@@ -48,8 +48,14 @@ class BaseParser:
         if value['meta']['enable_record_permission']==0:
             return where_clause
 
+        # primary key column from api_table.id_field_name, not always 'id'
+        id_field_name=value['meta'].get('id_field_name', None) or 'id'
+        for identifier in (value['alias'], id_field_name):
+            if not _IDENTIFIER.match(identifier):
+                raise NameError(f"identifier not allowed in record permission: {identifier}")
+
         username=escape_string(self._context.get_username())
-        result=f" api_fn_rec_permission('{username}','{value['name']}',{value['alias']}.id, 'READ') "
+        result=f" api_fn_rec_permission('{username}','{value['name']}',{value['alias']}.{id_field_name}, 'READ') "
 
         if where_clause!="" and where_clause!=None:
             return f"({where_clause}) AND ({result})"
