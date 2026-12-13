@@ -39,7 +39,7 @@ Ein Plugin der neuen Form importiert nichts aus `core/` oder `services/`. Modell
 | `api.process` | `set_status_info(text)`, `cancel()` |
 | `api.file` | `read`, `create`, `update`, `exists` für Dateien in `api_file`, `read_upload` für den Text einer mit `/v1.0/import` hochgeladenen Datei (`params['data']['file_full_name']`, mit `binary=True` die Bytes) |
 | `api.xml` | `read(xml, event, globals=None, aliases=None, callback=None)`: löst für jedes Element ein Event mit seinem Pfad als Publisher aus, siehe [xml-import.md](xml-import.md) |
-| `api.mqtt` | `publish(topic, payload, retain=False)` (`$instance` im Topic wird ersetzt), `client()` als Context-Manager |
+| `api.mqtt` | `publish(topic, payload, retain=False, broker="default", qos=None)` (`$instance` im Topic wird ersetzt), `client(broker="default")` als Context-Manager. `broker` ist ein Profil aus `api_mqtt_broker` ([mqtt-relay.md](mqtt-relay.md)) |
 | `api.template` | `from_string(text)`, `from_file(path)`, `register_function`/`register_filter` (nur in `$app_start`). Jedes Template kennt die Variable `api`: eigene Template-Funktionen bekommen sie als erstes Argument (`{{ meine_funktion(api, ...) }}`) |
 | `api.endpoint` | `register(url, action, methods=['POST'])` (nur in `$app_start`, siehe [Eigene Endpunkte](#eigene-endpunkte)) |
 | `api.request` | `files(name='file')`: hochgeladene Dateien in einer Aktion hinter einem Endpunkt |

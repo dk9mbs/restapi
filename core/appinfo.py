@@ -239,6 +239,17 @@ class AppInfo:
     def system_credentials(cls, connection=None):
         return cls._get_user_credentials('system', connection)
 
+    #
+    # Credentials of the user with the given id (e.g. run_as_user_id of a
+    # MQTT broker in msgservice), None if there is no such user.
+    #
+    @classmethod
+    def user_credentials_by_id(cls, user_id, connection=None):
+        sql="""
+        SELECT * FROM api_user WHERE id=%s;
+        """
+        return cls._fetch_one(sql, (user_id,), connection)
+
     @classmethod
     def user_credentials_by_apikey(cls, apikey, connection=None):
         return cls._get_user_credentials_by_apikey(apikey, connection)

@@ -209,10 +209,10 @@ Ohne `username` gilt der angemeldete Benutzer des Plugin-Laufs.
 
 | Aufruf | Bisher |
 |---|---|
-| `api.mqtt.client()` (Context-Manager) | `MqttClient(context)` |
-| `api.mqtt.publish(topic, payload, retain=False)` | `with MqttClient(context) as c: c.publish(...)` |
+| `api.mqtt.client(broker="default")` (Context-Manager) | `MqttClient(context, broker=...)` |
+| `api.mqtt.publish(topic, payload, retain=False, broker="default", qos=None)` | `with MqttClient(context, broker=...) as c: c.publish(...)` |
 
-`$instance` im Topic wird wie in `api_mqtt_endpoint` durch die Instanz-ID ersetzt.
+`$instance` im Topic wird wie in `api_mqtt_endpoint` durch die Instanz-ID ersetzt. `broker` ist ein Profil aus `api_mqtt_broker` ([mqtt-relay.md](mqtt-relay.md), 7), ein unbekanntes oder inaktives Profil löst `MqttBrokerNotFound` aus. `qos=None` nimmt die Vorgabe des Profils. `publish` wartet höchstens 10 Sekunden, bis die Nachricht übergeben ist (bei `qos>0` bis zur Bestätigung des Brokers). Plugin-Verbindungen haben immer eine zufällige Client-ID.
 
 **`api.xml`: XML lesen** (05.12.2026, Entscheidung zu 12.1)
 
@@ -641,7 +641,7 @@ Jede Zeile ist mindestens ein Test. „Unit“ steht für `test/test_plugin_api_
 | `api.db.commit` | ruft `commit()` am echten Context auf, nicht am Proxy | eingefügter Datensatz ist nach `commit()` über eine zweite Verbindung sichtbar, vorher nicht; im synchronen und im asynchronen Plugin. Die Testtabelle hat keine registrierten Plugins, sonst committet `ProcessTools.create_process` schon vorher (siehe 5.6) |
 | `api.process.set_status_info`, `cancel` | `cancel()` setzt `plugin_context['cancel']` | Statustext in `api_process_log`, über eine zweite Verbindung sofort lesbar; ein vorher im selben Plugin-Lauf eingefügter, noch nicht committeter Datensatz ist danach über eine zweite Verbindung nicht sichtbar; `cancel()` in einem synchronen `before`-Plugin verwirft ein `insert` |
 | `api.file.*` | Weiterreichen an `File` | Datei anlegen, prüfen, lesen, ändern, danach löschen |
-| `api.mqtt.client`, `publish` | `MqttClient` als Attrappe: Topic mit ersetztem `$instance`, Payload, `retain`, Verbindung wird geschlossen. Ohne Broker, deshalb nur Unit | – |
+| `api.mqtt.client`, `publish` | `MqttClient` als Attrappe: Broker-Profil, Topic mit ersetztem `$instance`, Payload, `qos` (Vorgabe des Profils), `retain`, Warten auf die Übergabe, Verbindung wird geschlossen. Ohne Broker, deshalb nur Unit | – |
 | `api.template.*` | `register_function`/`register_filter` registrieren und werden in `tearDown` entfernt | `from_string` rendert mit einer registrierten Funktion |
 | `api.endpoint.register`, `api.request.files` | – | siehe 9.5 |
 | `api.json.*` | `dumps` mit Datum und `Decimal`, `merge` | – |

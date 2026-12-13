@@ -65,8 +65,8 @@ EXPECTED_API={
         'table_info': '(table_name=None, table_alias=None, table_id=None)',
     },
     'mqtt': {
-        'client': '()',
-        'publish': '(topic, payload, retain=False)',
+        'client': "(broker='default')",
+        'publish': "(topic, payload, retain=False, broker='default', qos=None)",
     },
     'permission': {
         'is_admin': '(username=None)',
@@ -454,16 +454,25 @@ class TestPluginApiUnit(unittest.TestCase):
     def test_mqtt_client(self):
         with mock.patch.object(plugin_api, 'MqttClient') as client:
             self.assertIs(self.api.mqtt.client(), client.return_value)
-            client.assert_called_with(self.context)
+            client.assert_called_with(self.context, broker="default")
+            self.api.mqtt.client(broker="relay")
+            client.assert_called_with(self.context, broker="relay")
 
     def test_mqtt_publish(self):
         with mock.patch.object(plugin_api, 'MqttClient') as client, \
                 mock.patch.object(plugin_api.AppInfo, 'get_current_config', return_value="inst1"):
+            client.return_value.qos=1
             paho=client.return_value.__enter__.return_value
             self.api.mqtt.publish("restapi/$instance/x", "payload", retain=True)
-            client.assert_called_with(self.context)
-            paho.publish.assert_called_with("restapi/inst1/x", "payload", retain=True)
+            client.assert_called_with(self.context, broker="default")
+            paho.publish.assert_called_with("restapi/inst1/x", "payload", qos=1, retain=True)
+            paho.publish.return_value.wait_for_publish.assert_called_with(timeout=10)
+            paho.loop_stop.assert_called()
             client.return_value.__exit__.assert_called()
+
+            self.api.mqtt.publish("a/b", "p", broker="relay", qos=0)
+            client.assert_called_with(self.context, broker="relay")
+            paho.publish.assert_called_with("a/b", "p", qos=0, retain=False)
 
     def test_template_register_function(self):
         fn=lambda: "x"

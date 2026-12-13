@@ -1,6 +1,6 @@
 # Spezifikation: MQTT-Relay zwischen restapi-Instanzen (Remote-Aktionen)
 
-Stand: 13.12.2026 · Status: **Spezifikation**, Konzept abgestimmt, nicht umgesetzt · Repository: restapi (Core) und Plugins
+Stand: 13.12.2026 · Status: **umgesetzt** (erste Stufe, `prod` → `home`, siehe 19) · Repository: restapi (Core) und Plugins
 
 Instanz-IDs: `prod` (Server, öffentlich erreichbar) und `home` (zu Hause, aus dem Internet nicht erreichbar).
 
@@ -291,8 +291,10 @@ Entschieden am 13.12.2026, gehört zur ersten Stufe. Baut auf [process-result.md
 
 ```json
 {"id": "3f2a9c1e...", "status": "accepted", "process_id": "…",
- "output": {"$async": {"process_id": "…", "handler": "…", "mode": "queue"}}, "error_text": null}
+ "output": {"$async": [{"process_id": "…", "handler": "…", "mode": "queue"}]}, "error_text": null}
 ```
+
+  `$async` ist eine Liste (ein Eintrag je asynchronem Handler, [process-result.md](process-result.md)). `process_id` ist die des ersten Eintrags.
 
 - **Abholen:** eine zweite Remote-Aktion mit `remote_action_send` und Zielaktion `api_process_get_result`, z. B. `home_process_result`:
 
@@ -480,3 +482,30 @@ VALUES ('home_device_switch',
 | 13.12.2026 | Passwortfeld im UI nicht gesondert gesteuert: Administratoren sehen `password` im Klartext in Listen und im Formular. Schutz allein über die Tabellenrechte (nur Administratoren), kein Audit-Log, keine Plugins auf der Tabelle (5.3). |
 | 13.12.2026 | Asynchrone Zielaktionen in der ersten Stufe: Antwort `accepted` mit `process_id`, Ergebnis über eine Remote-Aktion auf `api_process_get_result` (9.3). Fire-and-forget nur über asynchrone Zielaktionen, kein Senden ohne Antwort. |
 | 13.12.2026 | Gegenrichtung `home` → `prod` erst bei einem konkreten Anwendungsfall. |
+
+## 19. Stand der Umsetzung
+
+Umgesetzt am 13.12.2026, erste Stufe (`prod` → `home`).
+
+| Teil | Datei |
+|---|---|
+| Tabelle `api_mqtt_broker`, Zeile `default` aus `mqtt.*`, `api_mqtt_message_bus.broker_id`, Tabelle `remote_action_permission` (Zeile 1) | `install/db/install.sql`, `install/db/basedata.sql` (Tabellen 58 und 59, Liste unter „MQTT Broker“) |
+| Profile lesen, Übergang aus `api_setting` | `core/mqtt_broker.py` (`MqttBroker.read`, `read_enabled`) |
+| `AppInfo.user_credentials_by_id` | `core/appinfo.py` |
+| paho-Client je Profil, `MqttClient(context, broker)` | `services/mqtt_client.py` (`create_client`) |
+| `api.mqtt.client(broker)`, `api.mqtt.publish(..., broker, qos)` | `services/plugin_api.py` |
+| ein `MqttWorker` je Broker, Präsenz, Port aus dem Profil, Fehler aus 6.2, Benutzer `run_as_user_id`, sauberes Beenden bei `SIGTERM` | `msgservice.py` |
+| Remote-Aktionen | `plugins/remote_action_send.py`, `plugins/remote_action_receive.py` (Core-Plugins) |
+| paho-Version `>=1.6,<3` | `install/python/debian/*/requirements.txt` |
+
+Abweichungen und Ergänzungen zur Spezifikation:
+
+- **Zeile `default`:** `install.sql` legt sie mit `INSERT IGNORE` aus `mqtt.*` an und füllt einen leeren `host` bei jedem Lauf von `install.sh` erneut aus den Einstellungen. Der Core nimmt für `default` auch dann `api_setting`, wenn `host` in der Tabelle leer ist.
+- **Verbindung von msgservice** mit `connect_async`: Ein nicht erreichbarer Broker hält die anderen Worker nicht auf, paho verbindet sich selbst neu. Broker ohne aktiven Eintrag im Message-Bus bekommen keinen Worker. Einträge mit unbekanntem oder inaktivem `broker_id` werden mit einer Warnung übergangen.
+- **`api.mqtt.publish`** wartet jetzt höchstens 10 Sekunden auf die Übergabe der Nachricht. Vorher wurde ohne Netzwerk-Schleife gesendet und sofort getrennt.
+- **Präsenz in `remote_action_send`:** Kommt in 1 Sekunde keine Statusnachricht, wird gesendet. Ein Ziel ohne `status_topic` kostet deshalb 1 Sekunde mehr.
+- **`wait`** wird auf 1 bis 25 Sekunden begrenzt.
+- **Fehlende Zielaktion** (`ActionNotRegistered`) meldet das Ziel wie jede andere Exception mit dem allgemeinen Text.
+
+Tests: `test/test_mqtt_relay.py` (ohne DB und Broker: Senden und Empfangen über einen Broker im Speicher, alle Status, Rechte, Whitelist, Ablaufzeit, `match_topics`) und `test/test_mqtt_broker.py` (DB: Profile, Übergang, inaktive und unbekannte Profile, Message-Bus je Broker). Nicht automatisch getestet, weil ein echter Broker fehlt: Präsenz mit Last Will, TLS, feste Client-ID und `clean_session=0` von msgservice (17, Präsenz und TLS). Das prüft die Einrichtung (14, Schritt 5 auf `home`).
+

@@ -215,16 +215,31 @@ class _Mqtt:
         self._context=context
 
     #
-    # Context manager, yields the paho client:
+    # Context manager, yields the connected paho client of the broker profile
+    # (api_mqtt_broker, docs/mqtt-relay.md 7):
     # with api.mqtt.client() as client: client.publish(...)
+    # Unknown or disabled broker: MqttBrokerNotFound
     #
-    def client(self):
-        return MqttClient(self._context)
+    def client(self, broker="default"):
+        return MqttClient(self._context, broker=broker)
 
-    def publish(self, topic, payload, retain=False):
+    #
+    # qos=None: default of the broker profile. Waits until the message is
+    # handed over (at most 10 s), with qos>0 until the broker confirmed it.
+    #
+    def publish(self, topic, payload, retain=False, broker="default", qos=None):
         topic=topic.replace("$instance", AppInfo.get_current_config("instance", "id", "_"))
-        with MqttClient(self._context) as client:
-            client.publish(topic, payload, retain=retain)
+        mqtt_client=MqttClient(self._context, broker=broker)
+        if qos==None:
+            qos=mqtt_client.qos
+
+        with mqtt_client as client:
+            client.loop_start()
+            try:
+                info=client.publish(topic, payload, qos=qos, retain=retain)
+                info.wait_for_publish(timeout=10)
+            finally:
+                client.loop_stop()
 
 
 class _Template:

@@ -410,6 +410,61 @@ INSERT IGNORE INTO api_solution_store(id,name,description,repo_url,ref,sub_path,
 UPDATE api_solution_store s INNER JOIN api_solution a ON a.id=s.id
     SET s.status_id='LOCAL' WHERE s.status_id='AVAILABLE' AND a.installed_commit IS NULL;
 
+-- ------------------------------------------------------------------ MQTT broker profiles (docs/mqtt-relay.md)
+-- api_mqtt_broker holds passwords: no audit log, no group permissions (admins only), no plugins on the table
+INSERT IGNORE INTO api_table(id,name,alias,table_name,id_field_name,id_field_type,desc_field_name,enable_audit_log)
+    VALUES (58,'MQTT Broker','api_mqtt_broker','api_mqtt_broker','id','string','name',0);
+UPDATE api_table SET enable_audit_log=0 WHERE id=58;
+INSERT IGNORE INTO api_table(id,name,alias,table_name,id_field_name,id_field_type,desc_field_name,enable_audit_log)
+    VALUES (59,'Remote-Aktionen (Rechte)','remote_action_permission','remote_action_permission','id','int','name',-1);
+
+UPDATE api_table SET description='MQTT-Broker (Profile) für msgservice und api.mqtt: default ist der lokale Broker, relay der Relay-Broker zwischen Instanzen'
+    WHERE id=58 AND (description IS NULL OR description='');
+UPDATE api_table SET description='Rechteträger für Remote-Aktionen ohne fachlich passende Tabelle'
+    WHERE id=59 AND (description IS NULL OR description='');
+
+/* api_mqtt_broker */
+call api_proc_create_table_field_instance(58,100, 'id','ID','string',1,'{"disabled": false}', @out_value);
+call api_proc_create_table_field_instance(58,200, 'name','Name','string',1,'{"disabled": false}', @out_value);
+call api_proc_create_table_field_instance(58,300, 'host','Host','string',1,'{"disabled": false}', @out_value);
+call api_proc_create_table_field_instance(58,400, 'port','Port','int',14,'{"disabled": false}', @out_value);
+call api_proc_create_table_field_instance(58,500, 'use_tls','TLS','int',19,'{"disabled": false}', @out_value);
+call api_proc_create_table_field_instance(58,600, 'ca_file','CA-Datei','string',1,'{"disabled": false}', @out_value);
+call api_proc_create_table_field_instance(58,700, 'username','Benutzer','string',1,'{"disabled": false}', @out_value);
+call api_proc_create_table_field_instance(58,800, 'password','Passwort','string',1,'{"disabled": false}', @out_value);
+call api_proc_create_table_field_instance(58,900, 'client_id','Client-ID (msgservice)','string',1,'{"disabled": false}', @out_value);
+call api_proc_create_table_field_instance(58,1000, 'clean_session','Clean Session','int',19,'{"disabled": false}', @out_value);
+call api_proc_create_table_field_instance(58,1100, 'keepalive','Keepalive (s)','int',14,'{"disabled": false}', @out_value);
+call api_proc_create_table_field_instance(58,1200, 'qos','QoS','int',14,'{"disabled": false}', @out_value);
+call api_proc_create_table_field_instance(58,1300, 'run_as_user_id','Benutzer für Plugins','int',2,'{"disabled": false}', @out_value);
+UPDATE api_table_field SET referenced_table_name='api_user', referenced_table_id=2, referenced_field_name='id', is_lookup=-1 WHERE id=@out_value;
+call api_proc_create_table_field_instance(58,1400, 'status_topic','Status-Topic (Präsenz)','string',1,'{"disabled": false}', @out_value);
+call api_proc_create_table_field_instance(58,1500, 'is_enabled','Aktiv','int',19,'{"disabled": false}', @out_value);
+call api_proc_create_table_field_instance(58,1600, 'solution_id','Lösung','int',2,'{"disabled": false}', @out_value);
+UPDATE api_table_field SET referenced_table_name='api_solution', referenced_table_id=25, referenced_field_name='id', is_lookup=-1 WHERE id=@out_value;
+
+/* remote_action_permission */
+call api_proc_create_table_field_instance(59,100, 'id','ID','int',14,'{"disabled": false}', @out_value);
+call api_proc_create_table_field_instance(59,200, 'name','Name','string',1,'{"disabled": false}', @out_value);
+INSERT IGNORE INTO remote_action_permission(id,name) VALUES (1,'Remote-Aktionen');
+
+INSERT IGNORE INTO api_table_view (id,type_id,name,table_id,id_field_name,solution_id,fetch_xml, columns) VALUES (
+123,'LISTVIEW','default',58,'id',1,'<restapi type="select">
+    <table name="api_mqtt_broker" alias="b"/>
+    <orderby>
+        <field name="id" alias="b" sort="ASC"/>
+    </orderby>
+</restapi>',
+'{"id": {},"name": {},"host": {},"port": {},"use_tls": {},"qos": {},"is_enabled": {}}');
+INSERT IGNORE INTO api_table_view (id,type_id,name,table_id,id_field_name,solution_id,fetch_xml, columns) VALUES (
+124,'LISTVIEW','default',59,'id',1,'<restapi type="select">
+    <table name="remote_action_permission" alias="r"/>
+    <orderby>
+        <field name="id" alias="r" sort="ASC"/>
+    </orderby>
+</restapi>',
+'{"id": {},"name": {}}');
+
 -- Stand der Module über den MCP-Server lesbar (nur lesen)
 INSERT IGNORE INTO api_group_permission (group_id,table_id,mode_read) VALUES (101,25,-1);
 INSERT IGNORE INTO api_group_permission (group_id,table_id,mode_read) VALUES (101,56,-1);
@@ -543,6 +598,8 @@ call api_proc_create_table_field_instance(32,300, 'regex','Regex','string',1,'{"
 call api_proc_create_table_field_instance(32,400, 'alias','Alias','string',1,'{"disabled": false}', @out_value);
 call api_proc_create_table_field_instance(32,500, 'is_enabled','Aktiv','int',19,'{"disabled": false}', @out_value);
 call api_proc_create_table_field_instance(32,600, 'solution_id','Lösung','int',2,'{"disabled": false}', @out_value);
+call api_proc_create_table_field_instance(32,450, 'broker_id','Broker','string',2,'{"disabled": false}', @out_value);
+UPDATE api_table_field SET referenced_table_name='api_mqtt_broker', referenced_table_id=58, referenced_field_name='id', is_lookup=-1 WHERE id=@out_value;
 
 
 /* api_user_group */
@@ -964,6 +1021,7 @@ INSERT IGNORE INTO api_ui_app_nav_item(id, app_id,name,url,type_id,solution_id) 
 INSERT IGNORE INTO api_ui_app_nav_item(id, app_id,name,url,type_id,solution_id) VALUES (1300,1,'Process Log (nur Fehler)','/ui/v1.0/data/view/api_process_log/default',1,1);
 INSERT IGNORE INTO api_ui_app_nav_item(id, app_id,name,url,type_id,solution_id) VALUES (1400,1,'Process Log (alle)','/ui/v1.0/data/view/api_process_log/all',1,1);
 INSERT IGNORE INTO api_ui_app_nav_item(id, app_id,name,url,type_id,solution_id) VALUES (1600,1,'MQTT Message Bus','/ui/v1.0/data/view/api_mqtt_message_bus/default',1,1);
+INSERT IGNORE INTO api_ui_app_nav_item(id, app_id,name,url,type_id,solution_id) VALUES (1610,1,'MQTT Broker','/ui/v1.0/data/view/api_mqtt_broker/default',1,1);
 INSERT IGNORE INTO api_ui_app_nav_item(id, app_id,name,url,type_id,solution_id) VALUES (1700,1,'Datensatzverbindungen','/ui/v1.0/data/view/api_record_reference/default',1,1);
 INSERT IGNORE INTO api_ui_app_nav_item(id, app_id,name,url,type_id,solution_id) VALUES (1800,1,'Währungen','/ui/v1.0/data/view/api_currency/default',1,1);
 
@@ -1580,7 +1638,7 @@ INSERT IGNORE INTO api_table_view (id,type_id,name,table_id,id_field_name,soluti
         <field name="topic" alias="b" sort="ASC"/>
     </orderby>
 </restapi>',
-'{"id": {},"topic": {},"regex": {},"alias": {}}');
+'{"id": {},"topic": {},"regex": {},"alias": {},"broker_id": {}}');
 
 INSERT IGNORE INTO api_table_view (id,type_id,name,table_id,id_field_name,solution_id,fetch_xml, columns) VALUES (
 112,'LISTVIEW','default',33,'id',1,'<restapi type="select">

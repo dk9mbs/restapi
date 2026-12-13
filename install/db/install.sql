@@ -936,6 +936,56 @@ CREATE TABLE IF NOT EXISTS api_mqtt_message_bus(
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8;
 ALTER TABLE api_mqtt_message_bus AUTO_INCREMENT=900000000;
 
+/* MQTT broker profiles (docs/mqtt-relay.md) */
+CREATE TABLE IF NOT EXISTS api_mqtt_broker(
+    id varchar(20) NOT NULL COMMENT 'profile name, e.g. default, relay',
+    name varchar(50) NOT NULL,
+    host varchar(250) NOT NULL,
+    port int NOT NULL DEFAULT '1883',
+    use_tls smallint NOT NULL DEFAULT '0' COMMENT '-1: TLS with certificate check',
+    ca_file varchar(250) NULL COMMENT 'own CA, empty: CA certificates of the system',
+    username varchar(100) NULL,
+    password varchar(250) NULL COMMENT 'admins only, no audit log',
+    client_id varchar(100) NULL COMMENT 'for msgservice, empty: random',
+    clean_session smallint NOT NULL DEFAULT '-1' COMMENT '0: persistent session',
+    keepalive int NOT NULL DEFAULT '60',
+    qos smallint NOT NULL DEFAULT '0' COMMENT 'default for subscriptions and publish',
+    run_as_user_id int NULL COMMENT 'user of the msgservice plugins of this broker, empty: system',
+    status_topic varchar(250) NULL COMMENT 'presence, e.g. restapi/relay/$instance/status, empty: none',
+    is_enabled smallint NOT NULL DEFAULT '-1',
+    solution_id int NOT NULL DEFAULT '1',
+    PRIMARY KEY(id),
+    FOREIGN KEY(run_as_user_id) REFERENCES api_user(id),
+    FOREIGN KEY(solution_id) REFERENCES api_solution(id)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8;
+
+-- Profile default from the old settings mqtt.* (they stay for now). An empty host is
+-- filled again from the settings on every run of install.sh.
+INSERT IGNORE INTO api_mqtt_broker (id,name,host,port,username,password)
+    SELECT 'default','Standard',
+        COALESCE((SELECT value FROM api_setting WHERE setting='mqtt.host'),''),
+        COALESCE(CAST(NULLIF((SELECT value FROM api_setting WHERE setting='mqtt.port'),'') AS INTEGER),1883),
+        (SELECT value FROM api_setting WHERE setting='mqtt.username'),
+        (SELECT value FROM api_setting WHERE setting='mqtt.password');
+UPDATE api_mqtt_broker SET
+        host=(SELECT value FROM api_setting WHERE setting='mqtt.host'),
+        port=COALESCE(CAST(NULLIF((SELECT value FROM api_setting WHERE setting='mqtt.port'),'') AS INTEGER),1883),
+        username=(SELECT value FROM api_setting WHERE setting='mqtt.username'),
+        password=(SELECT value FROM api_setting WHERE setting='mqtt.password')
+    WHERE id='default' AND host='' AND COALESCE((SELECT value FROM api_setting WHERE setting='mqtt.host'),'')<>'';
+
+ALTER TABLE api_mqtt_message_bus ADD COLUMN IF NOT EXISTS broker_id varchar(20) NOT NULL DEFAULT 'default' AFTER alias;
+ALTER TABLE api_mqtt_message_bus ADD CONSTRAINT fk_api_mqtt_message_bus_broker
+    FOREIGN KEY IF NOT EXISTS (broker_id) REFERENCES api_mqtt_broker(id);
+
+-- Permission carrier for remote actions without a matching table (docs/mqtt-relay.md, 12)
+CREATE TABLE IF NOT EXISTS remote_action_permission(
+    id int NOT NULL,
+    name varchar(100) NOT NULL,
+    PRIMARY KEY(id)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8;
+/* End MQTT broker profiles */
+
 /* EMail */
 --ALTER TABLE api_file DROP FOREIGN KEY IF EXISTS foreign_reference_api_email;
 --DROP TABLE IF EXISTS api_email_header;

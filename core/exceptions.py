@@ -92,3 +92,11 @@ class ActionNotRegistered(Exception):
 #
 class PluginApiMisuse(Exception):
     pass
+
+#
+# Unknown or disabled MQTT broker profile (api_mqtt_broker), docs/mqtt-relay.md
+#
+class MqttBrokerNotFound(Exception):
+    def __init__(self, broker):
+        super().__init__(f"mqtt broker not found or disabled: {broker}")
+        self.broker=broker
