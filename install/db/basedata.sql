@@ -328,6 +328,10 @@ INSERT IGNORE INTO api_mcp_tool(name,description,action,input_schema,is_read_onl
     '{"type":"object","properties":{}}',
     -1,1);
 
+-- output_schema of the demo tool, only if missing (docs/mcp-output-schema.md)
+UPDATE api_mcp_tool SET output_schema='{"type":"object","properties":{"message":{"type":"string","description":"Begrüßung"},"username":{"type":"string","description":"Angemeldeter Benutzer (der MCP-Benutzer)"}},"required":["message","username"]}'
+    WHERE name='api_mcp_demo' AND (output_schema IS NULL OR output_schema='');
+
 
 
 -- ------------------------------------------------------------------ Module store (docs/module-store.md)

@@ -1172,6 +1172,8 @@ CREATE TABLE IF NOT EXISTS api_mcp_tool (
     PRIMARY KEY(id),
     UNIQUE KEY(name)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8;
+-- docs/mcp-output-schema.md: JSON Schema of the output of the action (outputSchema, structuredContent)
+ALTER TABLE api_mcp_tool ADD COLUMN IF NOT EXISTS output_schema text NULL COMMENT 'JSON-Schema des Ergebnisses (output der Aktion)' AFTER input_schema;
 /* End MCP Server */
 
 /* Module store (docs/module-store.md) */
