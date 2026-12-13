@@ -250,7 +250,8 @@ class TestSolutionStore(unittest.TestCase):
 
         installed=self.catalog.installed(ID)
         self.assertEqual(installed['installed_from'], os.path.realpath(self.folder))
-        self.assertEqual(installed['installed_commit'], None)
+        # NULL in the database, Recordset.get_result() returns NULL as ''
+        self.assertEqual(installed['installed_commit'], '')
         row=self.catalog.get(ID)
         self.assertEqual(row['status_id'], 'LOCAL')
         self.assertIn('lokal installiert', row['status_info'])

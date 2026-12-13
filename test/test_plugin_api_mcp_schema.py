@@ -51,7 +51,9 @@ class TestPluginApiMcpSchema(unittest.TestCase):
 
     def test_002_non_admin_sees_only_permitted_tables(self):
         tables=_execute(self.mcp_context, {})['tables']
-        self.assertEqual(sorted([t['table'] for t in tables]), ["api_mcp_tool", "api_table"])
+        # basedata.sql: group mcp reads api_table, api_mcp_tool and the module store (docs/module-store.md, 8)
+        self.assertEqual(sorted([t['table'] for t in tables]),
+            ["api_mcp_tool", "api_solution", "api_solution_store", "api_solution_store_status", "api_table"])
         for t in tables:
             self.assertFalse(t['can_create'])
             self.assertFalse(t['can_update'])
