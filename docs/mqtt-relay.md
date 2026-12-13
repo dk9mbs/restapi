@@ -116,7 +116,7 @@ ALTER TABLE api_mqtt_message_bus ADD CONSTRAINT FOREIGN KEY IF NOT EXISTS fk_api
 Das Passwort steht im Klartext in `password` (Entscheidung 10.12.2026). Dafür gilt:
 
 - **Tabellenrechte nur für Administratoren.** Keine Gruppe bekommt Rechte auf `api_mqtt_broker`. Der Core liest mit `run_as_system`. Der MCP-Benutzer sieht die Tabelle weder über REST noch über die allgemeinen MCP-Tools.
-- **Im UI verborgen:** Die Spalte erscheint nicht in Listen. Im Formular ist sie ein Passwortfeld, das nur geschrieben wird. Ein leeres Feld ändert das gespeicherte Passwort nicht. Umsetzung im UI siehe offene Frage 3.
+- **Im UI nicht verborgen** (entschieden am 13.12.2026): Das UI kann eine einzelne Spalte nicht gesondert steuern. Administratoren sehen das Passwort deshalb im Klartext in Listen und im Formular. Das wird hingenommen, weil nur Administratoren die Tabelle sehen.
 - **Kein Audit-Log:** `api_table.enable_audit_log` bleibt für `api_mqtt_broker` auf `0`. Sonst stünden alte und neue Passwörter in `api_audit_log`.
 - **Keine Plugins auf der Tabelle:** `params` wird bei jedem Plugin-Lauf in `api_process_log.request_msg` gespeichert. Ein Plugin auf `insert`/`update` von `api_mqtt_broker` würde das Passwort protokollieren.
 - **Backup:** Das Passwort steht im nächtlichen `mysqldump`, wie heute `mqtt.password` in `api_setting`.
@@ -401,7 +401,7 @@ VALUES ('home_device_switch',
 
 1. ~~**Doppelte Ausführung (`relay_inbox`)**~~ → entschieden am 13.12.2026: kein Schutz, doppelte Ausführung wird akzeptiert. QoS 1 stellt mindestens einmal zu. paho bestätigt eine Nachricht erst nach `on_message`, also nach der Aktion. Reißt die Verbindung in diesem Fenster ab, liefert der Broker die Anfrage nach dem Reconnect erneut, und die Aktion läuft ein zweites Mal. Eine Tabelle mit bearbeiteten IDs ist nicht geplant. Es gilt Regel 11.2.
 2. **Ergebnisse nach `wait` und Fire-and-forget:** mit [process-result.md](process-result.md). Dann Status `accepted` statt `done`, wenn `api.action.call` `$async` liefert, und Abholen des Ergebnisses über eine Remote-Aktion auf `api_process_get_result`.
-3. **Passwortfeld im UI:** Wie wird eine Spalte in Listen verborgen und im Formular nur schreibbar? Vorhandene Mechanik (`control_config`) prüfen, sonst ergänzen.
+3. ~~**Passwortfeld im UI**~~ → entschieden am 13.12.2026: lässt sich nicht gesondert steuern, die Spalte bleibt für Administratoren sichtbar (5.3).
 4. **Gegenrichtung (`home` → `prod`):** gleiche Bausteine, auf `prod` zusätzlich `client_id`, `clean_session=0`, `run_as_user_id` und der Eintrag aus 10. Wann?
 
 ## 16. Später denkbar
@@ -448,3 +448,4 @@ VALUES ('home_device_switch',
 | 10.12.2026 | Ein Broker-Benutzer je Instanz für msgservice und Plugins (eine Zeile `relay`). Keine getrennten Benutzer für Senden und Empfangen. |
 | 10.12.2026 | paho-mqtt: nur benannte Parameter, Callbacks in der alten Form, Version auf `>=1.6,<3` eingegrenzt. Umstellung auf `CallbackAPIVersion.VERSION2` später (7a). |
 | 13.12.2026 | Kein Schutz gegen doppelte Ausführung, auch nicht später (kein `relay_inbox`). Eine doppelt zugestellte Anfrage läuft zweimal, das wird akzeptiert. Regel 11.2 (idempotent) bleibt. Ersetzt die Entscheidung vom 10.12.2026 zu `relay_inbox`. |
+| 13.12.2026 | Passwortfeld im UI nicht gesondert gesteuert: Administratoren sehen `password` im Klartext in Listen und im Formular. Schutz allein über die Tabellenrechte (nur Administratoren), kein Audit-Log, keine Plugins auf der Tabelle (5.3). |
