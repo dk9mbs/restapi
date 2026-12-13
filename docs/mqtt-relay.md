@@ -1,6 +1,6 @@
 # Spezifikation: MQTT-Relay zwischen restapi-Instanzen (Remote-Aktionen)
 
-Stand: 10.12.2026 · Status: **Spezifikation**, Konzept abgestimmt, nicht umgesetzt · Repository: restapi (Core) und Plugins
+Stand: 13.12.2026 · Status: **Spezifikation**, Konzept abgestimmt, nicht umgesetzt · Repository: restapi (Core) und Plugins
 
 Instanz-IDs: `prod` (Server, öffentlich erreichbar) und `home` (zu Hause, aus dem Internet nicht erreichbar).
 
@@ -25,8 +25,8 @@ Zwei restapi-Instanzen sollen Informationen austauschen. Die Instanz zu Hause is
 ## 3. Abgrenzung
 
 - **Nur Aktionen**, keine Tabellenereignisse oder Events (z. B. Sensorwerte spiegeln). Später möglich, siehe 16.
-- **Nur synchron:** Jeder Aufruf wartet auf die Antwort, höchstens 25 Sekunden. Fire-and-forget und das spätere Abholen eines Ergebnisses kommen erst mit [process-result.md](process-result.md).
-- **Kein eigenes Protokoll** der Remote-Aufrufe (keine Tabelle `remote_action_call`). Der Aufruf steht auf beiden Seiten in `api_process_log`. Eine Antwort, die nach Ablauf von `wait` kommt, geht verloren.
+- **Synchron mit asynchronem Ziel:** Jeder Aufruf wartet auf die Antwort, höchstens 25 Sekunden. Ist die Zielaktion asynchron, kommt sofort `accepted` mit der `process_id` zurück, und das Ergebnis wird später über eine zweite Remote-Aktion abgeholt (9.3, entschieden am 13.12.2026). Fire-and-forget heißt also: Zielaktion asynchron registrieren, nicht ohne Antwort senden.
+- **Kein eigenes Protokoll** der Remote-Aufrufe (keine Tabelle `remote_action_call`). Der Aufruf steht auf beiden Seiten in `api_process_log`. Eine Antwort einer synchronen Zielaktion, die nach Ablauf von `wait` kommt, geht verloren. Wer das Ergebnis langer Läufe braucht, macht die Zielaktion asynchron.
 - **Kein Schutz gegen doppelte Ausführung** (kein `relay_inbox`, entschieden am 13.12.2026). Eine doppelt zugestellte Anfrage läuft zweimal, das wird hingenommen. Deshalb gilt: Remote-Aktionen nur mit idempotenten Befehlen (siehe 11).
 - **Kein eigener Dienst** (`relayservice.py`) und **keine Mosquitto-Bridge**. Der Relay-Broker wird von `msgservice.py` als zweiter Broker bedient.
 - **Erste Richtung:** `prod` → `home`. Der Aufbau ist symmetrisch. Die Gegenrichtung braucht nur Einträge in den Tabellen, keinen weiteren Code.
@@ -225,7 +225,7 @@ Festlegungen:
 | `id` | Correlation-ID, `uuid4().hex` (32 Zeichen `[0-9a-f]`) |
 | `source` | Instanz-ID des Aufrufers, daraus baut das Ziel das Antwort-Topic |
 | `expires` | Unix-Zeit, nach der das Ziel die Anfrage nicht mehr ausführt |
-| `status` | `done` oder `error` |
+| `status` | `done`, `accepted` (asynchrone Zielaktion gestartet, 9.3) oder `error` |
 
 - **Die ID steht in der Payload**, nicht in MQTT-v5-Properties (`ResponseTopic`, `CorrelationData`). `api.mqtt` und msgservice arbeiten mit MQTT 3.1.1.
 - **Das Antwort-Topic baut das Ziel selbst** aus `source` und `id`. Es wird nicht aus der Nachricht übernommen.
@@ -273,6 +273,7 @@ Event und Antwortpuffer sind lokale Variablen der Funktion, kein Zustand auf Mod
 | `status` | Bedeutung |
 |---|---|
 | `done` | Zielaktion ausgeführt, `output` ist ihr `output` |
+| `accepted` | asynchrone Zielaktion gestartet. `output` ist ihr `output` mit `$async`, `process_id` steht zusätzlich auf oberster Ebene (9.3) |
 | `error` | Fehler auf dem Ziel, Text in `error_text` |
 | `offline` | Ziel laut Präsenz offline, nichts gesendet |
 | `pending` | keine Antwort innerhalb von `wait`. Die Aktion kann auf dem Ziel trotzdem gelaufen sein |
@@ -280,6 +281,30 @@ Event und Antwortpuffer sind lokale Variablen der Funktion, kein Zustand auf Mod
 - **`raise_exception: True`**, damit Konfigurations- und Rechtefehler als 400/403 beim Aufrufer ankommen.
 - `error`, `offline` und `pending` sind **keine Exceptions**, sondern normale Ausgaben mit HTTP 200. Der Aufrufer (auch Claude über MCP) wertet `status` aus.
 - **Laufzeit:** höchstens etwa 26 Sekunden, deutlich unter `harakiri` (60).
+
+### 9.3 Asynchrone Zielaktionen und Ergebnis abholen
+
+Entschieden am 13.12.2026, gehört zur ersten Stufe. Baut auf [process-result.md](process-result.md) auf.
+
+- **Ziel:** Liefert `api.action.call` ein `output` mit `$async`, antwortet `remote_action_receive` mit `status=accepted` statt `done` (10.1, Schritt 6). Der Lauf steht auf dem Ziel in `api_process_log` mit `user_id` des Benutzers `relay`.
+- **Aufrufer:** `remote_action_send` reicht `accepted` durch und setzt `process_id` aus `output['$async']` zusätzlich auf die oberste Ebene der Ausgabe:
+
+```json
+{"id": "3f2a9c1e...", "status": "accepted", "process_id": "…",
+ "output": {"$async": {"process_id": "…", "handler": "…", "mode": "queue"}}, "error_text": null}
+```
+
+- **Abholen:** eine zweite Remote-Aktion mit `remote_action_send` und Zielaktion `api_process_get_result`, z. B. `home_process_result`:
+
+| plugin_module_name | publisher | event | type | run_async | config |
+|---|---|---|---|---|---|
+| `remote_action_send` | `home_process_result` | `execute` | `before` | `0` | `{"target": "home", "action": "api_process_get_result"}` |
+
+  Eingabe `{"process_id": "…"}`. Die Ausgabe ist die normale Ausgabe von `remote_action_send`, in `output` steht die Antwort von `api_process_get_result` (`status` `waiting`, `running`, `done` oder `error`, dazu `output` bzw. `error_text`). Das Abholen ist synchron und schnell, `pending` ist hier selten.
+- **Whitelist:** `api_process_get_result` muss auf dem Ziel in `allowed_actions` stehen.
+- **Rechte:** `api_process_get_result` gibt auf dem Ziel nur Läufe des Benutzers `relay` heraus. Alle Aufrufer der Quelle teilen sich diesen Benutzer, eine Trennung nach Benutzern der Quelle gibt es nicht. Wer `home_process_result` aufrufen darf, kann jeden über das Relay gestarteten Lauf abfragen, wenn er dessen `process_id` kennt. Deshalb `permission` dieser Remote-Aktion eng setzen, ohne `permission` gilt wie immer: nur Administratoren.
+- **Kein Zwischenspeicher** auf der Quelle: Das Ergebnis liegt nur auf dem Ziel und ist so lange abrufbar, wie der Eintrag in `api_process_log` dort existiert.
+- **Neustart:** Thread-Handler (`run_queue=0`) laufen auf dem Ziel im Prozess von msgservice und enden bei dessen Neustart, der Lauf bleibt dann auf `running`. Für Remote-Aktionen deshalb die Warteschlange (`run_queue=-1`) des Timer-Dienstes nehmen.
 
 ## 10. Empfangen: Plugin `remote_action_receive`
 
@@ -305,6 +330,7 @@ Auf der Zielinstanz ein normales `mqtt_message`-Plugin am Broker `relay`.
 5. **Ausführen:** `output=api.action.call(action, input)`, Laufzeit messen.
 6. **Antwort** mit `api.mqtt.publish(reply_topic, ..., broker="relay")`:
    - Erfolg: `status=done`, `output`
+   - `output` enthält `$async` (asynchrone Zielaktion): `status=accepted`, `output` unverändert (9.3)
    - `BadRequest`, `NotAllowed`, `NotFound`: `status=error`, Text der Exception
    - andere Exception: `status=error`, allgemeiner Text „Aktion fehlgeschlagen, Details im Protokoll der Zielinstanz“, Details per `api.log.exception`
 7. **Laufzeit über 20 Sekunden:** Warnung ins Log. Die Antwort geht trotzdem raus.
@@ -316,7 +342,7 @@ Auf der Zielinstanz ein normales `mqtt_message`-Plugin am Broker `relay`.
 
 1. **In 20 Sekunden fertig.** Längere Läufe gehören auf dem Ziel in eine asynchrone Aktion.
 2. **Idempotent:** zweimal ausgeführt gleiches Ergebnis. Also `on`/`off` statt `toggle`, nichts hochzählen, nichts anlegen, keine Benachrichtigungen. Grund: QoS 1 kann eine Anfrage doppelt zustellen, und eine doppelte Ausführung wird bewusst hingenommen (siehe 15, Frage 1).
-3. **Asynchrone Zielaktionen** (`run_async=-1`): `api.action.call` kehrt sofort zurück, `done` heißt dann nur „gestartet“. Thread-Handler laufen im Prozess von msgservice und enden bei dessen Neustart. Für lange Läufe besser die Warteschlange (`run_queue=-1`) des Timer-Dienstes.
+3. **Asynchrone Zielaktionen** (`run_async=-1`): `api.action.call` kehrt sofort zurück, die Antwort ist `accepted` mit `process_id`, das Ergebnis kommt über die Remote-Aktion auf `api_process_get_result` (9.3). Thread-Handler laufen im Prozess von msgservice und enden bei dessen Neustart. Für lange Läufe deshalb die Warteschlange (`run_queue=-1`) des Timer-Dienstes.
 4. **Auf die Whitelist** der Zielinstanz.
 
 Die Regeln 1 und 2 stehen zusätzlich in der `description` jedes MCP-Tools einer Remote-Aktion.
@@ -378,6 +404,7 @@ VALUES ('home_device_switch',
 - **`is_read_only=0`** für schaltende Aktionen. Ein read-only MCP-Server überspringt das Tool.
 - **Rechte:** Der Benutzer des MCP-API-Keys braucht das Recht aus `permission`, kein Admin.
 - **Neu laden:** `systemctl reload restapi-mcp.<instance>.service`.
+- **Asynchrone Zielaktionen:** Der Hinweis, den `mcpservice.py` an asynchrone Aktionen anhängt, greift hier nicht, denn `remote_action_send` ist auf der Quelle synchron. Die `description` des Tools nennt deshalb selbst `accepted` und das Tool zum Abholen. Für das Abholen ein eigenes Tool `home_process_result` mit `is_read_only=1` und `input_schema` `{"type":"object","properties":{"process_id":{"type":"string"}},"required":["process_id"]}`.
 
 ## 14. Einrichtung
 
@@ -387,22 +414,22 @@ VALUES ('home_device_switch',
 
 1. Core-Update (5 bis 7), `tools/metadata.py`, Dienste neu starten.
 2. Zeile `relay` in `api_mqtt_broker` (TLS, Benutzer, `status_topic`; `client_id`, `clean_session=0` und `run_as_user_id` erst für die Gegenrichtung nötig).
-3. Je Remote-Aktion: Zeile in `api_event_handler` (9) und in `api_mcp_tool` (13).
+3. Je Remote-Aktion: Zeile in `api_event_handler` (9) und in `api_mcp_tool` (13). Bei asynchronen Zielaktionen zusätzlich die Remote-Aktion zum Abholen (9.3).
 
 **home:**
 
 1. Core-Update, `tools/metadata.py`, Dienste neu starten.
 2. Benutzer `relay` mit den Tabellenrechten, die die freigegebenen Aktionen brauchen.
 3. Zeile `relay` in `api_mqtt_broker` (5.2).
-4. Eintrag in `api_mqtt_message_bus` und `api_event_handler` mit Whitelist (10).
+4. Eintrag in `api_mqtt_message_bus` und `api_event_handler` mit Whitelist (10), bei asynchronen Zielaktionen mit `api_process_get_result` (9.3).
 5. msgservice neu starten, Präsenz prüfen: `mosquitto_sub -t 'restapi/relay/+/status' -v` zeigt `home online`.
 
 ## 15. Offene Fragen
 
 1. ~~**Doppelte Ausführung (`relay_inbox`)**~~ → entschieden am 13.12.2026: kein Schutz, doppelte Ausführung wird akzeptiert. QoS 1 stellt mindestens einmal zu. paho bestätigt eine Nachricht erst nach `on_message`, also nach der Aktion. Reißt die Verbindung in diesem Fenster ab, liefert der Broker die Anfrage nach dem Reconnect erneut, und die Aktion läuft ein zweites Mal. Eine Tabelle mit bearbeiteten IDs ist nicht geplant. Es gilt Regel 11.2.
-2. **Ergebnisse nach `wait` und Fire-and-forget:** mit [process-result.md](process-result.md). Dann Status `accepted` statt `done`, wenn `api.action.call` `$async` liefert, und Abholen des Ergebnisses über eine Remote-Aktion auf `api_process_get_result`.
+2. ~~**Ergebnisse nach `wait` und Fire-and-forget**~~ → entschieden am 13.12.2026: in der ersten Stufe. Asynchrone Zielaktion antwortet `accepted` mit `process_id`, Abholen über eine Remote-Aktion auf `api_process_get_result` (9.3). Antworten synchroner Zielaktionen nach `wait` gehen weiterhin verloren.
 3. ~~**Passwortfeld im UI**~~ → entschieden am 13.12.2026: lässt sich nicht gesondert steuern, die Spalte bleibt für Administratoren sichtbar (5.3).
-4. **Gegenrichtung (`home` → `prod`):** gleiche Bausteine, auf `prod` zusätzlich `client_id`, `clean_session=0`, `run_as_user_id` und der Eintrag aus 10. Wann?
+4. ~~**Gegenrichtung (`home` → `prod`)**~~ → entschieden am 13.12.2026: erst bei einem konkreten Anwendungsfall. Gleiche Bausteine, auf `prod` zusätzlich `client_id`, `clean_session=0`, `run_as_user_id` und der Eintrag aus 10. Kein weiterer Code nötig.
 
 ## 16. Später denkbar
 
@@ -422,6 +449,8 @@ VALUES ('home_device_switch',
 - Aktion nicht auf der Whitelist: `error`, „Aktion nicht erlaubt“.
 - Ziel offline (retained `offline`): `offline` innerhalb von etwa 1 Sekunde, keine Anfrage gesendet.
 - Ziel online, aber Aktion braucht 30 Sekunden: `pending` nach 25 Sekunden, Warnung im Log des Ziels.
+- Asynchrone Zielaktion (Warteschlange): `accepted` mit `process_id` innerhalb weniger Sekunden. `home_process_result` liefert erst `waiting`/`running`, nach dem Lauf `done` mit `output`. Zielaktion löst `NotFound` aus: `error` mit Text. Unbekannte `process_id`: `error` (NotFound).
+- `api_process_get_result` nicht auf der Whitelist: `error`, „Aktion nicht erlaubt“.
 - Anfrage mit abgelaufenem `expires` (z. B. Ziel war offline, Broker liefert nach): nicht ausgeführt, Log-Eintrag.
 - Handler `remote_action_send` ohne `target` in der Konfiguration: 400 „Remote-Aktion nicht konfiguriert“.
 - Rechte: Benutzer ohne Recht aus `permission`: 403. Mit Recht, aber kein Admin: erlaubt. Ohne `permission`: nur Admin.
@@ -449,3 +478,5 @@ VALUES ('home_device_switch',
 | 10.12.2026 | paho-mqtt: nur benannte Parameter, Callbacks in der alten Form, Version auf `>=1.6,<3` eingegrenzt. Umstellung auf `CallbackAPIVersion.VERSION2` später (7a). |
 | 13.12.2026 | Kein Schutz gegen doppelte Ausführung, auch nicht später (kein `relay_inbox`). Eine doppelt zugestellte Anfrage läuft zweimal, das wird akzeptiert. Regel 11.2 (idempotent) bleibt. Ersetzt die Entscheidung vom 10.12.2026 zu `relay_inbox`. |
 | 13.12.2026 | Passwortfeld im UI nicht gesondert gesteuert: Administratoren sehen `password` im Klartext in Listen und im Formular. Schutz allein über die Tabellenrechte (nur Administratoren), kein Audit-Log, keine Plugins auf der Tabelle (5.3). |
+| 13.12.2026 | Asynchrone Zielaktionen in der ersten Stufe: Antwort `accepted` mit `process_id`, Ergebnis über eine Remote-Aktion auf `api_process_get_result` (9.3). Fire-and-forget nur über asynchrone Zielaktionen, kein Senden ohne Antwort. |
+| 13.12.2026 | Gegenrichtung `home` → `prod` erst bei einem konkreten Anwendungsfall. |
