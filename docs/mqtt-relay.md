@@ -27,7 +27,7 @@ Zwei restapi-Instanzen sollen Informationen austauschen. Die Instanz zu Hause is
 - **Nur Aktionen**, keine Tabellenereignisse oder Events (z. B. Sensorwerte spiegeln). Später möglich, siehe 16.
 - **Nur synchron:** Jeder Aufruf wartet auf die Antwort, höchstens 25 Sekunden. Fire-and-forget und das spätere Abholen eines Ergebnisses kommen erst mit [process-result.md](process-result.md).
 - **Kein eigenes Protokoll** der Remote-Aufrufe (keine Tabelle `remote_action_call`). Der Aufruf steht auf beiden Seiten in `api_process_log`. Eine Antwort, die nach Ablauf von `wait` kommt, geht verloren.
-- **Kein Schutz gegen doppelte Ausführung** (`relay_inbox`). Bis dahin gilt: Remote-Aktionen nur mit idempotenten Befehlen (siehe 11).
+- **Kein Schutz gegen doppelte Ausführung** (kein `relay_inbox`, entschieden am 13.12.2026). Eine doppelt zugestellte Anfrage läuft zweimal, das wird hingenommen. Deshalb gilt: Remote-Aktionen nur mit idempotenten Befehlen (siehe 11).
 - **Kein eigener Dienst** (`relayservice.py`) und **keine Mosquitto-Bridge**. Der Relay-Broker wird von `msgservice.py` als zweiter Broker bedient.
 - **Erste Richtung:** `prod` → `home`. Der Aufbau ist symmetrisch. Die Gegenrichtung braucht nur Einträge in den Tabellen, keinen weiteren Code.
 
@@ -315,7 +315,7 @@ Auf der Zielinstanz ein normales `mqtt_message`-Plugin am Broker `relay`.
 ## 11. Regeln für Remote-Aktionen
 
 1. **In 20 Sekunden fertig.** Längere Läufe gehören auf dem Ziel in eine asynchrone Aktion.
-2. **Idempotent:** zweimal ausgeführt gleiches Ergebnis. Also `on`/`off` statt `toggle`, nichts hochzählen, nichts anlegen, keine Benachrichtigungen. Grund: QoS 1 kann eine Anfrage doppelt zustellen (siehe 15, Frage 1).
+2. **Idempotent:** zweimal ausgeführt gleiches Ergebnis. Also `on`/`off` statt `toggle`, nichts hochzählen, nichts anlegen, keine Benachrichtigungen. Grund: QoS 1 kann eine Anfrage doppelt zustellen, und eine doppelte Ausführung wird bewusst hingenommen (siehe 15, Frage 1).
 3. **Asynchrone Zielaktionen** (`run_async=-1`): `api.action.call` kehrt sofort zurück, `done` heißt dann nur „gestartet“. Thread-Handler laufen im Prozess von msgservice und enden bei dessen Neustart. Für lange Läufe besser die Warteschlange (`run_queue=-1`) des Timer-Dienstes.
 4. **Auf die Whitelist** der Zielinstanz.
 
@@ -399,7 +399,7 @@ VALUES ('home_device_switch',
 
 ## 15. Offene Fragen
 
-1. **Doppelte Ausführung (`relay_inbox`):** QoS 1 stellt mindestens einmal zu. paho bestätigt eine Nachricht erst nach `on_message`, also nach der Aktion. Reißt die Verbindung in diesem Fenster ab, liefert der Broker die Anfrage nach dem Reconnect erneut. Später eine Tabelle mit bearbeiteten IDs, die bei einer Wiederholung nur die gespeicherte Antwort erneut schickt. Bis dahin Regel 11.2.
+1. ~~**Doppelte Ausführung (`relay_inbox`)**~~ → entschieden am 13.12.2026: kein Schutz, doppelte Ausführung wird akzeptiert. QoS 1 stellt mindestens einmal zu. paho bestätigt eine Nachricht erst nach `on_message`, also nach der Aktion. Reißt die Verbindung in diesem Fenster ab, liefert der Broker die Anfrage nach dem Reconnect erneut, und die Aktion läuft ein zweites Mal. Eine Tabelle mit bearbeiteten IDs ist nicht geplant. Es gilt Regel 11.2.
 2. **Ergebnisse nach `wait` und Fire-and-forget:** mit [process-result.md](process-result.md). Dann Status `accepted` statt `done`, wenn `api.action.call` `$async` liefert, und Abholen des Ergebnisses über eine Remote-Aktion auf `api_process_get_result`.
 3. **Passwortfeld im UI:** Wie wird eine Spalte in Listen verborgen und im Formular nur schreibbar? Vorhandene Mechanik (`control_config`) prüfen, sonst ergänzen.
 4. **Gegenrichtung (`home` → `prod`):** gleiche Bausteine, auf `prod` zusätzlich `client_id`, `clean_session=0`, `run_as_user_id` und der Eintrag aus 10. Wann?
@@ -447,3 +447,4 @@ VALUES ('home_device_switch',
 | 10.12.2026 | Präsenz über retained Status-Topic und Last Will gleich in der ersten Stufe. |
 | 10.12.2026 | Ein Broker-Benutzer je Instanz für msgservice und Plugins (eine Zeile `relay`). Keine getrennten Benutzer für Senden und Empfangen. |
 | 10.12.2026 | paho-mqtt: nur benannte Parameter, Callbacks in der alten Form, Version auf `>=1.6,<3` eingegrenzt. Umstellung auf `CallbackAPIVersion.VERSION2` später (7a). |
+| 13.12.2026 | Kein Schutz gegen doppelte Ausführung, auch nicht später (kein `relay_inbox`). Eine doppelt zugestellte Anfrage läuft zweimal, das wird akzeptiert. Regel 11.2 (idempotent) bleibt. Ersetzt die Entscheidung vom 10.12.2026 zu `relay_inbox`. |
