@@ -228,6 +228,8 @@ id=output.get('id')
 Das aufgerufene Plugin ist eine normale Aktion (`api_event_handler`: `publisher=<action>`, `event=execute`, `type=before` bzw. `after`). Es gilt derselbe Vertrag wie bei `POST /api/v1.0/action/<action>` und bei den MCP-Tools: `input` rein, `output` raus, erst `before`, dann `after`. Welches Modul die Aktion ausführt, steht in `api_event_handler` und lässt sich ohne Codeänderung austauschen. Jeder Aufruf steht in `api_process_log`.
 
 - **Rückgabewerte nur synchron:** Nur ein Handler mit `run_async=0` füllt `output`, bevor `call()` zurückkehrt.
+- **Asynchrone Handler liefern eine Job-ID:** Hat die Aktion Handler mit `run_async=-1` (Warteschlange oder Thread), steht im `output` zusätzlich `$async`, eine Liste mit `process_id`, `handler` und `mode` (`queue` oder `thread`). Das Ergebnis holt der Aufrufer später mit der Aktion `api_process_get_result` ab: `api.action.call("api_process_get_result", {"process_id": ...})` liefert `status` (`waiting`, `running`, `done`, `error`), `output` und `error_text`. Abholen darf nur, wer die Aktion aufgerufen hat, oder ein Administrator. Der Schlüssel `$async` ist reserviert, Plugins schreiben ihn nicht selbst.
+- **Fehlertexte asynchroner Läufe:** Der Aufrufer sieht nur den Text von `api.errors.BadRequest`, `NotAllowed` und `NotFound`, bei jeder anderen Exception eine allgemeine Meldung. Details stehen in `api_process_log` (Spec: [process-result.md](process-result.md)).
 - **Fehlender Handler:** Ist die Aktion nicht registriert oder ausgeschaltet, löst `call()` `api.errors.ActionNotRegistered` aus (`err.action` ist der Name). Mit `required=False` gibt `call()` stattdessen `None` zurück, aber nur für die aufgerufene Aktion selbst, nicht für eine, die weiter unten in der Kette fehlt.
 - **Fehler:** Beim Aufrufer kommt eine Exception nur an, wenn die Aktion `raise_exception: True` hat. Sie kommt unverändert an, z. B. `api.errors.NotFound`.
 - **Gleiche Verbindung:** Ein synchroner Handler arbeitet mit dem Context des Aufrufers, also in derselben Transaktion.
@@ -370,6 +372,8 @@ Regeln für `output_schema` (Details in [mcp-output-schema.md](mcp-output-schema
 - **Nicht zu eng:** `additionalProperties: false` nur, wenn die Aktion wirklich nichts anderes liefert.
 - **Prüfung:** Ist das Schema kein gültiges JSON oder kein gültiges JSON Schema, wird das Tool ohne `outputSchema` gemeldet (Warnung im Log). Passt ein Ergebnis nicht zum Schema, bekommt das Modell einen Fehler mit allgemeiner Meldung, die Abweichung steht im Log von `mcpservice.py`.
 - **Kein Ersatz für Prüfungen im Plugin:** Die Aktion ist auch ohne MCP erreichbar.
+
+**Asynchrone Aktionen:** Hat die Aktion eines Tools einen aktiven Handler mit `run_async=-1`, hängt `mcpservice.py` beim Laden an die Beschreibung einen festen Hinweis an: Das Tool liefert sofort `$async` mit der `process_id`, das Ergebnis holt das Modell mit dem Tool `api_process_get_result` ab. In `description` steht deshalb nur, was das Tool fachlich tut.
 
 ## Plugins in einer eigenen Lösung
 

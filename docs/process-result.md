@@ -1,6 +1,6 @@
 # Spezifikation: Job-ID und Ergebnis für asynchrone Aktionen (Warteschlange und Threads)
 
-Stand: 05.12.2026 · Status: **Brainstorming**, nicht umgesetzt · Repository: restapi (Core)
+Stand: 13.12.2026 · Status: **umgesetzt** (13.12.2026, Festlegungen aus [core-ai-preparation.md](core-ai-preparation.md), 3, Abweichungen in 12) · Repository: restapi (Core)
 
 Entstanden aus [ai-agent.md](ai-agent.md) (Agenten im Hintergrund), gilt aber für jede asynchrone Aktion: Warteschlange (`run_async=-1`, `run_queue=-1`) und Thread (`run_async=-1`, `run_queue=0`).
 
@@ -246,3 +246,16 @@ Ein MCP-Aufruf ist immer ein synchroner HTTP-Request (`mcpservice.py` → `POST 
 | 05.12.2026 | Aufrufer heißt `user_id` (statt `caller_id`), wie in den übrigen Tabellen mit Verweis auf `api_user`. |
 | 05.12.2026 | `output` kommt in die neue Spalte `output_msg`, weil `response_msg` schon existiert und bei jedem Lauf mit `plugin_context['response']['payload']` beschrieben wird. |
 | 05.12.2026 | Neue Spalte `public_error_text` in `api_process_log` für Fehlertexte, die der Aufrufer sehen darf (`BadRequest`, `NotAllowed`, `NotFound`). Grund: Die Exception-Klasse ist nur beim Schreiben bekannt; ein Präfix im `error_text` würde das Protokoll verändern. |
+
+## 12. Stand der Umsetzung (13.12.2026)
+
+Umgesetzt als Stufe 1 aus [core-ai-preparation.md](core-ai-preparation.md). Die offenen Fragen 10.1 bis 10.4 sind dort festgelegt (nicht Teil der Umsetzung, Abfrageintervall bleibt 30 Sekunden).
+
+- **Datenbank:** `install/db/install.sql` ergänzt `output_msg` (longtext), `public_error_text` (varchar(1000)) und `user_id` (int) in `api_process_log`, korrigiert den Kommentar von `status_id`. `basedata.sql` legt die Felder in `api_table_field` an, registriert die Aktionen `api_process_get_result` und `api_mcp_async_actions` und trägt das MCP-Tool `api_process_get_result` mit `input_schema` und `output_schema` ein.
+- **Abweichung Fremdschlüssel:** `user_id` verweist mit `ON DELETE SET NULL` auf `api_user`. Ein Benutzer mit Einträgen im Protokoll lässt sich damit weiter löschen. Seine Jobs gelten danach als nicht gefunden.
+- **`core/plugin.py`:** `ProcessTools.create_process()` setzt `user_id` bei Handlern mit `run_async=-1` und `event=execute` (Aktionen). `Plugin.execute()` sammelt die asynchronen Läufe (`get_async_runs()`), `Plugin.execute_action()` legt sie als `output['$async']` ab. Konstante `ASYNC_KEY`.
+- **Ein Ort für den Endstatus:** Der Timer-Dienst führt einen Eintrag der Warteschlange mit `Plugin(..., process_id=...)` aus. `read()` setzt dabei `run_queue=0`, der Lauf geht also über `AsyncWrapper` wie ein Thread. `AsyncWrapper.run()` schreibt deshalb für beide Arten `output_msg` (ohne `$async`) und bei `BadRequest`/`NotAllowed`/`NotFound` `public_error_text` im selben `UPDATE` wie den Endstatus (`ProcessTools.process_result()` und `set_process_status(..., result=...)`), damit niemand den Endstatus ohne Ergebnis sieht.
+- **Abweichung `raise_exception` im Thread:** `AsyncWrapper.run()` gab eine Exception bei `raise_exception: True` bisher weiter. Im Thread fängt sie niemand. Der Endstatus wurde dann nicht geschrieben, und der Context wurde nicht abgemeldet. Jetzt schreibt der Thread immer den Endstatus und meldet den Context ab, die Exception steht im Log und in `error_text`.
+- **`api_process_get_result`** (`plugins/api_process_get_result.py`): liest mit `run_as_system`. Ohne `user_id` (synchroner Lauf), bei fremder `user_id` ohne Administrator und bei unbekannter ID `NotFound`, ohne `process_id` `BadRequest`.
+- **Hinweis für MCP (6.1):** Der MCP-Benutzer darf `api_event_handler` nicht lesen. `mcpservice.py` fragt deshalb die neue Core-Aktion `api_mcp_async_actions` (`plugins/api_mcp_async_actions.py`). Sie liefert die Aktionen aktiver MCP-Tools, die einen aktiven asynchronen Handler haben, nur für Benutzer mit Leserecht auf `api_mcp_tool`. Ist die Aktion nicht erreichbar (ältere restapi), lädt `mcpservice.py` die Tools ohne Hinweis und schreibt eine Warnung ins Log.
+- **Tests:** `test/test_process_result.py` (Datenbank, Fälle aus 9 außer MCP), `test/test_mcp_async_hint.py` (Hinweis an der Beschreibung, `venv/mcp`).

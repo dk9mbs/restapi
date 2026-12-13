@@ -328,6 +328,25 @@ INSERT IGNORE INTO api_mcp_tool(name,description,action,input_schema,is_read_onl
     '{"type":"object","properties":{}}',
     -1,1);
 
+-- ------------------------------------------------------------------ Async actions (docs/process-result.md)
+-- Status and result of an async action by its job id ($async)
+INSERT INTO api_event_handler(plugin_module_name,publisher,event,type,solution_id)
+    SELECT 'api_process_get_result','api_process_get_result','execute','before',1 FROM DUAL
+    WHERE NOT EXISTS (SELECT 1 FROM api_event_handler WHERE publisher='api_process_get_result' AND event='execute' AND plugin_module_name='api_process_get_result');
+
+-- Which actions of the MCP tools have async handlers (hint in the description, mcpservice.py)
+INSERT INTO api_event_handler(plugin_module_name,publisher,event,type,solution_id)
+    SELECT 'api_mcp_async_actions','api_mcp_async_actions','execute','before',1 FROM DUAL
+    WHERE NOT EXISTS (SELECT 1 FROM api_event_handler WHERE publisher='api_mcp_async_actions' AND event='execute' AND plugin_module_name='api_mcp_async_actions');
+
+INSERT IGNORE INTO api_mcp_tool(name,description,action,input_schema,output_schema,is_read_only,solution_id)
+    VALUES ('api_process_get_result',
+    'Liefert Status und Ergebnis eines asynchron gestarteten Tools. Eingabe: die process_id aus $async. status waiting oder running: später erneut fragen. done: Ergebnis steht in output. error: Fehlertext in error_text.',
+    'api_process_get_result',
+    '{"type":"object","properties":{"process_id":{"type":"string","description":"process_id aus $async"}},"required":["process_id"]}',
+    '{"type":"object","properties":{"process_id":{"type":"string","description":"Job-ID"},"status":{"type":"string","enum":["waiting","running","done","error"],"description":"waiting/running: später erneut fragen, done: Ergebnis in output, error: Fehlertext in error_text"},"output":{"type":["object","null"],"description":"output der Aktion, bei waiting/running leer"},"error_text":{"type":["string","null"],"description":"Fehlertext bei status error"}},"required":["process_id","status","output","error_text"]}',
+    -1,1);
+
 -- output_schema of the demo tool, only if missing (docs/mcp-output-schema.md)
 UPDATE api_mcp_tool SET output_schema='{"type":"object","properties":{"message":{"type":"string","description":"Begrüßung"},"username":{"type":"string","description":"Angemeldeter Benutzer (der MCP-Benutzer)"}},"required":["message","username"]}'
     WHERE name='api_mcp_demo' AND (output_schema IS NULL OR output_schema='');
@@ -543,6 +562,9 @@ call api_proc_create_table_field_instance(23,700, 'request_msg','Request','strin
 call api_proc_create_table_field_instance(23,800, 'response_on','Response um','int',14,'{"disabled": true}', @out_value);
 call api_proc_create_table_field_instance(23,900, 'response_msg','Response','int',18,'{"disabled": true}', @out_value);
 call api_proc_create_table_field_instance(23,1000, 'config','Configuration','int',18,'{"disabled": true}', @out_value);
+call api_proc_create_table_field_instance(23,1100, 'output_msg','Ergebnis','string',18,'{"disabled": true}', @out_value);
+call api_proc_create_table_field_instance(23,1200, 'public_error_text','Fehlertext für Aufrufer','string',18,'{"disabled": true}', @out_value);
+call api_proc_create_table_field_instance(23,1300, 'user_id','Aufrufer','int',14,'{"disabled": true}', @out_value);
 call api_proc_create_table_field_instance(23,1100, 'event_handler_id','Event','int',14,'{"disabled": true}', @out_value);
 call api_proc_create_table_field_instance(23,1200, 'run_async', 'Asynchron','int' ,19,'{"disabled": true}', @out_value);
 call api_proc_create_table_field_instance(23,1300, 'retries','Wiederholungen','int',14,'{"disabled": true}', @out_value);

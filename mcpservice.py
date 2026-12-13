@@ -373,8 +373,31 @@ def _load_output_schema(name: str, text: Any) -> dict[str, Any] | None:
 
 _action_tool_names: set[str] = set()   # aktuell registrierte Plugin-Tools (für das Neuladen)
 
+# Hinweis an der Beschreibung von Tools, deren Aktion asynchron läuft (docs/process-result.md, 6.1)
+ASYNC_HINT = ("Hinweis: Dieses Tool läuft asynchron. Es liefert sofort eine process_id in $async, "
+              "nicht das Ergebnis. Das Ergebnis mit api_process_get_result und dieser process_id abholen.")
 
-def _build_action_tool(row: dict[str, Any]) -> Tool | None:
+
+def _describe(description: str, is_async: bool) -> str:
+    """Beschreibung des Tools, bei asynchronen Aktionen mit ASYNC_HINT (nicht doppelt)."""
+    if not is_async or ASYNC_HINT in description:
+        return description
+    return f"{description}\n\n{ASYNC_HINT}"
+
+
+async def _load_async_actions() -> set[str]:
+    """Aktionen der MCP-Tools mit asynchronem Handler (Aktion api_mcp_async_actions).
+    Fehlt die Aktion (ältere restapi) oder schlägt der Aufruf fehl: keine Hinweise."""
+    try:
+        result = await _request("/v1.0/action/api_mcp_async_actions", payload={})
+    except Exception as err:
+        log.warning("Asynchrone Aktionen nicht lesbar (%s) – Tools ohne Hinweis zu $async", err)
+        return set()
+    actions = result.get("actions", []) if isinstance(result, dict) else []
+    return {a for a in actions if isinstance(a, str)}
+
+
+def _build_action_tool(row: dict[str, Any], async_actions: set[str] | None = None) -> Tool | None:
     name = row["name"]
     action = row["action"]
     is_read_only = str(row.get("is_read_only", "0")) == "-1"
@@ -390,7 +413,8 @@ def _build_action_tool(row: dict[str, Any]) -> Tool | None:
     async def call_action(arguments: dict[str, Any]) -> Any:
         return await _request(f"/v1.0/action/{action}", payload=arguments)
 
-    base = Tool.from_function(call_action, name=name, description=row.get("description") or name)
+    description = _describe(row.get("description") or name, action in (async_actions or set()))
+    base = Tool.from_function(call_action, name=name, description=description)
     tool = ActionTool(**{k: getattr(base, k) for k in Tool.model_fields})
     tool.parameters = schema
     tool.action_output_schema = _load_output_schema(name, row.get("output_schema"))
@@ -409,11 +433,12 @@ async def load_action_tools() -> None:
     except Exception:
         log.exception("api_mcp_tool konnte nicht gelesen werden – Plugin-Tools bleiben unverändert")
         return
+    async_actions = await _load_async_actions()
 
     tools: dict[str, Tool] = {}
     for row in rows if isinstance(rows, list) else []:
         try:
-            tool = _build_action_tool(row)
+            tool = _build_action_tool(row, async_actions)
         except Exception:
             log.exception("Tool '%s' konnte nicht registriert werden", row.get("name"))
             continue
