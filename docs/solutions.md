@@ -16,19 +16,36 @@ Eigene Lösungen wie IoTSensorNet oder tuxlog liegen in einem eigenen Repository
 
 ## Import
 
+`tools/solution.py` ist ein Paketmanager für Lösungen: Es installiert aus einem Ordner im Dateisystem und aus dem Modul-Store (Module auf GitHub, siehe [module-store.md](module-store.md)). Eine ausführliche Anleitung mit Beispielen und Fehlerbehebung steht in [installation.md](installation.md).
+
 ```bash
-cd /pfad/zur/restapi/tools
-. ../init.sh
-python solution.py -p /pfad/zu/IoTSensorNet/restapi/
+cd /pfad/zur/restapi
+. ./init.sh
+
+# aus dem Dateisystem (wie dpkg -i)
+python tools/solution.py -p /pfad/zu/IoTSensorNet/restapi/          # Kurzform von: install -p <ordner>
+
+# aus dem Modul-Store (wie apt)
+python tools/solution.py list                    # Katalog und installierte Lösungen mit Status
+python tools/solution.py show <modul>            # Details: Adresse, Commits, Meldung
+python tools/solution.py update                  # neueste Stände von GitHub abfragen, installiert nichts
+python tools/solution.py install <modul> [...]   # neuester Commit von ref (Kurzform: -s <modul>)
+python tools/solution.py upgrade [<modul> ...]   # Module mit Status UPDATE neu installieren
+python tools/solution.py add <github-link> [--ref <ref>] [--sub-path <pfad>]   # Modul in den Katalog aufnehmen
 ```
 
-`solution.py` muss aus dem Verzeichnis `tools/` der restapi aufgerufen werden, denn es ermittelt das restapi-Verzeichnis aus dem aktuellen Verzeichnis. Das Skript macht Folgendes:
+`<modul>` ist der Name (`tuxlog`, Groß- und Kleinschreibung egal) oder die ID (`10001`) aus `api_solution_store`.
 
-1. **Datenbank:** Es führt `database/install.sql` mit dem `mysql`-Client und den Zugangsdaten aus `config.py` aus. Bei einem Fehler bricht es ab.
-2. **Systemfelder:** Es ruft `api_proc_prepare_api_tables()` auf. Die Prozedur ergänzt an allen Tabellen aus `api_table` die Spalte `sys_row_id` mit eindeutigem Schlüssel, also auch an den neuen Tabellen der Lösung. Ohne diese Spalte scheitert jedes `select` auf die Tabelle. Das `install.sql` der Lösung muss die Prozedur deshalb nicht selbst aufrufen.
-3. **Architektur-Prüfung:** Es prüft die Plugins aus `plugins/` mit allen Regeln aus [architecture-test.md](architecture-test.md) (7.5), unter anderem: kein `get_connection()`, `.cursor()` oder `exec_raw_sql()`, kein Import von `pymysql` oder `flaskext.mysql`, keine direkten Aufrufe anderer Plugins. Plugins und Hilfsmodule importieren nur aus `shared` und `plugins`, alles andere läuft über `api` (R1, seit Stufe 5 der Plugin-Fassade). Treffer und Syntaxfehler sind nur Warnungen, der Import läuft weiter. Sie erscheinen gesammelt am Ende unter `architecture warnings`, ohne Treffer steht dort `architecture check:OK`.
-4. **Plugins:** Es kopiert alle Dateien aus `plugins/` nach `<restapi>/plugins/`.
-5. **wwwroot:** Es kopiert `wwwroot/` rekursiv nach `<restapi>/wwwroot/`.
+Gemeinsame Optionen: `--root <restapi>` (Standard: das Verzeichnis über `tools/`; das Skript muss nicht mehr aus `tools/` aufgerufen werden), `--yes`/`-y` (keine Rückfrage), `--dry-run` (nur prüfen und anzeigen, nichts installieren), `-l` (ausführliche Ausgabe des `mysql`-Clients). Vor dem Installieren aus dem Store (`install <modul>`, `upgrade`) zeigt `solution.py` Modul, Quelle und Commit und fragt nach, in Skripten deshalb `--yes` angeben. `-p <ordner>` installiert ohne Rückfrage wie bisher. Rückgabewert: `0` OK, `1` Fehler, `2` falscher Aufruf.
+
+Eine Installation macht Folgendes, egal ob aus dem Ordner oder aus dem Store:
+
+1. **`solution.json` prüfen:** Die Datei muss gültiges JSON mit `solution_id` (Zahl) und `solution_name` sein. Ein Modul mit der alten Schreibweise `solition_id` wird abgelehnt. Beim Store muss `solution_id` gleich der ID der Zeile im Katalog sein.
+2. **Architektur-Prüfung:** Es prüft die Plugins aus `plugins/` mit allen Regeln aus [architecture-test.md](architecture-test.md) (7.5), unter anderem: kein `get_connection()`, `.cursor()` oder `exec_raw_sql()`, kein Import von `pymysql` oder `flaskext.mysql`, keine direkten Aufrufe anderer Plugins. Plugins und Hilfsmodule importieren nur aus `shared` und `plugins`, alles andere läuft über `api` (R1, seit Stufe 5 der Plugin-Fassade). Treffer und Syntaxfehler sind nur Warnungen, der Import läuft weiter. Sie erscheinen gesammelt am Ende unter `architecture warnings`, ohne Treffer steht dort `architecture check:OK`. Die Schritte 1 und 2 laufen vor jeder Änderung an der Datenbank. Ein ungültiges `solution.json` bricht also ab, bevor etwas geändert wird.
+3. **Datenbank:** Es führt `database/install.sql` mit dem `mysql`-Client und den Zugangsdaten aus `config.py` aus. Die Zugangsdaten bekommt der Client über eine temporäre Optionsdatei, nicht auf der Kommandozeile. Bei einem Fehler bricht es ab.
+4. **Systemfelder:** Es ruft `api_proc_prepare_api_tables()` auf. Die Prozedur ergänzt an allen Tabellen aus `api_table` die Spalte `sys_row_id` mit eindeutigem Schlüssel, also auch an den neuen Tabellen der Lösung. Ohne diese Spalte scheitert jedes `select` auf die Tabelle. Das `install.sql` der Lösung muss die Prozedur deshalb nicht selbst aufrufen.
+5. **Plugins und wwwroot:** Es kopiert alle Dateien aus `plugins/` nach `<restapi>/plugins/` und `wwwroot/` rekursiv nach `<restapi>/wwwroot/`.
+6. **Stand:** In der Zeile der Lösung in `api_solution` stehen danach `installed_commit`, `installed_on` und `installed_from` (`github` oder der Ordner). Aus einem Ordner wird der Commit nur eingetragen, wenn der Ordner in einem Git-Arbeitsordner ohne ungespeicherte Änderungen liegt. Steht die Lösung im Katalog, bekommt sie dort den Status `INSTALLED` (Store) bzw. `LOCAL` (Ordner).
 
 Danach:
 
@@ -70,7 +87,7 @@ Zwischen dem Löschen und dem Neuanlegen der eigenen Zeilen in `install.sql` feh
 
 ## Checkliste
 
-- [ ] `solution.json` vorhanden
+- [ ] `solution.json` vorhanden, mit `solution_id` (Zahl) und `solution_name`
 - [ ] `install.sql` mehrfach ausführbar: `CREATE TABLE IF NOT EXISTS`, `ADD COLUMN IF NOT EXISTS`, kein `DROP TABLE`/`TRUNCATE` auf Datentabellen
 - [ ] Nur Zeilen der eigenen `solution_id` gelöscht und neu angelegt
 - [ ] IDs im eigenen Bereich

@@ -329,6 +329,69 @@ INSERT IGNORE INTO api_mcp_tool(name,description,action,input_schema,is_read_onl
     -1,1);
 
 
+
+-- ------------------------------------------------------------------ Module store (docs/module-store.md)
+INSERT IGNORE INTO api_solution_store_status(id,name) VALUES ('AVAILABLE','im Katalog, nicht installiert');
+INSERT IGNORE INTO api_solution_store_status(id,name) VALUES ('INSTALLED','installiert, neuester bekannter Stand');
+INSERT IGNORE INTO api_solution_store_status(id,name) VALUES ('UPDATE','installiert, Update vorhanden');
+INSERT IGNORE INTO api_solution_store_status(id,name) VALUES ('LOCAL','installiert aus dem Dateisystem');
+INSERT IGNORE INTO api_solution_store_status(id,name) VALUES ('ERROR','Fehler bei Prüfung oder Installation');
+
+INSERT IGNORE INTO api_table(id,name,alias,table_name,id_field_name,id_field_type,desc_field_name,enable_audit_log)
+    VALUES (56,'Modul-Store','api_solution_store','api_solution_store','id','int','name',0);
+INSERT IGNORE INTO api_table(id,name,alias,table_name,id_field_name,id_field_type,desc_field_name,enable_audit_log)
+    VALUES (57,'Modul-Store Status','api_solution_store_status','api_solution_store_status','id','string','name',0);
+
+UPDATE api_table SET description='Installierte Lösungen (Module) mit installiertem Commit, Zeitpunkt und Quelle (github oder Ordner)'
+    WHERE id=25 AND (description IS NULL OR description='');
+UPDATE api_table SET description='Katalog der Module auf GitHub (Modul-Store): Adresse, neuester Commit und Status im Vergleich zur installierten Lösung'
+    WHERE id=56 AND (description IS NULL OR description='');
+UPDATE api_table SET description='Status eines Moduls im Modul-Store'
+    WHERE id=57 AND (description IS NULL OR description='');
+
+/* api_solution */
+call api_proc_create_table_field_instance(25,100, 'id','ID','int',14,'{"disabled": false}', @out_value);
+call api_proc_create_table_field_instance(25,200, 'name','Name','string',1,'{"disabled": false}', @out_value);
+call api_proc_create_table_field_instance(25,300, 'installed_commit','Installierter Commit','string',1,'{"disabled": true}', @out_value);
+call api_proc_create_table_field_instance(25,400, 'installed_on','Installiert am','datetime',9,'{"disabled": true}', @out_value);
+call api_proc_create_table_field_instance(25,500, 'installed_from','Installiert aus','string',1,'{"disabled": true}', @out_value);
+
+/* api_solution_store_status */
+call api_proc_create_table_field_instance(57,100, 'id','ID','string',1,'{"disabled": false}', @out_value);
+call api_proc_create_table_field_instance(57,200, 'name','Name','string',1,'{"disabled": false}', @out_value);
+
+/* api_solution_store */
+call api_proc_create_table_field_instance(56,100, 'id','ID (Solution-ID)','int',14,'{"disabled": false}', @out_value);
+call api_proc_create_table_field_instance(56,200, 'name','Name','string',1,'{"disabled": false}', @out_value);
+call api_proc_create_table_field_instance(56,300, 'description','Beschreibung','multiline',18,'{"disabled": false}', @out_value);
+call api_proc_create_table_field_instance(56,400, 'repo_url','Repository (GitHub)','string',12,'{"disabled": false}', @out_value);
+call api_proc_create_table_field_instance(56,500, 'ref','Branch oder Tag','string',1,'{"disabled": false}', @out_value);
+call api_proc_create_table_field_instance(56,600, 'sub_path','Unterverzeichnis','string',1,'{"disabled": false}', @out_value);
+call api_proc_create_table_field_instance(56,700, 'latest_commit','Neuester Commit','string',1,'{"disabled": true}', @out_value);
+call api_proc_create_table_field_instance(56,800, 'checked_on','Geprüft am','datetime',9,'{"disabled": true}', @out_value);
+call api_proc_create_table_field_instance(56,900, 'status_id','Status','string',2,'{"disabled": true}', @out_value);
+UPDATE api_table_field SET referenced_table_name='api_solution_store_status', referenced_table_id=57, referenced_field_name='id', is_lookup=-1 WHERE id=@out_value;
+call api_proc_create_table_field_instance(56,1000, 'status_info','Meldung','multiline',18,'{"disabled": true}', @out_value);
+call api_proc_create_table_field_instance(56,1100, 'is_enabled','Aktiv','int',19,'{"disabled": false}', @out_value);
+call api_proc_create_table_field_instance(56,1200, 'solution_id','Lösung','int',2,'{"disabled": false}', @out_value);
+UPDATE api_table_field SET referenced_table_name='api_solution', referenced_table_id=25, referenced_field_name='id', is_lookup=-1 WHERE id=@out_value;
+
+-- Vorbelegung: Module der restapi auf GitHub. INSERT IGNORE: eine selbst geänderte Adresse bleibt erhalten.
+INSERT IGNORE INTO api_solution_store(id,name,description,repo_url,ref,sub_path,status_id,solution_id)
+    VALUES (10000,'IoTSensorNet','Sensoren, Aktoren, Displays','https://github.com/dk9mbs/IoTSensorNet','master','restapi','AVAILABLE',1);
+INSERT IGNORE INTO api_solution_store(id,name,description,repo_url,ref,sub_path,status_id,solution_id)
+    VALUES (10001,'tuxlog','Logbuch für den Amateurfunk','https://github.com/dk9mbs/tuxlog','master','restapi','AVAILABLE',1);
+INSERT IGNORE INTO api_solution_store(id,name,description,repo_url,ref,sub_path,status_id,solution_id)
+    VALUES (10003,'Kassenbuch','Kassenbuch und Bankimport','https://github.com/dk9mbs/restapi.bank','main','','AVAILABLE',1);
+-- Schon von Hand installierte Module (Zeile in api_solution ohne Commit) stehen auf LOCAL
+UPDATE api_solution_store s INNER JOIN api_solution a ON a.id=s.id
+    SET s.status_id='LOCAL' WHERE s.status_id='AVAILABLE' AND a.installed_commit IS NULL;
+
+-- Stand der Module über den MCP-Server lesbar (nur lesen)
+INSERT IGNORE INTO api_group_permission (group_id,table_id,mode_read) VALUES (101,25,-1);
+INSERT IGNORE INTO api_group_permission (group_id,table_id,mode_read) VALUES (101,56,-1);
+INSERT IGNORE INTO api_group_permission (group_id,table_id,mode_read) VALUES (101,57,-1);
+
 /* Bugfixing */
 UPDATE api_table SET id_field_type='string' WHERE id_field_type='String';
 UPDATE api_table SET id_field_type='int' WHERE id_field_type='Int';

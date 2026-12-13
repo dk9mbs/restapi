@@ -8,7 +8,7 @@
 |---|---|
 | [fetchxml.md](fetchxml.md) | Datenzugriff mit FetchXML: Endpunkte, Aufbau, Lesen, Filter, Anlegen, Ändern, Löschen, Verwendung in Python, Rechte und Fehler |
 | [plugins.md](plugins.md) | Plugins schreiben: Aufbau und Registrierung, Ereignisse und `params`, betroffene Datensätze bei `update`/`delete` (`affected_record_ids`), Änderungen verwerfen (`cancel`), Werte von `before` an `after` weitergeben, Datenzugriff, Rechte, Eingaben, Zugangsdaten, Fehler, Laufzeit, Threads, Inline-Code, andere Plugins als Aktion aufrufen, eigene Endpunkte, Checkliste |
-| [solutions.md](solutions.md) | Eigene Lösungen (Zusatzmodule) mit `tools/solution.py` importieren: Aufbau des Lösungsordners, Regeln für `install.sql` und `plugins/`, Checkliste |
+| [solutions.md](solutions.md) | Eigene Lösungen (Zusatzmodule) mit `tools/solution.py` installieren, aus dem Dateisystem (`-p`) oder aus dem Modul-Store (`list`, `update`, `install`, `upgrade`, `add`): Aufbau des Lösungsordners, Regeln für `install.sql` und `plugins/`, Checkliste |
 | [xml-import.md](xml-import.md) | XML importieren: Upload mit `/v1.0/import/<format>`, generisches Plugin `api_xml_generic_import`, ein Event pro Element (Pfad als Publisher, Format als Event, `before`/`after`), Parameter und `globals`, Beispiel-Plugins, eigener Import mit `api.xml.read` |
 | [mcp-docs.md](mcp-docs.md) | Diese Doku in Claude nutzen: MCP-Server einrichten, Tool `get_doc`, Resources `docs://` anhängen, Beispiel-Prompts |
 
@@ -16,6 +16,7 @@
 
 | Dokument | Inhalt |
 |---|---|
+| [installation.md](installation.md) | Installation Schritt für Schritt: restapi mit `install.sh` neu installieren und aktualisieren, Module aus dem Modul-Store (`list`, `update`, `install`, `upgrade`, `add`) und aus dem Dateisystem (`-p`), Status der Module, Umstieg von Git-Klonen auf den Store, Skripte, Fehlerbehebung |
 | [uwsgi-threads.md](uwsgi-threads.md) | uWSGI mit Threads, `lazy-apps`, `harakiri` und `post-buffering`: Konfiguration über den Abschnitt `uwsgi` in `config.py`, Tests, Deployment und Rollback |
 
 ## Änderungen
@@ -33,4 +34,4 @@ Zusammenfassungen einzelner Änderungen mit Ausgangslage, Tests und Deployment.
 | [process-result.md](process-result.md) | Spezifikation, Brainstorming: Job-ID (`$async`) und Ergebnis für asynchrone Aktionen (Warteschlange und Threads), neue Spalten `output_msg`, `user_id`, `public_error_text` in `api_process_log`, Aktion `api_process_get_result`, Hinweis für asynchrone MCP-Tools (05.12.2026) |
 | [ai-agent.md](ai-agent.md) | Spezifikation, Brainstorming: KI in der restapi: Fassade `api.ai`, Agenten (`api_ai_agent`, Tools, Kontext aus `api_file` und Lösungen), Tool-Schleife, Zeitplan mit Cron (`api_schedule`), erste Stufe im Hintergrund, Ausbau mit `ask`, KI als Entwickler (04. und 05.12.2026) |
 | [core-ai-preparation.md](core-ai-preparation.md) | Spezifikation, zur Umsetzung freigegeben: Core-Vorbereitung für die KI in fünf Stufen (Job-ID und Ergebnis asynchroner Aktionen, `output_schema` für MCP-Tools, Zeitplan mit Cron, Kontextordner `ai/`, Fassade `api.ai`), Festlegungen und Abnahmekriterien (05.12.2026) |
-| [module-store.md](module-store.md) | Spezifikation, Vorschlag: Modul-Store mit Katalog `api_solution_store` (GitHub-Repository, Branch/Tag, Unterverzeichnis), Download als Archiv eines festen Commits, `tools/solution.py` als Paketmanager für Dateisystem und Store (`install -p`/`-p`, `install <modul>`/`-s`, `list`, `update`, `upgrade`), Einführung in Stufen (06.12.2026) |
+| [module-store.md](module-store.md) | Spezifikation, umgesetzt: Modul-Store mit Katalog `api_solution_store` (GitHub-Repository, Branch/Tag, Unterverzeichnis), Download als Archiv eines festen Commits, `tools/solution.py` als Paketmanager für Dateisystem und Store (`install -p`/`-p`, `install <modul>`/`-s`, `list`, `update`, `upgrade`), Einführung in Stufen (06.12.2026) |
