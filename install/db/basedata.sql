@@ -483,6 +483,8 @@ UPDATE api_table_field SET referenced_table_name='api_solution', referenced_tabl
 
 INSERT IGNORE INTO api_setting(setting,value,description,solution_id)
     VALUES ('core.scheduler.timezone','Europe/Berlin','Zeitzone der Cron-Ausdrücke in api_schedule',1);
+INSERT IGNORE INTO api_setting(setting,value,description,solution_id)
+    VALUES ('core.process_log.keep_hours','1','Aufbewahrung der Einträge in api_process_log in Stunden (api_clear_log, ganze Zahl ab 1)',1);
 
 -- api.ai (docs/core-ai-preparation.md, 7.5): only if missing, existing values stay.
 -- ai.model is only a start value: the model is set here, not in code.
