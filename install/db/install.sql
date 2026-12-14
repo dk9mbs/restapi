@@ -574,6 +574,10 @@ CREATE TABLE IF NOT EXISTS api_event_handler (
     INDEX (publisher, event),
     INDEX (publisher, event, type)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8;
+-- Own handlers get ids from 900000000 on. basedata.sql inserts the core handlers with fixed
+-- low ids (INSERT IGNORE). Without this, handlers inserted without id (e.g. the MCP actions)
+-- take these ids in a new database first and the fixed rows are skipped.
+ALTER TABLE api_event_handler AUTO_INCREMENT=900000000;
 
 ALTER TABLE api_event_handler ADD COLUMN IF NOT EXISTS run_async smallint NOT NULL DEFAULT '0' COMMENT '-1: run async 0=not async' AFTER solution_id;
 ALTER TABLE api_event_handler ADD COLUMN IF NOT EXISTS is_enabled smallint NOT NULL DEFAULT '-1' COMMENT '-1: enabled 0=disabled' AFTER run_async;
