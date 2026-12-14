@@ -1,5 +1,7 @@
+import os
 import re
 import unittest
+from unittest import mock
 
 from config import CONFIG
 from core.appinfo import AppInfo
@@ -12,6 +14,8 @@ from services.plugin_api import PluginApi
 # options "hidden" (field not in the form) and "default" (value of a BOOLEAN
 # field in a new record), using the form of api_schedule (table 60).
 #
+# the templates of this repository, independent of ui.wwwroot of the instance (CI: empty folder)
+WWWROOT=os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), 'wwwroot')+os.sep
 AUTH_HEADERS={"restapi-username": "root", "restapi-password": "password"}
 NAME="tsc_dataform"
 
@@ -28,6 +32,10 @@ class TestDataformConfig(unittest.TestCase):
         session_id=AppInfo.login("root","password")
         self.context=AppInfo.create_context(session_id)
         self._delete()
+
+        wwwroot=mock.patch.dict(CONFIG['default']['ui'], {"wwwroot": WWWROOT})
+        wwwroot.start()
+        self.addCleanup(wwwroot.stop)
 
     def tearDown(self):
         self._delete()
