@@ -145,6 +145,22 @@ class _Action:
                 return None
             raise
 
+    #
+    # Like call, but async runs store user_id as their caller (api_process_log.user_id),
+    # so this user can read the result with api_process_get_result. Does not change the
+    # rights the action runs with. Only for administrators (e.g. system in the timer
+    # service, api_scheduler with owner_id of a schedule), otherwise NotAllowed.
+    #
+    def call_on_behalf(self, name, input, user_id, required=True):
+        if not Permission().is_admin(self._context, self._context.get_username()):
+            raise exceptions.RestApiNotAllowed("call_on_behalf only for administrators")
+        try:
+            return Plugin.execute_action(self._context, name, input, caller_user_id=user_id)
+        except exceptions.ActionNotRegistered as err:
+            if not required and err.action==name:
+                return None
+            raise
+
 
 class _Process:
     def __init__(self, context, plugin_context):

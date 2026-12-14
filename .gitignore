@@ -23,6 +23,9 @@ plugins/*
 !plugins/api_mcp_demo.py
 !plugins/remote_action_send.py
 !plugins/remote_action_receive.py
+!plugins/api_lib_cron.py
+!plugins/api_schedule_validate.py
+!plugins/api_scheduler.py
 3thparty
 wwwroot/*
 !wwwroot/index.htm

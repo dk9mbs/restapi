@@ -1,6 +1,6 @@
 # Spezifikation: Core-Vorbereitung für die KI
 
-Stand: 13.12.2026 · Status: **Spezifikation, zur Umsetzung freigegeben**, Stufen 1 und 2 umgesetzt (13.12.2026) · Repository: restapi (Core)
+Stand: 14.12.2026 · Status: **Spezifikation, zur Umsetzung freigegeben**, Stufen 1 und 2 umgesetzt (13.12.2026), Stufe 3 umgesetzt (14.12.2026, siehe 10) · Repository: restapi (Core)
 
 Dieses Dokument ist der Umsetzungsauftrag für alle Änderungen am Core, die die KI-Agenten aus [ai-agent.md](ai-agent.md) voraussetzen. Die Agenten selbst sind **nicht** Teil davon. Die Einzelheiten stehen in den verlinkten Specs; hier stehen Umfang, Reihenfolge, Festlegungen für offene Fragen und die Abnahmekriterien.
 
@@ -212,3 +212,28 @@ Liest eine Kontextdatei (ai-agent.md, 4.5.1):
 2. Je Stufe: Datenbank → Core/Services → Plugins → Tests → Doku. Tests vor dem Weitergehen grün.
 3. Je Stufe ein eigener Commit (bzw. eigener Branch und PR), Nachricht mit Stufe und Detail-Spec.
 4. Abweichungen von dieser Spec in der Detail-Spec unter „Stand der Umsetzung“ festhalten, nicht nur im Commit.
+
+## 10. Stand der Umsetzung
+
+### 10.1 Stufe 3: Zeitplan mit Cron (umgesetzt 14.12.2026)
+
+| Teil | Datei |
+|---|---|
+| Tabelle `api_schedule` (Tabelle 60, UI „Zeitpläne“), Einstellung `core.scheduler.timezone`, Handler | `install/db/install.sql`, `install/db/basedata.sql` |
+| Hilfsmodul `api_lib_cron` (`is_valid`, `prev`, `next`, `min_interval_minutes`, `timezone`, `instance_timezone`, `now`, `to_db`, `from_db`) | `plugins/api_lib_cron.py` |
+| Prüfung beim Speichern (`insert`/`update`, `before`) | `plugins/api_schedule_validate.py` |
+| Scheduler (`$timer_every_minute`, `after`, `is_single_instance=-1`) | `plugins/api_scheduler.py` |
+| Aufrufer asynchroner Läufe: `Plugin.execute_action(..., caller_user_id)`, `api.action.call_on_behalf(name, input, user_id, required=True)` | `core/plugin.py`, `services/plugin_api.py` |
+| `croniter` | `install/python/debian/*/requirements.txt` |
+
+Abweichungen und Ergänzungen:
+
+- **`owner_id` als Aufrufer:** Dafür gibt es die neue Fassaden-Funktion `api.action.call_on_behalf`. Sie ist nur für Administratoren erlaubt (der Timer-Dienst läuft als `system`) und ändert nur `api_process_log.user_id` asynchroner Läufe, nicht die Rechte.
+- **Zeiten in Ortszeit:** `last_run_on`, `next_run_on` und `scheduled_for` stehen ohne Zeitzone in der Zeitzone der Instanz. Dadurch läuft ein Termin in der doppelten Stunde beim Wechsel auf Winterzeit nur einmal.
+- **Nur fünf Felder:** Ausdrücke mit Sekundenfeld weist `api_lib_cron.is_valid` ab.
+- **Mindestabstand:** `min_interval_minutes` berechnet den kleinsten Abstand über höchstens 2000 Termine bzw. 400 Tage.
+- **Leeres `last_run_on`** (Zeile aus `install.sql` einer Lösung, ohne Plugin) ist sofort fällig, wie in ai-agent.md, 4.8.4.
+- **Update mehrerer Zeilen:** Die Prüfung läuft für jede betroffene Zeile. Sind es mehr als `core.plugin.max_affected_record_ids`, wird die Änderung abgewiesen.
+- **Fehler einer Aktion** werden im Log des Schedulers festgehalten, die übrigen Einträge laufen weiter.
+
+Tests: `test/test_api_lib_cron.py` (ohne DB, mit Sommer- und Winterzeitwechsel), `test/test_schedule.py` (DB), `test_action_call_on_behalf` in `test/test_plugin_api_unit.py`.

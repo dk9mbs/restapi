@@ -475,6 +475,50 @@ INSERT IGNORE INTO api_table_view (id,type_id,name,table_id,id_field_name,soluti
 </restapi>',
 '{"id": {},"name": {}}');
 
+-- ------------------------------------------------------------------ Schedules with cron (docs/core-ai-preparation.md, 5)
+-- write access for administrators only (no group permissions)
+INSERT IGNORE INTO api_table(id,name,alias,table_name,id_field_name,id_field_type,desc_field_name,enable_audit_log)
+    VALUES (60,'Zeitpläne','api_schedule','api_schedule','id','int','name',-1);
+UPDATE api_table SET description='Zeitpläne mit Cron-Ausdruck: startet eine Aktion zu festen Terminen (Scheduler api_scheduler im Minuten-Timer)'
+    WHERE id=60 AND (description IS NULL OR description='');
+
+call api_proc_create_table_field_instance(60,100, 'id','ID','int',14,'{"disabled": true}', @out_value);
+call api_proc_create_table_field_instance(60,200, 'name','Name','string',1,'{"disabled": false}', @out_value);
+call api_proc_create_table_field_instance(60,300, 'cron','Cron-Ausdruck','string',1,'{"disabled": false}', @out_value);
+call api_proc_create_table_field_instance(60,400, 'action','Aktion','string',1,'{"disabled": false}', @out_value);
+call api_proc_create_table_field_instance(60,500, 'input','Eingabe (JSON)','multiline',18,'{"disabled": false}', @out_value);
+call api_proc_create_table_field_instance(60,600, 'min_interval_minutes','Mindestabstand (Minuten)','int',14,'{"disabled": false}', @out_value);
+call api_proc_create_table_field_instance(60,700, 'owner_id','Besitzer','int',2,'{"disabled": true}', @out_value);
+UPDATE api_table_field SET referenced_table_name='api_user', referenced_table_id=2, referenced_field_name='id', is_lookup=-1 WHERE id=@out_value;
+call api_proc_create_table_field_instance(60,800, 'last_run_on','Letzter Termin','datetime',9,'{"disabled": true}', @out_value);
+call api_proc_create_table_field_instance(60,900, 'next_run_on','Nächster Termin','datetime',9,'{"disabled": true}', @out_value);
+call api_proc_create_table_field_instance(60,1000, 'is_enabled','Aktiv','int',19,'{"disabled": false}', @out_value);
+call api_proc_create_table_field_instance(60,1100, 'solution_id','Lösung','int',2,'{"disabled": false}', @out_value);
+UPDATE api_table_field SET referenced_table_name='api_solution', referenced_table_id=25, referenced_field_name='id', is_lookup=-1 WHERE id=@out_value;
+
+INSERT IGNORE INTO api_table_view (id,type_id,name,table_id,id_field_name,solution_id,fetch_xml, columns) VALUES (
+125,'LISTVIEW','default',60,'id',1,'<restapi type="select">
+    <table name="api_schedule" alias="s"/>
+    <orderby>
+        <field name="name" alias="s" sort="ASC"/>
+    </orderby>
+</restapi>',
+'{"id": {},"name": {},"cron": {},"action": {},"last_run_on": {},"next_run_on": {},"is_enabled": {}}');
+
+INSERT IGNORE INTO api_setting(setting,value,description,solution_id)
+    VALUES ('core.scheduler.timezone','Europe/Berlin','Zeitzone der Cron-Ausdrücke in api_schedule',1);
+
+-- api_event_handler has no unique key: insert only once (see the MCP handlers)
+INSERT INTO api_event_handler(plugin_module_name,publisher,event,type,solution_id)
+    SELECT 'api_schedule_validate','api_schedule','insert','before',1 FROM DUAL
+    WHERE NOT EXISTS (SELECT 1 FROM api_event_handler WHERE publisher='api_schedule' AND event='insert' AND plugin_module_name='api_schedule_validate');
+INSERT INTO api_event_handler(plugin_module_name,publisher,event,type,solution_id)
+    SELECT 'api_schedule_validate','api_schedule','update','before',1 FROM DUAL
+    WHERE NOT EXISTS (SELECT 1 FROM api_event_handler WHERE publisher='api_schedule' AND event='update' AND plugin_module_name='api_schedule_validate');
+INSERT INTO api_event_handler(plugin_module_name,publisher,event,type,run_async,is_single_instance,solution_id)
+    SELECT 'api_scheduler','$timer_every_minute','execute','after',0,-1,1 FROM DUAL
+    WHERE NOT EXISTS (SELECT 1 FROM api_event_handler WHERE publisher='$timer_every_minute' AND event='execute' AND plugin_module_name='api_scheduler');
+
 -- Stand der Module über den MCP-Server lesbar (nur lesen)
 INSERT IGNORE INTO api_group_permission (group_id,table_id,mode_read) VALUES (101,25,-1);
 INSERT IGNORE INTO api_group_permission (group_id,table_id,mode_read) VALUES (101,56,-1);
@@ -1032,6 +1076,7 @@ INSERT IGNORE INTO api_ui_app_nav_item(id, app_id,name,url,type_id,solution_id) 
 INSERT IGNORE INTO api_ui_app_nav_item(id, app_id,name,url,type_id,solution_id) VALUES (1400,1,'Process Log (alle)','/ui/v1.0/data/view/api_process_log/all',1,1);
 INSERT IGNORE INTO api_ui_app_nav_item(id, app_id,name,url,type_id,solution_id) VALUES (1600,1,'MQTT Message Bus','/ui/v1.0/data/view/api_mqtt_message_bus/default',1,1);
 INSERT IGNORE INTO api_ui_app_nav_item(id, app_id,name,url,type_id,solution_id) VALUES (1610,1,'MQTT Broker','/ui/v1.0/data/view/api_mqtt_broker/default',1,1);
+INSERT IGNORE INTO api_ui_app_nav_item(id, app_id,name,url,type_id,solution_id) VALUES (1620,1,'Zeitpläne','/ui/v1.0/data/view/api_schedule/default',1,1);
 INSERT IGNORE INTO api_ui_app_nav_item(id, app_id,name,url,type_id,solution_id) VALUES (1700,1,'Datensatzverbindungen','/ui/v1.0/data/view/api_record_reference/default',1,1);
 INSERT IGNORE INTO api_ui_app_nav_item(id, app_id,name,url,type_id,solution_id) VALUES (1800,1,'Währungen','/ui/v1.0/data/view/api_currency/default',1,1);
 

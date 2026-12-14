@@ -177,6 +177,7 @@ Ohne `username` gilt der angemeldete Benutzer des Plugin-Laufs.
 | Aufruf | Bisher |
 |---|---|
 | `api.action.call(name, input, required=True)` → `output` | `Plugin(context, name, "execute").execute('before', {"input": input, "output": {}})`, künftig `Plugin.execute_action(...)` (siehe 5.5) |
+| `api.action.call_on_behalf(name, input, user_id, required=True)` → `output` | `Plugin.execute_action(context, name, input, caller_user_id=user_id)`: wie `call`, asynchrone Läufe speichern aber `user_id` als Aufrufer (`api_process_log.user_id`). Ändert nicht die Rechte des Laufs. Nur für Administratoren, sonst `NotAllowed` (Zeitplan, [core-ai-preparation.md](core-ai-preparation.md), 5) |
 
 - `call` führt erst die `before`- und dann die `after`-Plugins der Aktion aus (siehe 5.5).
 - Ist keine Aktion registriert und `required=True`, löst `call` `ActionNotRegistered` aus (`api.errors.ActionNotRegistered`, siehe 5.5). Mit `required=False` gibt es `None` zurück. Damit entfällt die Prüfung, die heute jeder Aufrufer selbst schreibt (siehe [plugins.md](plugins.md), „Andere Plugins aufrufen“).

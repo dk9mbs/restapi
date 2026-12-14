@@ -76,7 +76,7 @@ Präfixe im Dateinamen zeigen die Zugehörigkeit (`api_*`, `iot_*`, `tuxlog_*`, 
 | Tabellenänderung | Tabellen-Alias / `insert`, `update`, `delete` | `{"data": {"<feld>": {"value": ..., "old_value": ...}}}`, bei `update`/`delete` zusätzlich `affected_record_ids` und `id_field_name` (siehe [Betroffene Datensätze](#betroffene-datensätze-bei-update-und-delete)) |
 | Lesen einer Tabelle | Tabellen-Alias / `select` | `before`: leer, `after`: `{"data": [<datensätze>]}` |
 | Aktion | `<action>` / `execute` (`type=before` und `after`) | `{"input": <JSON-Body>, "output": {}}`. Erst laufen alle `before`-, dann alle `after`-Plugins mit demselben `params`. `output` ist die HTTP-Antwort von `POST /api/v1.0/action/<action>` und von eigenen Endpunkten |
-| Timer | `$timer_every_minute`, `$timer_every_ten_minutes`, `$timer_every_hour`, `$timer_every_day` / `execute` | `{"input": {}, "output": {}}` |
+| Timer | `$timer_every_minute`, `$timer_every_ten_minutes`, `$timer_every_hour`, `$timer_every_day` / `execute` | `{"input": {}, "output": {}}`. Für feste Termine (z. B. werktags 7:00) statt eines eigenen Timer-Plugins einen Eintrag in `api_schedule` anlegen, siehe [Zeitplan mit Cron](#zeitplan-mit-cron) |
 | MQTT-Nachricht | Topic-Publisher / `mqtt_message` | `{"data": <Payload>, "topic": "<topic>"}` |
 | Start der App | `$app_start` / `execute` | leer |
 
@@ -378,6 +378,17 @@ Regeln für `output_schema` (Details in [mcp-output-schema.md](mcp-output-schema
 ## Plugins in einer eigenen Lösung
 
 Wie Plugins zusammen mit Tabellen, Metadaten und Templates als eigene Lösung (z. B. IoTSensorNet, tuxlog) importiert werden, steht in [solutions.md](solutions.md).
+
+## Zeitplan mit Cron
+
+Die Tabelle `api_schedule` (UI: „Zeitpläne“, nur Administratoren) startet eine **Aktion** zu festen Terminen. Ein Eintrag hat `name`, `cron` (fünf Felder, z. B. `0 7 * * 1-5`), `action`, `input` (JSON-Objekt) und optional `min_interval_minutes`.
+
+- **Scheduler:** Das Core-Plugin `api_scheduler` läuft im Minuten-Timer. Ein Eintrag ist fällig, wenn `last_run_on` leer oder älter als der letzte Termin des Ausdrucks ist. Verpasste Termine ergeben **einen** Lauf, kein Nachholen in Serie. `last_run_on` wird vor dem Start geschrieben, eine fehlerhafte Aktion wird also nicht wiederholt.
+- **Eingabe:** Die Aktion bekommt `input` des Eintrags und zusätzlich `scheduled_for` (Termin als ISO-Text, Ortszeit).
+- **Zeitzone:** `api_setting` `core.scheduler.timezone`, Vorgabe `Europe/Berlin`. `last_run_on` und `next_run_on` stehen in Ortszeit. Ein Termin in der Stunde, die beim Wechsel auf Sommerzeit ausfällt, läuft einmal um 3:00. Beim Wechsel auf Winterzeit läuft ein Termin in der doppelten Stunde nur einmal.
+- **Prüfung beim Speichern** (`api_schedule_validate`): gültiger Ausdruck, registrierte Aktion, `input` als JSON-Objekt, Mindestabstand. Fehler mit `BadRequest`. Ein neuer oder geänderter Ausdruck bekommt `last_run_on` auf den letzten Termin vor jetzt und läuft deshalb nicht sofort. Zeilen, die eine Lösung direkt per SQL anlegt (ohne `last_run_on`), laufen beim nächsten Minuten-Timer.
+- **Benutzer:** Die Aktion läuft als `system`. `owner_id` (beim Anlegen der angemeldete Benutzer) wird bei asynchronen Handlern als Aufrufer gespeichert (`api.action.call_on_behalf`), damit der Besitzer das Ergebnis mit `api_process_get_result` abholen kann.
+- **Lange Aktionen** asynchron registrieren (`run_queue=-1`), sonst hält eine Aktion den Minuten-Timer auf.
 
 ## Checkliste
 

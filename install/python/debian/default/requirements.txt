@@ -26,3 +26,4 @@ zipp==3.1.0
 sqlglot==30.16.0
 pyjwt
 
+croniter

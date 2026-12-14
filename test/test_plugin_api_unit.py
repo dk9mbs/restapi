@@ -25,6 +25,7 @@ from services.plugin_api import PluginApi
 EXPECTED_API={
     'action': {
         'call': '(name, input, required=True)',
+        'call_on_behalf': '(name, input, user_id, required=True)',
     },
     'context': 'attribute',
     'db': {
@@ -473,6 +474,23 @@ class TestPluginApiUnit(unittest.TestCase):
             self.api.mqtt.publish("a/b", "p", broker="relay", qos=0)
             client.assert_called_with(self.context, broker="relay")
             paho.publish.assert_called_with("a/b", "p", qos=0, retain=False)
+
+    def test_action_call_on_behalf(self):
+        with mock.patch.object(plugin_api.Permission, 'is_admin', return_value=True), \
+                mock.patch.object(plugin_api.Plugin, 'execute_action', return_value={"ok": 1}) as action:
+            self.assertEqual(self.api.action.call_on_behalf("a1", {"x": 1}, 101), {"ok": 1})
+            action.assert_called_with(self.context, "a1", {"x": 1}, caller_user_id=101)
+
+            action.side_effect=exceptions.ActionNotRegistered("a1")
+            self.assertIsNone(self.api.action.call_on_behalf("a1", {}, 101, required=False))
+            with self.assertRaises(exceptions.ActionNotRegistered):
+                self.api.action.call_on_behalf("a1", {}, 101)
+
+        with mock.patch.object(plugin_api.Permission, 'is_admin', return_value=False), \
+                mock.patch.object(plugin_api.Plugin, 'execute_action') as action:
+            with self.assertRaises(RestApiNotAllowed):
+                self.api.action.call_on_behalf("a1", {}, 101)
+            action.assert_not_called()
 
     def test_template_register_function(self):
         fn=lambda: "x"

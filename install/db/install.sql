@@ -990,6 +990,27 @@ CREATE TABLE IF NOT EXISTS remote_action_permission(
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8;
 /* End MQTT broker profiles */
 
+/* Schedules with cron (docs/core-ai-preparation.md, 5) */
+CREATE TABLE IF NOT EXISTS api_schedule(
+    id int NOT NULL AUTO_INCREMENT,
+    name varchar(100) NOT NULL,
+    cron varchar(100) NOT NULL COMMENT 'cron expression (5 fields) in the time zone core.scheduler.timezone',
+    action varchar(250) NOT NULL COMMENT 'action (publisher in api_event_handler)',
+    input text NULL COMMENT 'json object for params[input] of the action',
+    min_interval_minutes int NULL COMMENT 'smallest allowed distance of two dates, NULL: no limit',
+    owner_id int NULL COMMENT 'creator, caller of async runs',
+    last_run_on datetime NULL COMMENT 'latest started date (local time), set by api_scheduler',
+    next_run_on datetime NULL COMMENT 'next date (local time), display only',
+    is_enabled smallint NOT NULL DEFAULT '-1',
+    solution_id int NOT NULL DEFAULT '1',
+    PRIMARY KEY(id),
+    UNIQUE KEY(name),
+    FOREIGN KEY(owner_id) REFERENCES api_user(id),
+    FOREIGN KEY(solution_id) REFERENCES api_solution(id)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8;
+ALTER TABLE api_schedule AUTO_INCREMENT=900000000;
+/* End schedules */
+
 /* EMail */
 --ALTER TABLE api_file DROP FOREIGN KEY IF EXISTS foreign_reference_api_email;
 --DROP TABLE IF EXISTS api_email_header;

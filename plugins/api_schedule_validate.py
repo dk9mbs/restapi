@@ -1,0 +1,134 @@
+#
+# before plugin on api_schedule (insert, update), docs/core-ai-preparation.md, 5:
+# checks cron expression, action, input and minimum interval, sets owner_id on
+# insert and last_run_on/next_run_on, so a new or changed entry does not run at once.
+#
+import json
+import xml.etree.ElementTree as ET
+
+import api_lib_cron
+
+CHECKED=('cron', 'action', 'input', 'min_interval_minutes')
+
+def config():
+    return {"raise_exception": True}
+
+
+def _value(data, name):
+    if name in data and isinstance(data[name], dict):
+        return data[name].get('value')
+    return None
+
+
+def _set(data, name, value):
+    data[name]={"value": value, "old_value": None}
+
+
+def _empty(value):
+    return value==None or (isinstance(value, str) and value.strip()=="")
+
+
+def _action_registered(api, action):
+    root=ET.Element('restapi', {'type': 'select'})
+    ET.SubElement(root, 'table', {'name': 'api_event_handler', 'alias': 'h'})
+    select=ET.SubElement(root, 'select')
+    ET.SubElement(select, 'field', {'name': 'id', 'table_alias': 'h'})
+    flt=ET.SubElement(root, 'filter', {'type': 'and'})
+    ET.SubElement(flt, 'condition', {'field': 'publisher', 'value': action, 'operator': 'eq'})
+    ET.SubElement(flt, 'condition', {'field': 'event', 'value': 'execute', 'operator': 'eq'})
+    ET.SubElement(flt, 'condition', {'field': 'is_enabled', 'value': '-1', 'operator': 'eq'})
+    rs=api.db.fetchxml(ET.tostring(root, encoding='unicode'), run_as_system=True)
+    try:
+        return rs.get_result() not in (None, [])
+    finally:
+        rs.close()
+
+
+def _read(api, id):
+    rs=api.db.by_alias('api_schedule', id=id, run_as_system=True)
+    try:
+        result=rs.get_result()
+    finally:
+        rs.close()
+    return result[0] if result else None
+
+
+#
+# Checks one entry (values after the change). Raises BadRequest.
+#
+def _validate(api, entry):
+    cron=entry.get('cron')
+    if not isinstance(cron, str) or not api_lib_cron.is_valid(cron.strip()):
+        raise api.errors.BadRequest(f"Ungültiger Cron-Ausdruck: {cron}")
+    cron=cron.strip()
+
+    action=entry.get('action')
+    if _empty(action) or not _action_registered(api, str(action).strip()):
+        raise api.errors.BadRequest(f"Aktion nicht registriert: {action}")
+
+    input=entry.get('input')
+    if not _empty(input):
+        try:
+            parsed=json.loads(input) if isinstance(input, str) else input
+        except ValueError:
+            raise api.errors.BadRequest("input ist kein gültiges JSON")
+        if not isinstance(parsed, dict):
+            raise api.errors.BadRequest("input muss ein JSON-Objekt sein")
+
+    minimum=entry.get('min_interval_minutes')
+    if not _empty(minimum):
+        try:
+            minimum=int(minimum)
+        except (TypeError, ValueError):
+            raise api.errors.BadRequest("min_interval_minutes muss eine Zahl sein")
+        interval=api_lib_cron.min_interval_minutes(cron)
+        if minimum>0 and interval!=None and interval<minimum:
+            raise api.errors.BadRequest(
+                f"Abstand des Zeitplans ({interval} Minuten) kleiner als min_interval_minutes ({minimum})")
+
+    return cron
+
+
+def _set_times(api, data, cron):
+    tz=api_lib_cron.instance_timezone(api)
+    now=api_lib_cron.now(tz)
+    _set(data, 'last_run_on', api_lib_cron.to_db(api_lib_cron.prev(cron, now)))
+    _set(data, 'next_run_on', api_lib_cron.to_db(api_lib_cron.next(cron, now)))
+
+
+def execute(context, plugin_context, params, api):
+    data=params['data']
+    trigger=plugin_context['trigger']
+
+    if trigger=="insert":
+        entry={name: _value(data, name) for name in CHECKED}
+        cron=_validate(api, entry)
+        _set(data, 'cron', cron)
+        if _empty(_value(data, 'owner_id')) or not api.permission.is_admin():
+            _set(data, 'owner_id', context.get_user_id())
+        _set_times(api, data, cron)
+        return
+
+    if trigger!="update":
+        return
+
+    if 'owner_id' in data and not api.permission.is_admin():
+        raise api.errors.NotAllowed("owner_id darf nur ein Administrator ändern")
+
+    if not any(name in data for name in CHECKED):
+        return
+
+    ids=params.get('affected_record_ids')
+    if ids==None:
+        raise api.errors.BadRequest("Zu viele Zeitpläne in einer Änderung")
+
+    for id in ids:
+        row=_read(api, id)
+        if row==None:
+            continue
+        entry={name: (_value(data, name) if name in data else row.get(name)) for name in CHECKED}
+        cron=_validate(api, entry)
+
+    if 'cron' in data and ids!=[]:
+        _set(data, 'cron', cron)
+        _set_times(api, data, cron)

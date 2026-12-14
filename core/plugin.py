@@ -182,10 +182,13 @@ class Plugin:
     # Runs an action: first all before plugins, then all after plugins,
     # with the same params. Returns params['output'].
     # Raises ActionNotRegistered if no plugin is registered for the action.
+    # caller_user_id: user stored as caller (api_process_log.user_id) of the
+    # async runs instead of the user of the context, e.g. owner_id of a
+    # schedule (docs/core-ai-preparation.md, 5).
     #
     @staticmethod
-    def execute_action(context, action, input):
-        handler=Plugin(context, action, "execute")
+    def execute_action(context, action, input, caller_user_id=None):
+        handler=Plugin(context, action, "execute", caller_user_id=caller_user_id)
         if not handler.has_plugins():
             raise ActionNotRegistered(action)
 
@@ -201,8 +204,9 @@ class Plugin:
 
         return params['output']
 
-    def __init__(self,context, publisher, trigger, process_id=None):
+    def __init__(self,context, publisher, trigger, process_id=None, caller_user_id=None):
         self._context=context
+        self._caller_user_id=caller_user_id
         self._publisher=publisher
         self._trigger=trigger
         self._process_id=process_id
@@ -278,6 +282,8 @@ class Plugin:
                                 type=type, event_handler_id=p['id'], run_async=p['run_async'],
                                 plugin_config=p['config'], process_id=p['process_id'],
                                 inline_code=p['inline_code'],is_single_instance=p['is_single_instance'])
+                if self._caller_user_id!=None:
+                    plugin_context['caller_user_id']=self._caller_user_id
 
                 mod=importlib.import_module(p['plugin_module_name'])
                 config=Config(mod)
@@ -332,6 +338,8 @@ class ProcessTools(object):
     def _caller_user_id(context, plugin_context):
         if plugin_context['run_async']==0 or plugin_context['trigger']!="execute":
             return None
+        if plugin_context.get('caller_user_id', None)!=None:
+            return plugin_context['caller_user_id']
         try:
             return context.get_user_id()
         except Exception:
