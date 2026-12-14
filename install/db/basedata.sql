@@ -6,6 +6,16 @@ INSERT IGNORE INTO api_solution(id,name) VALUES (1,'restapi');
 INSERT IGNORE INTO api_solution(id,name) VALUES (2,'customizing');
 INSERT IGNORE INTO api_solution(id,name) VALUES (3,'system');
 
+-- MQTT broker profile default (docs/mqtt-relay.md, 5.1). install.sql creates it for existing
+-- instances; in a new database api_solution is empty there, so the row is created here,
+-- before the api_mqtt_message_bus rows that reference it.
+INSERT IGNORE INTO api_mqtt_broker (id,name,host,port,username,password)
+    SELECT 'default','Standard',
+        COALESCE((SELECT value FROM api_setting WHERE setting='mqtt.host'),''),
+        COALESCE(CAST(NULLIF((SELECT value FROM api_setting WHERE setting='mqtt.port'),'') AS INTEGER),1883),
+        (SELECT value FROM api_setting WHERE setting='mqtt.username'),
+        (SELECT value FROM api_setting WHERE setting='mqtt.password');
+
 -- event types first: api_event_handler references them (MCP handlers below)
 INSERT IGNORE INTO api_event_type (id, name) VALUES ('before','On before');
 INSERT IGNORE INTO api_event_type (id, name) VALUES ('after','On after');
