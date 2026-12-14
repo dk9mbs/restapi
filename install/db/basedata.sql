@@ -458,22 +458,6 @@ call api_proc_create_table_field_instance(59,100, 'id','ID','int',14,'{"disabled
 call api_proc_create_table_field_instance(59,200, 'name','Name','string',1,'{"disabled": false}', @out_value);
 INSERT IGNORE INTO remote_action_permission(id,name) VALUES (1,'Remote-Aktionen');
 
-INSERT IGNORE INTO api_table_view (id,type_id,name,table_id,id_field_name,solution_id,fetch_xml, columns) VALUES (
-123,'LISTVIEW','default',58,'id',1,'<restapi type="select">
-    <table name="api_mqtt_broker" alias="b"/>
-    <orderby>
-        <field name="id" alias="b" sort="ASC"/>
-    </orderby>
-</restapi>',
-'{"id": {},"name": {},"host": {},"port": {},"use_tls": {},"qos": {},"is_enabled": {}}');
-INSERT IGNORE INTO api_table_view (id,type_id,name,table_id,id_field_name,solution_id,fetch_xml, columns) VALUES (
-124,'LISTVIEW','default',59,'id',1,'<restapi type="select">
-    <table name="remote_action_permission" alias="r"/>
-    <orderby>
-        <field name="id" alias="r" sort="ASC"/>
-    </orderby>
-</restapi>',
-'{"id": {},"name": {}}');
 
 -- ------------------------------------------------------------------ Schedules with cron (docs/core-ai-preparation.md, 5)
 -- write access for administrators only (no group permissions)
@@ -496,14 +480,6 @@ call api_proc_create_table_field_instance(60,1000, 'is_enabled','Aktiv','int',19
 call api_proc_create_table_field_instance(60,1100, 'solution_id','Lösung','int',2,'{"disabled": false}', @out_value);
 UPDATE api_table_field SET referenced_table_name='api_solution', referenced_table_id=25, referenced_field_name='id', is_lookup=-1 WHERE id=@out_value;
 
-INSERT IGNORE INTO api_table_view (id,type_id,name,table_id,id_field_name,solution_id,fetch_xml, columns) VALUES (
-125,'LISTVIEW','default',60,'id',1,'<restapi type="select">
-    <table name="api_schedule" alias="s"/>
-    <orderby>
-        <field name="name" alias="s" sort="ASC"/>
-    </orderby>
-</restapi>',
-'{"id": {},"name": {},"cron": {},"action": {},"last_run_on": {},"next_run_on": {},"is_enabled": {}}');
 
 INSERT IGNORE INTO api_setting(setting,value,description,solution_id)
     VALUES ('core.scheduler.timezone','Europe/Berlin','Zeitzone der Cron-Ausdrücke in api_schedule',1);
@@ -1818,6 +1794,34 @@ INSERT IGNORE INTO api_table_view (id,type_id,name,table_id,id_field_name,soluti
     </orderby>
 </restapi>',
 '{"id": {}, "name": {},"value":{}, "enabled":{},"scope":{} }');
+
+-- after DELETE FROM api_table_view WHERE solution_id=1, otherwise they are deleted again on every run
+INSERT IGNORE INTO api_table_view (id,type_id,name,table_id,id_field_name,solution_id,fetch_xml, columns) VALUES (
+123,'LISTVIEW','default',58,'id',1,'<restapi type="select">
+    <table name="api_mqtt_broker" alias="b"/>
+    <orderby>
+        <field name="id" alias="b" sort="ASC"/>
+    </orderby>
+</restapi>',
+'{"id": {},"name": {},"host": {},"port": {},"use_tls": {},"qos": {},"is_enabled": {}}');
+
+INSERT IGNORE INTO api_table_view (id,type_id,name,table_id,id_field_name,solution_id,fetch_xml, columns) VALUES (
+124,'LISTVIEW','default',59,'id',1,'<restapi type="select">
+    <table name="remote_action_permission" alias="r"/>
+    <orderby>
+        <field name="id" alias="r" sort="ASC"/>
+    </orderby>
+</restapi>',
+'{"id": {},"name": {}}');
+
+INSERT IGNORE INTO api_table_view (id,type_id,name,table_id,id_field_name,solution_id,fetch_xml, columns) VALUES (
+125,'LISTVIEW','default',60,'id',1,'<restapi type="select">
+    <table name="api_schedule" alias="s"/>
+    <orderby>
+        <field name="name" alias="s" sort="ASC"/>
+    </orderby>
+</restapi>',
+'{"id": {},"name": {},"cron": {},"action": {},"last_run_on": {},"next_run_on": {},"is_enabled": {}}');
 
 
 /* out_data_formatter */
