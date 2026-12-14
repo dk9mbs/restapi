@@ -348,6 +348,27 @@ def read_solution_json(folder):
     return (solution_id, name.strip())
 
 
+_SOLUTION_KEY=re.compile(r'^[a-z0-9_]{1,50}$')
+
+#
+# solution_key from solution.json: short name of the folder <restapi>/ai/<solution_key>/
+# for the context files of the solution (docs/core-ai-preparation.md, 6). Only needed
+# if the module has a folder ai/. Raises StoreError.
+#
+def read_solution_key(folder):
+    read_solution_json(folder)
+    with open(os.path.join(folder, 'solution.json'), 'r', encoding='utf-8') as f:
+        data=json.load(f)
+
+    key=data.get('solution_key')
+    if key==None:
+        raise StoreError("solution.json: missing solution_key, needed for the folder ai/ "
+            "(only a-z, 0-9 and _, e.g. \"solution_key\": \"iotsensornet\")")
+    if not isinstance(key, str) or not _SOLUTION_KEY.match(key):
+        raise StoreError(f"solution.json: solution_key may only contain a-z, 0-9 and _: {key}")
+    return key
+
+
 def _git(folder, *args):
     try:
         result=subprocess.run(['git', '-C', folder]+list(args), stdout=subprocess.PIPE,

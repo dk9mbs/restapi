@@ -10,9 +10,18 @@ Eigene Lösungen wie IoTSensorNet oder tuxlog liegen in einem eigenen Repository
     database/install.sql Tabellen, Metadaten, Plugin-Registrierung, Views, Menüs
     plugins/             Plugin-Module (nur Dateien, keine Unterordner)
     wwwroot/             Templates und statische Dateien
+    ai/                  Kontextdateien für KI-Agenten (.md, .txt), braucht solution_key
 ```
 
-`solution.py` verarbeitet nur `database/install.sql`, `plugins/` und `wwwroot/`. Andere Ordner im Lösungsordner (z. B. `tools/`, `test/`, `docs/`) werden nicht kopiert.
+`solution.json` mit allen Schlüsseln:
+
+```json
+{"solution_id": 10000, "solution_name": "IoTSensorNet", "solution_key": "iotsensornet"}
+```
+
+`solution_key` ist der feste Kurzname der Lösung (nur `a-z`, `0-9`, `_`). Er ist nur Pflicht, wenn es den Ordner `ai/` gibt.
+
+`solution.py` verarbeitet nur `database/install.sql`, `plugins/`, `wwwroot/` und `ai/`. Andere Ordner im Lösungsordner (z. B. `tools/`, `test/`, `docs/`) werden nicht kopiert.
 
 ## Import
 
@@ -45,6 +54,7 @@ Eine Installation macht Folgendes, egal ob aus dem Ordner oder aus dem Store:
 3. **Datenbank:** Es führt `database/install.sql` mit dem `mysql`-Client und den Zugangsdaten aus `config.py` aus. Die Zugangsdaten bekommt der Client über eine temporäre Optionsdatei, nicht auf der Kommandozeile. Bei einem Fehler bricht es ab.
 4. **Systemfelder:** Es ruft `api_proc_prepare_api_tables()` auf. Die Prozedur ergänzt an allen Tabellen aus `api_table` die Spalte `sys_row_id` mit eindeutigem Schlüssel, also auch an den neuen Tabellen der Lösung. Ohne diese Spalte scheitert jedes `select` auf die Tabelle. Das `install.sql` der Lösung muss die Prozedur deshalb nicht selbst aufrufen.
 5. **Plugins und wwwroot:** Es kopiert alle Dateien aus `plugins/` nach `<restapi>/plugins/` und `wwwroot/` rekursiv nach `<restapi>/wwwroot/`.
+   **Kontext (`ai/`):** Gibt es den Ordner `ai/`, ersetzt es `<restapi>/ai/<solution_key>/` ganz durch dessen Inhalt (löschen, dann rekursiv kopieren). In der Lösung gelöschte Dateien verschwinden damit auch in der Instanz, die Ordner anderer Lösungen und `<restapi>/ai/CLAUDE.md` bleiben unberührt. Symbolische Links werden übersprungen. Fehlt `solution_key` oder ist er ungültig, bricht der Import schon in Schritt 1 ab, also vor jeder Änderung an der Datenbank.
 6. **Stand:** In der Zeile der Lösung in `api_solution` stehen danach `installed_commit`, `installed_on` und `installed_from` (`github` oder der Ordner). Aus einem Ordner wird der Commit nur eingetragen, wenn der Ordner in einem Git-Arbeitsordner ohne ungespeicherte Änderungen liegt. Steht die Lösung im Katalog, bekommt sie dort den Status `INSTALLED` (Store) bzw. `LOCAL` (Ordner).
 
 Danach:
@@ -81,6 +91,13 @@ Das Skript läuft bei jedem Import erneut und muss deshalb mehrfach ausführbar 
 - **Umbenennen oder Löschen:** Entfernt oder umbenannt wird eine Datei nur in der Lösung, nicht in der Instanz. Lösche alte Dateien in `<restapi>/plugins/` von Hand und deaktiviere bzw. entferne die zugehörigen Zeilen in `api_event_handler`.
 - **Alternative ohne Kopieren:** `plugin.root` in `config.py` liegt ebenfalls im `PYTHONPATH`. Module dort werden ohne Kopieren gefunden.
 
+## Regeln für `ai/`
+
+- **Inhalt:** Kontext für KI-Agenten der Lösung, z. B. `CLAUDE.md` mit Räumen, Sensortypen und Schwellenwerten. Nur `.md` und `.txt`, knapp halten: Der Kontext geht bei jedem Aufruf des Modells mit.
+- **Verweis:** Plugins lesen die Dateien mit `api.ai.context("fs:<solution_key>/CLAUDE.md")`. Der Kontext des Core steht unter `fs:CLAUDE.md`.
+- **Ohne Neustart wirksam:** Kontextdateien werden bei jedem Aufruf gelesen.
+- **Anweisungen, keine Daten:** Kontextdateien gehören in den System-Prompt. Daten aus Eingaben, Geräten oder Datensätzen gehören nicht hinein.
+
 ## Während des Imports
 
 Zwischen dem Löschen und dem Neuanlegen der eigenen Zeilen in `install.sql` fehlen die Event-Handler der Lösung kurz. Plugins, die in diesem Moment laufen sollten, werden übersprungen. Importiere deshalb möglichst in einer ruhigen Zeit, und starte die Dienste direkt danach neu.
@@ -88,6 +105,7 @@ Zwischen dem Löschen und dem Neuanlegen der eigenen Zeilen in `install.sql` feh
 ## Checkliste
 
 - [ ] `solution.json` vorhanden, mit `solution_id` (Zahl) und `solution_name`
+- [ ] Mit Ordner `ai/`: `solution_key` in `solution.json` (nur `a-z`, `0-9`, `_`), nur `.md`/`.txt`-Dateien, keine Daten im Kontext
 - [ ] `install.sql` mehrfach ausführbar: `CREATE TABLE IF NOT EXISTS`, `ADD COLUMN IF NOT EXISTS`, kein `DROP TABLE`/`TRUNCATE` auf Datentabellen
 - [ ] Nur Zeilen der eigenen `solution_id` gelöscht und neu angelegt
 - [ ] IDs im eigenen Bereich

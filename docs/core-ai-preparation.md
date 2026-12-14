@@ -1,6 +1,6 @@
 # Spezifikation: Core-Vorbereitung für die KI
 
-Stand: 14.12.2026 · Status: **Spezifikation, zur Umsetzung freigegeben**, Stufen 1 und 2 umgesetzt (13.12.2026), Stufe 3 umgesetzt (14.12.2026, siehe 10) · Repository: restapi (Core)
+Stand: 14.12.2026 · Status: **Spezifikation, zur Umsetzung freigegeben**, Stufen 1 und 2 umgesetzt (13.12.2026), Stufen 3 und 4 umgesetzt (14.12.2026, siehe 10) · Repository: restapi (Core)
 
 Dieses Dokument ist der Umsetzungsauftrag für alle Änderungen am Core, die die KI-Agenten aus [ai-agent.md](ai-agent.md) voraussetzen. Die Agenten selbst sind **nicht** Teil davon. Die Einzelheiten stehen in den verlinkten Specs; hier stehen Umfang, Reihenfolge, Festlegungen für offene Fragen und die Abnahmekriterien.
 
@@ -237,3 +237,21 @@ Abweichungen und Ergänzungen:
 - **Fehler einer Aktion** werden im Log des Schedulers festgehalten, die übrigen Einträge laufen weiter.
 
 Tests: `test/test_api_lib_cron.py` (ohne DB, mit Sommer- und Winterzeitwechsel), `test/test_schedule.py` (DB), `test_action_call_on_behalf` in `test/test_plugin_api_unit.py`.
+
+### 10.2 Stufe 4: Kontextordner `ai/` (umgesetzt 14.12.2026)
+
+| Teil | Datei |
+|---|---|
+| Kontext des Core | `ai/CLAUDE.md` |
+| `read_solution_key()` | `tools/module_store.py` |
+| Prüfung in Schritt 1 (`check_folder`), `copy_ai()`, Aufruf in `install_folder` | `tools/solution.py` |
+| Lösungsordner der Instanz nicht im Git (`ai/*`, außer `ai/CLAUDE.md`) | `.gitignore` |
+| Doku | [solutions.md](solutions.md) |
+
+Abweichungen und Ergänzungen:
+
+- **Prüfung vor der Datenbank:** Fehlt `solution_key` bei einem Ordner `ai/` oder ist er ungültig, bricht der Import schon in Schritt 1 ab (auch bei `--dry-run`), bevor `install.sql` läuft.
+- **Symbolische Links** in `ai/` der Lösung werden übersprungen, kopiert werden nur normale Dateien.
+- **`solution_id`:** `read_solution_json` liest `solution_id` schon seit dem Modul-Store und lehnt `solition_id` mit einer klaren Meldung ab. Für diese Stufe war dort nichts zu ändern.
+
+Tests: `test/test_solution_ai.py` (ohne DB, `mysql`-Client ersetzt).

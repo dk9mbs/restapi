@@ -110,6 +110,9 @@ Changes nothing (used by --dry-run).
 def check_folder(path, root):
     try:
         solution_id, name=module_store.read_solution_json(path)
+        # a folder ai/ needs solution_key (docs/core-ai-preparation.md, 6)
+        if os.path.isdir(os.path.join(path, 'ai')):
+            module_store.read_solution_key(path)
     except StoreError as err:
         raise InstallError(str(err))
 
@@ -203,9 +206,48 @@ def copy_wwwroot(source_wwwroot_path, target_wwwroot_path):
 
 
 """
+Context files of a solution (docs/core-ai-preparation.md, 6): ai/ of the module
+replaces <restapi>/ai/<solution_key>/ completely (delete, then copy), so files
+removed in the module are removed here too. Other solutions are not touched.
+Only regular files are copied, symbolic links are skipped.
+Returns the target folder, None without ai/.
+"""
+def copy_ai(source_ai_path, target_ai_root, solution_key):
+    if not os.path.isdir(source_ai_path):
+        return None
+
+    target_ai_root=os.path.realpath(target_ai_root)
+    target=os.path.join(target_ai_root, solution_key)
+    if os.path.dirname(os.path.realpath(target))!=target_ai_root:
+        raise InstallError(f"ai/{solution_key} is not a folder below {target_ai_root}")
+
+    if os.path.islink(target):
+        os.unlink(target)
+    elif os.path.isdir(target):
+        shutil.rmtree(target)
+    os.makedirs(target)
+
+    for folder, dirs, files in os.walk(source_ai_path):
+        dirs[:]=[d for d in sorted(dirs) if not os.path.islink(os.path.join(folder, d))]
+        relative=os.path.relpath(folder, source_ai_path)
+        target_folder=os.path.normpath(os.path.join(target, relative))
+        os.makedirs(target_folder, exist_ok=True)
+        for name in sorted(files):
+            source_file=os.path.join(folder, name)
+            if os.path.islink(source_file) or not os.path.isfile(source_file):
+                print(f"skipped (no regular file): {source_file}")
+                continue
+            target_file=os.path.join(target_folder, name)
+            print(f"copyfile: {target_file}")
+            shutil.copyfile(source_file, target_file)
+
+    return target
+
+
+"""
 Install a module folder (docs/module-store.md, 7.1.3):
 1. check solution.json, 2. architecture check, 3. install.sql with the mysql client,
-4. api_proc_prepare_api_tables(), 5. copy plugins and wwwroot.
+4. api_proc_prepare_api_tables(), 5. copy plugins and wwwroot, 6. ai/ to ai/<solution_key>/.
 warn gets every warning of the architecture check.
 Returns (solution_id, solution_name, warnings), raises InstallError.
 """
@@ -241,6 +283,16 @@ def install_folder(path, root, warn=None, mysql_config=None, verbose=False):
     line()
     copy_plugins(os.path.join(path, 'plugins'), os.path.join(root, 'plugins'))
     copy_wwwroot(os.path.join(path, 'wwwroot'), os.path.join(root, 'wwwroot'))
+
+    if os.path.isdir(os.path.join(path, 'ai')):
+        line()
+        print("| installing the context files (ai/) ...")
+        line()
+        try:
+            key=module_store.read_solution_key(path)
+        except StoreError as err:
+            raise InstallError(str(err))
+        copy_ai(os.path.join(path, 'ai'), os.path.join(root, 'ai'), key)
 
     return (solution_id, name, warnings)
 

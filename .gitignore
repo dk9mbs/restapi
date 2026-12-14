@@ -43,3 +43,7 @@ model/*
 .claude/settings.local.json
 CLAUDE.local.md
 
+
+# context files of solutions (tools/solution.py copies ai/ of a solution to ai/<solution_key>/)
+ai/*
+!ai/CLAUDE.md
