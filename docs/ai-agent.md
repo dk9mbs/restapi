@@ -1,6 +1,8 @@
 # Spezifikation: KI in der restapi
 
-Stand: 04.12.2026 · Status: **Brainstorming**, nichts entschieden, nichts umgesetzt · Repository: restapi (Core)
+Stand: 14.12.2026 · Status: **Brainstorming**, Core-Bausteine umgesetzt (siehe unten), Agenten offen · Repository: restapi (Core)
+
+**Im Core umgesetzt** (14.12.2026, [core-ai-preparation.md](core-ai-preparation.md)): die Fassade `api.ai` (3), Kontextdateien aus `api_file` und `ai/` mit dem Ordner `ai/` der Lösungen (4.5.1, 4.5.2) und der Zeitplan `api_schedule` (4.8.4). Die Agenten selbst (`api_ai_agent`) sind weiter offen.
 
 Dieses Dokument sammelt Ideen, wie die KI Teil der restapi wird, statt nur von außen über MCP zu lesen. Es ist kein Umsetzungsauftrag. Entscheidungen werden in einem späteren Stand festgehalten.
 

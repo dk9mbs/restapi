@@ -100,3 +100,18 @@ class MqttBrokerNotFound(Exception):
     def __init__(self, broker):
         super().__init__(f"mqtt broker not found or disabled: {broker}")
         self.broker=broker
+
+#
+# Errors of api.ai (services/ai_client.py, docs/core-ai-preparation.md 7.2).
+# AiTimeout and AiUnavailable are subclasses of AiError: except AiError catches all three.
+#
+class AiError(Exception):
+    pass
+
+# the model did not answer in time (timeout per call)
+class AiTimeout(AiError):
+    pass
+
+# overload, rate limit (HTTP 429, 503, 529) or no connection: try again later
+class AiUnavailable(AiError):
+    pass

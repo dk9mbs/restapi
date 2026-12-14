@@ -31,11 +31,11 @@ Ein Plugin der neuen Form importiert nichts aus `core/` oder `services/`. Modell
 | Bereich | Inhalt |
 |---|---|
 | `api.db` | `fetchxml(xml)`, `fetchsql(sql)`, `by_alias(alias, ...)`, `lookup(alias, ...)`, `build_by_alias(...)`, `escape(value)`, ORM mit `objects(model)`, `insert(entity)`, `update(entity)`, und `commit()`. Parameter `run_as_system=False`, `fetch_mode=0` (alle Zeilen) oder `1` (eine Zeile) |
-| `api.setting` | `get_value(name, default_value='')` aus `api_setting` |
+| `api.setting` | `get_value(name, default_value='')` aus `api_setting` (`ai.api_key` nur für Administratoren) |
 | `api.log` | Logger mit dem Modulnamen des Plugins (`debug`, `info`, `warning`, `error`, `exception`) |
 | `api.meta` | `table(...)`, `fields(...)`, `all_tables()`, `table_info(...)` |
 | `api.permission` | `is_admin()`, `table_permissions()`, `validate(mode, table)`, ohne `username` für den angemeldeten Benutzer |
-| `api.action` | `call(name, input, required=True)`: andere Plugins aufrufen (siehe [Andere Plugins aufrufen](#andere-plugins-aufrufen)) |
+| `api.action` | `call(name, input, required=True)`: andere Plugins aufrufen (siehe [Andere Plugins aufrufen](#andere-plugins-aufrufen)), `call_on_behalf(name, input, user_id)` nur für Administratoren |
 | `api.process` | `set_status_info(text)`, `cancel()` |
 | `api.file` | `read`, `create`, `update`, `exists` für Dateien in `api_file`, `read_upload` für den Text einer mit `/v1.0/import` hochgeladenen Datei (`params['data']['file_full_name']`, mit `binary=True` die Bytes) |
 | `api.xml` | `read(xml, event, globals=None, aliases=None, callback=None)`: löst für jedes Element ein Event mit seinem Pfad als Publisher aus, siehe [xml-import.md](xml-import.md) |
@@ -44,7 +44,8 @@ Ein Plugin der neuen Form importiert nichts aus `core/` oder `services/`. Modell
 | `api.endpoint` | `register(url, action, methods=['POST'])` (nur in `$app_start`, siehe [Eigene Endpunkte](#eigene-endpunkte)) |
 | `api.request` | `files(name='file')`: hochgeladene Dateien in einer Aktion hinter einem Endpunkt |
 | `api.json` | `dumps(obj)`, `serial` (für `json.dumps(..., default=...)`), `merge(a, b)` |
-| `api.errors` | `NotAllowed`, `BadRequest`, `NotFound`, `ActionNotRegistered`, `WrongFetchMode` und weitere Exceptions |
+| `api.ai` | Sprachmodell: `chat(messages, system=None, tools=None, timeout=None)` → `ChatReply`, `complete(prompt, system=None, schema=None, timeout=None)` → Text oder (mit JSON Schema) Dict, `context(source)` liest eine Kontextdatei (`db:<pfad>` aus `api_file`, `fs:<pfad>` unter `ai/`). Siehe [Sprachmodell](#sprachmodell-apiai) |
+| `api.errors` | `NotAllowed`, `BadRequest`, `NotFound`, `ActionNotRegistered`, `WrongFetchMode`, `AiError`, `AiTimeout`, `AiUnavailable` und weitere Exceptions |
 | `api.instance_id` | ID der Instanz aus `config.py` |
 | `api.context` | Derselbe Context-Proxy wie das erste Argument |
 
@@ -389,6 +390,25 @@ Die Tabelle `api_schedule` (UI: „Zeitpläne“, nur Administratoren) startet e
 - **Prüfung beim Speichern** (`api_schedule_validate`): gültiger Ausdruck, registrierte Aktion, `input` als JSON-Objekt, Mindestabstand. Fehler mit `BadRequest`. Ein neuer oder geänderter Ausdruck bekommt `last_run_on` auf den letzten Termin vor jetzt und läuft deshalb nicht sofort. Zeilen, die eine Lösung direkt per SQL anlegt (ohne `last_run_on`), laufen beim nächsten Minuten-Timer.
 - **Benutzer:** Die Aktion läuft als `system`. `owner_id` (beim Anlegen der angemeldete Benutzer) wird bei asynchronen Handlern als Aufrufer gespeichert (`api.action.call_on_behalf`), damit der Besitzer das Ergebnis mit `api_process_get_result` abholen kann.
 - **Lange Aktionen** asynchron registrieren (`run_queue=-1`), sonst hält eine Aktion den Minuten-Timer auf.
+
+## Sprachmodell (`api.ai`)
+
+`api.ai` ruft das Sprachmodell auf, das in `api_setting` eingestellt ist. Es gibt keinen Modellnamen im Code.
+
+```python
+text=api.ai.complete("Fasse kurz zusammen: ...", system="Antworte auf Deutsch.")
+
+schema={"type": "object", "properties": {"kategorie": {"type": "string"}}, "required": ["kategorie"]}
+result=api.ai.complete(f"Ordne die Buchung ein: {text}", schema=schema)   # Dict, nach dem Schema geprüft
+```
+
+- **Einstellungen** (bei jedem Aufruf gelesen, eine Änderung wirkt sofort): `ai.provider` (vorerst nur `claude`), `ai.model`, `ai.api_key` (lesbar nur für Administratoren), `ai.max_tokens` (Vorgabe 4096), `ai.timeout_sec` (Vorgabe 60), `ai.context_max_bytes` (Vorgabe 65536). Sind `ai.model` oder `ai.api_key` leer, endet jeder Aufruf mit `api.errors.AiError`.
+- **`complete`** ist ein einzelner Aufruf ohne Tools. Mit `schema` wird das Modell angewiesen, nur JSON nach dem Schema zu liefern. Passt die Antwort nicht, folgt `AiError` mit Grund, ohne zweiten Versuch.
+- **`chat`** schickt den bisherigen Verlauf (`messages` im Format der Messages-API) und liefert ein `ChatReply` mit `stop_reason`, `text`, `tool_calls` und `usage` (`input_tokens`, `output_tokens`). `reply.as_message()` ist die Antwort als `assistant`-Nachricht für den nächsten Aufruf. Jeder `ToolCall` hat `id`, `name`, `input`, und `result(text)` bzw. `error(text)` liefern den `tool_result`-Block für die nächste `user`-Nachricht. Ausführen muss das Plugin die Tools selbst.
+- **`context(source)`** liest eine Kontextdatei: `db:<remote_path>` aus `api_file` mit den Rechten des Plugin-Laufs, `fs:<pfad>` unter dem Ordner `ai/` der restapi (relativer Pfad, nur `.md` und `.txt`, höchstens `ai.context_max_bytes`, siehe [solutions.md](solutions.md)). Ohne Präfix oder bei einem unzulässigen Pfad `BadRequest`, fehlt die Datei, `NotFound`.
+- **Fehler:** `AiTimeout` (keine Antwort in der Zeit), `AiUnavailable` (Überlastung, Rate-Limit, keine Verbindung: später noch einmal), `AiError` (alles andere, z. B. falscher Schlüssel). `AiTimeout` und `AiUnavailable` sind Unterklassen von `AiError`. Das SDK wiederholt nichts selbst.
+- **Laufzeit und Kosten:** Ein Aufruf kann viele Sekunden dauern und kostet Geld. Aktionen mit `api.ai` asynchron registrieren (`run_queue=-1`), nicht in `before`-Plugins von Tabellen und nicht im Minuten-Timer ohne Zeitplan.
+- **Log:** `api.ai` schreibt nur `stop_reason` und `usage` ins Log, nie Schlüssel, Prompt oder Antwort.
 
 ## Checkliste
 

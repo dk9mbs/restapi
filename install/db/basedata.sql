@@ -508,6 +508,21 @@ INSERT IGNORE INTO api_table_view (id,type_id,name,table_id,id_field_name,soluti
 INSERT IGNORE INTO api_setting(setting,value,description,solution_id)
     VALUES ('core.scheduler.timezone','Europe/Berlin','Zeitzone der Cron-Ausdrücke in api_schedule',1);
 
+-- api.ai (docs/core-ai-preparation.md, 7.5): only if missing, existing values stay.
+-- ai.model is only a start value: the model is set here, not in code.
+INSERT IGNORE INTO api_setting(setting,value,description,solution_id)
+    VALUES ('ai.provider','claude','Anbieter des Sprachmodells für api.ai (vorerst nur claude)',1);
+INSERT IGNORE INTO api_setting(setting,value,description,solution_id)
+    VALUES ('ai.model','claude-sonnet-5-5','Modell für api.ai, wird bei jedem Aufruf gelesen',1);
+INSERT IGNORE INTO api_setting(setting,value,description,solution_id)
+    VALUES ('ai.api_key','','API-Schlüssel für api.ai (nur für Administratoren lesbar)',1);
+INSERT IGNORE INTO api_setting(setting,value,description,solution_id)
+    VALUES ('ai.max_tokens','4096','Höchstens erzeugte Tokens je Aufruf von api.ai',1);
+INSERT IGNORE INTO api_setting(setting,value,description,solution_id)
+    VALUES ('ai.timeout_sec','60','Timeout je Aufruf von api.ai in Sekunden',1);
+INSERT IGNORE INTO api_setting(setting,value,description,solution_id)
+    VALUES ('ai.context_max_bytes','65536','Größengrenze je Kontextdatei von api.ai.context',1);
+
 -- api_event_handler has no unique key: insert only once (see the MCP handlers)
 INSERT INTO api_event_handler(plugin_module_name,publisher,event,type,solution_id)
     SELECT 'api_schedule_validate','api_schedule','insert','before',1 FROM DUAL

@@ -288,6 +288,16 @@ Ein Import, der eine große Datei asynchron verarbeiten soll, legt sie im synchr
 | `api.json.dumps(obj)` | `json.dumps(obj, default=json_serial)` |
 | `api.json.merge(a, b)` | `core.jsontools.merge(a, b)` |
 
+**`api.ai`: Sprachmodell** ([core-ai-preparation.md](core-ai-preparation.md), 7, umgesetzt 14.12.2026)
+
+| Aufruf | Ergebnis |
+|---|---|
+| `api.ai.chat(messages, system=None, tools=None, timeout=None)` | `ChatReply` (`services/ai_client.py`): `stop_reason`, `text`, `tool_calls` (`ToolCall` mit `id`, `name`, `input`, `result(text)`, `error(text)`), `usage`, `as_message()` |
+| `api.ai.complete(prompt, system=None, schema=None, timeout=None)` | Text, mit `schema` ein nach dem JSON Schema geprüftes Dict |
+| `api.ai.context(source)` | Text einer Kontextdatei: `db:<remote_path>` (`api_file`) oder `fs:<pfad>` (unter `ai/`) |
+
+Modell, Schlüssel und Grenzen stehen in `api_setting` (`ai.*`) und werden bei jedem Aufruf gelesen. Ohne `ai.model` oder `ai.api_key` folgt `AiError`. Fehler: `api.errors.AiTimeout`, `AiUnavailable`, `AiError` (Basisklasse der beiden). `api.setting.get_value("ai.api_key")` ist nur für Administratoren erlaubt, sonst `NotAllowed`.
+
 **`api.instance_id`**
 
 Die Instanz-ID (`AppInfo.get_current_config("instance", "id", "_")`). Einen allgemeinen Zugriff auf `config.py` bietet die Fassade bewusst nicht, denn dort stehen Zugangsdaten. Werte für Plugins gehören in `api_setting` (`api.setting`).
@@ -646,6 +656,7 @@ Jede Zeile ist mindestens ein Test. „Unit“ steht für `test/test_plugin_api_
 | `api.template.*` | `register_function`/`register_filter` registrieren und werden in `tearDown` entfernt | `from_string` rendert mit einer registrierten Funktion |
 | `api.endpoint.register`, `api.request.files` | – | siehe 9.5 |
 | `api.json.*` | `dumps` mit Datum und `Decimal`, `merge` | – |
+| `api.ai.*` | `ClaudeClient` als Attrappe: Einstellungen `ai.*`, Timeout-Vorgabe, Fehler ohne Schlüssel, Modell oder bei unbekanntem Anbieter, `complete` mit und ohne Schema, `context` mit `db:` und `fs:` und unzulässigen Pfaden (`test_plugin_api_unit.py`, SDK-Attrappe in `test_ai_client.py`) | Einstellungen vorhanden, ein kurzer `complete` mit dem echten Modell nur bei gesetztem `ai.api_key` (`test_ai_live.py`) |
 | `api.instance_id` | Wert aus `get_current_config("instance", "id", "_")` | – |
 | `api.errors.*` | Klassen sind die aus `core/exceptions.py` | – |
 | `api.context` | ist derselbe Proxy wie das erste Argument | – |
@@ -725,7 +736,7 @@ Alle bestehenden Tests laufen unverändert weiter. Das ist zugleich der Nachweis
 Festlegungen bei der Umsetzung:
 
 - **Erkennung der Form:** „mit vier positionalen Argumenten aufrufbar“ (4.2) prüft `inspect.signature(fn).bind(None, None, None, None)`. Das deckt alle Fälle aus 4.2 ab, auch `*args`.
-- **`api.errors`** enthält `NotAllowed`, `BadRequest`, `NotFound`, `ActionNotRegistered`, `WrongFetchMode`, `FileNotFoundInDatabase` und `TableMetaDataNotFound`.
+- **`api.errors`** enthält `NotAllowed`, `BadRequest`, `NotFound`, `ActionNotRegistered`, `WrongFetchMode`, `FileNotFoundInDatabase` und `TableMetaDataNotFound`, seit 14.12.2026 auch `AiError`, `AiTimeout` und `AiUnavailable` (`api.ai`).
 - **`/v1.0/action/<action>`** verlangt ein JSON-Objekt als Body. Ein JSON-Array oder ein Body ohne JSON ergibt 400. `NameError` aus einem Plugin ergab dort bisher 400 mit dem Text der Exception, jetzt wie jede andere Exception 500 mit einer allgemeinen Meldung (8.6).
 - **`raise_exception: True`:** Gibt der Wrapper eine Exception weiter, schreibt er wie bisher keinen Endstatus in `api_process_log` (der Eintrag bleibt bei `status_id=0`). Das gilt für beide Formen und ist unverändert.
 

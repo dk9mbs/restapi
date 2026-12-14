@@ -8,6 +8,8 @@ import decimal
 import inspect
 import json
 import logging
+import os
+import tempfile
 import unittest
 from unittest import mock
 
@@ -27,6 +29,11 @@ EXPECTED_API={
         'call': '(name, input, required=True)',
         'call_on_behalf': '(name, input, user_id, required=True)',
     },
+    'ai': {
+        'chat': '(messages, system=None, tools=None, timeout=None)',
+        'complete': '(prompt, system=None, schema=None, timeout=None)',
+        'context': '(source)',
+    },
     'context': 'attribute',
     'db': {
         'build_by_alias': "(alias, id=None, data=None, type='select', **kwargs)",
@@ -43,7 +50,7 @@ EXPECTED_API={
     'endpoint': {
         'register': "(url, action, methods=['POST'], blueprint='solution')",
     },
-    'errors': ['ActionNotRegistered', 'BadRequest', 'FileNotFoundInDatabase', 'NotAllowed',
+    'errors': ['ActionNotRegistered', 'AiError', 'AiTimeout', 'AiUnavailable', 'BadRequest', 'FileNotFoundInDatabase', 'NotAllowed',
         'NotFound', 'TableMetaDataNotFound', 'WrongFetchMode'],
     'file': {
         'create': '(file, remote_path, **args)',
@@ -491,6 +498,152 @@ class TestPluginApiUnit(unittest.TestCase):
             with self.assertRaises(RestApiNotAllowed):
                 self.api.action.call_on_behalf("a1", {}, 101)
             action.assert_not_called()
+
+    # ai (docs/core-ai-preparation.md, 7)
+
+    AI_SETTINGS={"ai.provider": "claude", "ai.model": "m-1", "ai.api_key": "k-1",
+        "ai.max_tokens": "200", "ai.timeout_sec": "33", "ai.context_max_bytes": "100"}
+
+    def _ai_settings(self, settings):
+        def get_value(context, name, default_value=''):
+            return settings.get(name, default_value)
+        return mock.patch.object(plugin_api.Setting, 'get_value', side_effect=get_value)
+
+    def test_ai_chat(self):
+        settings=dict(self.AI_SETTINGS)
+        with self._ai_settings(settings), mock.patch.object(plugin_api, 'ClaudeClient') as client:
+            client.return_value.chat.return_value="reply"
+            messages=[{"role": "user", "content": "Hi"}]
+            self.assertEqual(self.api.ai.chat(messages, system="s", tools=[{"name": "t"}]), "reply")
+            client.assert_called_with(api_key="k-1", model="m-1", max_tokens=200)
+            client.return_value.chat.assert_called_with(messages, system="s", tools=[{"name": "t"}], timeout=33.0)
+
+            # own timeout wins over ai.timeout_sec
+            self.api.ai.chat(messages, timeout=5)
+            client.return_value.chat.assert_called_with(messages, system=None, tools=None, timeout=5.0)
+
+            # changed ai.model works on the next call
+            settings["ai.model"]="m-2"
+            self.api.ai.chat(messages)
+            client.assert_called_with(api_key="k-1", model="m-2", max_tokens=200)
+
+        # code defaults for provider, max_tokens and timeout
+        with self._ai_settings({"ai.model": "m-1", "ai.api_key": "k-1"}), \
+                mock.patch.object(plugin_api, 'ClaudeClient') as client:
+            self.api.ai.chat([])
+            client.assert_called_with(api_key="k-1", model="m-1", max_tokens=4096)
+            client.return_value.chat.assert_called_with([], system=None, tools=None, timeout=60.0)
+
+    def test_ai_chat_errors(self):
+        # the real ClaudeClient: no model name and no key in code
+        for missing, text in [("ai.api_key", "ai.api_key not set"), ("ai.model", "ai.model not set")]:
+            settings=dict(self.AI_SETTINGS)
+            settings[missing]=""
+            with self._ai_settings(settings):
+                with self.assertRaisesRegex(exceptions.AiError, text):
+                    self.api.ai.chat([{"role": "user", "content": "Hi"}])
+
+        settings=dict(self.AI_SETTINGS)
+        settings["ai.provider"]="other"
+        with self._ai_settings(settings), mock.patch.object(plugin_api, 'ClaudeClient') as client:
+            with self.assertRaisesRegex(exceptions.AiError, "unknown ai.provider"):
+                self.api.ai.chat([])
+            client.assert_not_called()
+
+    def _reply(self, text):
+        return mock.Mock(text=text)
+
+    def test_ai_complete(self):
+        with self._ai_settings(self.AI_SETTINGS), mock.patch.object(plugin_api, 'ClaudeClient') as client:
+            chat=client.return_value.chat
+            chat.return_value=self._reply("Hallo")
+            self.assertEqual(self.api.ai.complete("Sag Hallo"), "Hallo")
+            chat.assert_called_with([{"role": "user", "content": "Sag Hallo"}], system=None, tools=None, timeout=33.0)
+
+            schema={"type": "object", "properties": {"n": {"type": "integer"}}, "required": ["n"]}
+
+            # valid answer, also inside a code fence
+            chat.return_value=self._reply('{"n": 3}')
+            self.assertEqual(self.api.ai.complete("Zahl", system="Sei kurz", schema=schema), {"n": 3})
+            system=chat.call_args.kwargs["system"]
+            self.assertTrue(system.startswith("Sei kurz"))
+            self.assertIn(json.dumps(schema), system)
+            self.assertIsNone(chat.call_args.kwargs["tools"])
+
+            chat.return_value=self._reply('```json\n{"n": 4}\n```')
+            self.assertEqual(self.api.ai.complete("Zahl", schema=schema), {"n": 4})
+
+            # no JSON: AiError, no second attempt
+            chat.reset_mock()
+            chat.return_value=self._reply('drei')
+            with self.assertRaisesRegex(exceptions.AiError, "not JSON"):
+                self.api.ai.complete("Zahl", schema=schema)
+            self.assertEqual(chat.call_count, 1)
+
+            # JSON against the schema
+            chat.return_value=self._reply('{"n": "drei"}')
+            with self.assertRaisesRegex(exceptions.AiError, "does not match the schema"):
+                self.api.ai.complete("Zahl", schema=schema)
+
+            # invalid schema: no call at all
+            chat.reset_mock()
+            with self.assertRaisesRegex(exceptions.AiError, "schema not valid"):
+                self.api.ai.complete("Zahl", schema={"type": 5})
+            chat.assert_not_called()
+
+    def test_ai_context(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root=os.path.join(tmp, "ai")
+            os.makedirs(os.path.join(root, "iot"))
+            with open(os.path.join(root, "CLAUDE.md"), "w") as f:
+                f.write("Regeln")
+            with open(os.path.join(root, "iot", "notes.txt"), "w") as f:
+                f.write("IoT")
+            with open(os.path.join(root, "big.md"), "w") as f:
+                f.write("x"*101)
+            with open(os.path.join(root, "script.py"), "w") as f:
+                f.write("x")
+            with open(os.path.join(tmp, "secret.md"), "w") as f:
+                f.write("geheim")
+            os.symlink(os.path.join(tmp, "secret.md"), os.path.join(root, "link.md"))
+
+            with self._ai_settings(self.AI_SETTINGS), mock.patch.object(plugin_api, 'AI_ROOT', root):
+                self.assertEqual(self.api.ai.context("fs:CLAUDE.md"), "Regeln")
+                self.assertEqual(self.api.ai.context("fs:iot/notes.txt"), "IoT")
+
+                for source in ["fs:../secret.md", "fs:iot/../../secret.md", "fs:" + os.path.join(tmp, "secret.md"),
+                        "fs:link.md", "fs:script.py", "fs:big.md", "fs:", "CLAUDE.md", "xx:CLAUDE.md"]:
+                    with self.assertRaises(exceptions.RestApiBadRequest, msg=source):
+                        self.api.ai.context(source)
+
+                with self.assertRaises(exceptions.RestApiNotFound):
+                    self.api.ai.context("fs:missing.md")
+
+        with mock.patch.object(plugin_api, 'File') as file:
+            file.return_value.read_file.return_value={"text": "aus der DB", "file": None}
+            self.assertEqual(self.api.ai.context("db:/ai/core.md"), "aus der DB")
+            file.return_value.read_file.assert_called_with(self.context, "/ai/core.md")
+
+            file.return_value.read_file.return_value={"text": None, "file": "Bytes äö".encode("utf-8")}
+            self.assertEqual(self.api.ai.context("db:/ai/core.md"), "Bytes äö")
+
+            file.return_value.read_file.return_value=None
+            with self.assertRaises(exceptions.RestApiNotFound):
+                self.api.ai.context("db:/ai/missing.md")
+
+    def test_setting_get_value_secret(self):
+        with mock.patch.object(plugin_api, 'Setting') as setting, \
+                mock.patch.object(plugin_api.Permission, 'is_admin', return_value=False):
+            with self.assertRaises(RestApiNotAllowed):
+                self.api.setting.get_value("ai.api_key")
+            setting.get_value.assert_not_called()
+            self.api.setting.get_value("ai.model")
+            setting.get_value.assert_called_with(self.context, "ai.model", '')
+
+        with mock.patch.object(plugin_api, 'Setting') as setting, \
+                mock.patch.object(plugin_api.Permission, 'is_admin', return_value=True):
+            setting.get_value.return_value="k"
+            self.assertEqual(self.api.setting.get_value("ai.api_key"), "k")
 
     def test_template_register_function(self):
         fn=lambda: "x"

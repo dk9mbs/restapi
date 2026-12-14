@@ -1,6 +1,6 @@
 # Spezifikation: Core-Vorbereitung für die KI
 
-Stand: 14.12.2026 · Status: **Spezifikation, zur Umsetzung freigegeben**, Stufen 1 und 2 umgesetzt (13.12.2026), Stufen 3 und 4 umgesetzt (14.12.2026, siehe 10) · Repository: restapi (Core)
+Stand: 14.12.2026 · Status: **umgesetzt**, Stufen 1 und 2 am 13.12.2026, Stufen 3 bis 5 am 14.12.2026 (siehe 10) · Repository: restapi (Core)
 
 Dieses Dokument ist der Umsetzungsauftrag für alle Änderungen am Core, die die KI-Agenten aus [ai-agent.md](ai-agent.md) voraussetzen. Die Agenten selbst sind **nicht** Teil davon. Die Einzelheiten stehen in den verlinkten Specs; hier stehen Umfang, Reihenfolge, Festlegungen für offene Fragen und die Abnahmekriterien.
 
@@ -255,3 +255,27 @@ Abweichungen und Ergänzungen:
 - **`solution_id`:** `read_solution_json` liest `solution_id` schon seit dem Modul-Store und lehnt `solition_id` mit einer klaren Meldung ab. Für diese Stufe war dort nichts zu ändern.
 
 Tests: `test/test_solution_ai.py` (ohne DB, `mysql`-Client ersetzt).
+
+### 10.3 Stufe 5: Fassade `api.ai` (umgesetzt 14.12.2026)
+
+| Teil | Datei |
+|---|---|
+| `ClaudeClient`, `ChatReply`, `ToolCall` | `services/ai_client.py` |
+| Bereich `api.ai` (`chat`, `complete`, `context`), `ai.api_key` in `api.setting` nur für Administratoren | `services/plugin_api.py` |
+| `AiError`, `AiTimeout`, `AiUnavailable` | `core/exceptions.py`, `api.errors` |
+| Einstellungen `ai.*` (nur wenn fehlend) | `install/db/basedata.sql` |
+| `anthropic` | `install/python/debian/*/requirements.txt` |
+
+Abweichungen und Ergänzungen:
+
+- **Fehlerklassen:** `AiTimeout` und `AiUnavailable` sind Unterklassen von `AiError`. `except api.errors.AiError` fängt also alle drei.
+- **HTTP 503** gilt wie 429 und 529 als `AiUnavailable` (Dienst überlastet). Alle anderen Statuscodes ergeben `AiError`, auch 500.
+- **Fehlertexte** enthalten nur den HTTP-Status oder den Namen der SDK-Exception, nicht deren Text.
+- **`ai.api_key`:** Die Tabelle `api_setting` hat für Nicht-Administratoren keine Rechte. Zusätzlich lehnt `api.setting.get_value("ai.api_key")` für Nicht-Administratoren mit `NotAllowed` ab. `api.ai` selbst liest den Schlüssel unabhängig vom Benutzer des Plugin-Laufs.
+- **`complete` mit `schema`:** Das Schema wird vor dem Aufruf selbst geprüft (`check_schema`); ein ungültiges Schema ergibt `AiError` ohne Aufruf des Modells. Ein Code-Zaun (` ```json `) um die Antwort wird entfernt.
+- **`context("db:...")`:** liefert die Spalte `text` der Datei oder, wenn sie leer ist, den Inhalt als UTF-8. Die Größengrenze `ai.context_max_bytes` gilt wie festgelegt nur für `fs:`.
+- **Nicht übernommene Blöcke:** `ChatReply` übernimmt nur Text- und `tool_use`-Blöcke. Andere Blocktypen (Thinking, Server-Tools) nutzt `api.ai` nicht.
+
+Tests: `test/test_ai_client.py` (ohne Netz und DB, SDK-Attrappe und Abbildung der echten SDK-Fehler), `test_ai_chat`, `test_ai_chat_errors`, `test_ai_complete`, `test_ai_context` und `test_setting_get_value_secret` in `test/test_plugin_api_unit.py`, `test/test_ai_live.py` (DB; der Aufruf des echten Modells läuft nur mit gesetztem `ai.api_key`, sonst übersprungen).
+
+Offen für die Abnahme (7.6): Der Inline-Code-Handler mit `api.ai.complete("Sag Hallo")` auf dem Testsystem braucht einen eingetragenen `ai.api_key`.

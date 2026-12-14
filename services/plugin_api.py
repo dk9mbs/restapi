@@ -13,6 +13,8 @@ import importlib
 import json
 import os
 
+import jsonschema
+
 from core import log
 from core import exceptions
 from core.appinfo import AppInfo
@@ -28,6 +30,7 @@ from core.plugin import Plugin, ProcessTools, Config
 from core.setting import Setting
 from core.xml_reader import XmlReader
 from services.action_endpoint import ActionEndpoint, REQUEST_FILES_KEY
+from services.ai_client import ClaudeClient
 from services.database import DatabaseServices
 from services.fetchxml import build_fetchxml_by_alias, build_fetchxml_lookup
 from services.jinjatemplate import JinjaTemplate
@@ -35,6 +38,13 @@ from services.mqtt_client import MqttClient
 from services.table_info import TableInfo
 
 logger=log.create_logger(__name__)
+
+# settings only administrators may read through api.setting
+SECRET_SETTINGS=['ai.api_key']
+
+# context files of api.ai.context('fs:...'): folder ai/ of the restapi
+AI_ROOT=os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), 'ai')
+AI_CONTEXT_EXTENSIONS=['.md', '.txt']
 
 # fetch modes a plugin may use: 0 all rows as list, 1 one row (dict or None)
 ALLOWED_FETCH_MODES=[0, 1]
@@ -93,6 +103,8 @@ class _Setting:
         self._context=context
 
     def get_value(self, name, default_value=''):
+        if name in SECRET_SETTINGS and not Permission().is_admin(self._context, self._context.get_username()):
+            raise exceptions.RestApiNotAllowed(f"setting {name} only for administrators")
         return Setting.get_value(self._context, name, default_value)
 
 
@@ -338,6 +350,113 @@ class _Json:
         return merge(a, b)
 
 
+#
+# Language model (docs/core-ai-preparation.md, 7). Settings ai.* are read on every
+# call, so a changed ai.model works from the next call on. No model name in code.
+#
+class _Ai:
+    def __init__(self, context):
+        self._context=context
+
+    def _setting(self, name, default_value=''):
+        value=Setting.get_value(self._context, name, default_value)
+        return default_value if value is None or value=='' else value
+
+    def _client(self):
+        provider=self._setting('ai.provider', 'claude')
+        if provider!='claude':
+            raise exceptions.AiError(f"unknown ai.provider: {provider}")
+
+        return ClaudeClient(api_key=self._setting('ai.api_key'), model=self._setting('ai.model'),
+            max_tokens=int(self._setting('ai.max_tokens', 4096)))
+
+    def _timeout(self, timeout):
+        if timeout is None:
+            timeout=self._setting('ai.timeout_sec', 60)
+        return float(timeout)
+
+    def chat(self, messages, system=None, tools=None, timeout=None):
+        return self._client().chat(messages, system=system, tools=tools, timeout=self._timeout(timeout))
+
+    #
+    # One call without tools. Without schema: the text. With schema (JSON Schema):
+    # a dict checked against the schema, otherwise AiError. No second attempt.
+    #
+    def complete(self, prompt, system=None, schema=None, timeout=None):
+        if schema is not None:
+            try:
+                jsonschema.validators.validator_for(schema).check_schema(schema)
+            except jsonschema.exceptions.SchemaError as err:
+                raise exceptions.AiError(f"schema not valid: {err.message}")
+
+            instruction=("Answer only with one JSON value that matches this JSON Schema. "
+                "No text before or after it, no code fence.\n"+json.dumps(schema))
+            system=f"{system}\n\n{instruction}" if system else instruction
+
+        reply=self.chat([{"role": "user", "content": prompt}], system=system, timeout=timeout)
+        if schema is None:
+            return reply.text
+
+        text=reply.text.strip()
+        if text.startswith("```"):
+            text=text.strip("`")
+            if text.startswith("json"):
+                text=text[4:]
+        try:
+            result=json.loads(text)
+        except ValueError as err:
+            raise exceptions.AiError(f"answer is not JSON: {err}")
+        try:
+            jsonschema.validate(result, schema)
+        except jsonschema.exceptions.ValidationError as err:
+            raise exceptions.AiError(f"answer does not match the schema: {err.message}")
+        return result
+
+    #
+    # Context file: db:<remote_path> (api_file, rights of the plugin run) or
+    # fs:<path> (below ai/ of the restapi, .md/.txt, at most ai.context_max_bytes)
+    #
+    def context(self, source):
+        if not isinstance(source, str) or ':' not in source:
+            raise exceptions.RestApiBadRequest("context source needs a prefix db: or fs:")
+        prefix, path=source.split(':', 1)
+
+        if prefix=='db':
+            return self._context_db(path)
+        if prefix=='fs':
+            return self._context_fs(path)
+        raise exceptions.RestApiBadRequest(f"unknown context prefix: {prefix}")
+
+    def _context_db(self, remote_path):
+        row=File().read_file(self._context, remote_path)
+        if row is None:
+            raise exceptions.RestApiNotFound(f"context file not found: {remote_path}")
+        if row.get('text'):
+            return row['text']
+        data=row.get('file') or b''
+        return data.decode('utf-8') if isinstance(data, (bytes, bytearray)) else str(data)
+
+    def _context_fs(self, path):
+        if path=='' or os.path.isabs(path) or '\\' in path or '..' in path.split('/'):
+            raise exceptions.RestApiBadRequest(f"context path not allowed: {path}")
+        if os.path.splitext(path)[1].lower() not in AI_CONTEXT_EXTENSIONS:
+            raise exceptions.RestApiBadRequest(f"context file must end with {' or '.join(AI_CONTEXT_EXTENSIONS)}")
+
+        base=os.path.realpath(AI_ROOT)
+        full=os.path.realpath(os.path.join(base, path))
+        if os.path.commonpath([base, full])!=base or full==base:
+            raise exceptions.RestApiBadRequest(f"context path not allowed: {path}")
+        if not os.path.isfile(full):
+            raise exceptions.RestApiNotFound(f"context file not found: {path}")
+
+        max_bytes=int(self._setting('ai.context_max_bytes', 65536))
+        if os.path.getsize(full)>max_bytes:
+            raise exceptions.RestApiBadRequest(f"context file larger than {max_bytes} bytes: {path}")
+
+        with open(full, encoding='utf-8') as f:
+            return f.read()
+
+
 class _Errors:
     NotAllowed=exceptions.RestApiNotAllowed
     BadRequest=exceptions.RestApiBadRequest
@@ -346,6 +465,9 @@ class _Errors:
     WrongFetchMode=exceptions.WrongFetchMode
     FileNotFoundInDatabase=exceptions.FileNotFoundInDatabase
     TableMetaDataNotFound=exceptions.TableMetaDataNotFound
+    AiError=exceptions.AiError
+    AiTimeout=exceptions.AiTimeout
+    AiUnavailable=exceptions.AiUnavailable
 
 
 class PluginApi:
@@ -365,6 +487,7 @@ class PluginApi:
         self.endpoint=_Endpoint(context, self.log)
         self.request=_Request(context)
         self.json=_Json()
+        self.ai=_Ai(context)
         self.errors=_Errors
         self.instance_id=AppInfo.get_current_config("instance", "id", "_")
 

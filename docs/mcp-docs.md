@@ -85,6 +85,13 @@ verwenden darf.
 
 Ob Resources angeboten werden, hängt vom Client ab. Wenn das Menü keine Dokumente zeigt, nimm den Weg über das Tool.
 
+## Tools mit Ergebnis-Schema und asynchrone Tools
+
+Neben `get_doc` und den Tabellen-Tools zeigt der MCP-Server die Tools aus `api_mcp_tool` (siehe [plugins.md](plugins.md), „Als MCP-Tool freigeben“):
+
+- **`output_schema`:** Hat ein Tool ein Ergebnis-Schema, bekommt Claude das Ergebnis zusätzlich strukturiert (`structuredContent`) und weiß vorher, welche Felder kommen ([mcp-output-schema.md](mcp-output-schema.md)).
+- **Asynchrone Tools:** Läuft die Aktion hinter einem Tool in der Warteschlange oder in einem Thread, steht in der Beschreibung des Tools ein Hinweis. Die Antwort enthält dann nur eine Job-ID (`$async` mit `process_id`). Das Ergebnis holt Claude später mit dem Tool `api_process_get_result` ab (`status` `waiting`, `running`, `done` oder `error`), wenn es freigegeben ist ([process-result.md](process-result.md)). Fragt Claude nicht von selbst nach, sag ihm: „hol das Ergebnis mit `api_process_get_result` ab“.
+
 ## Tipps
 
 - **Ein konkretes Dokument nennen:** Das spart den Umweg über den Index, z. B. „lies `fetchxml.md` aus der restapi-Doku“.
