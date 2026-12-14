@@ -20,6 +20,8 @@
             {% call forms.debug("field",field) -%}
             {% endcall -%}
 
+            {# control_config "hidden": true leaves the field out of the form #}
+            {% if not config | value_from_json("hidden", false) -%}
             {% call forms.row() -%}
                 {% if field['control']=="SUB-TABLE" -%}
                     {% set value=data | value_from_json(field['field_name'],"") -%}
@@ -54,7 +56,8 @@
                     {% endcall -%}
                 {% endif -%}
                 {% if field['control']=="BOOLEAN" -%}
-                    {% call forms.boolean(field['name'], field['label'], '', data | value_from_json(field['name'],false), config=config ) -%}
+                    {# control_config "default": value of a new record (no value in data) #}
+                    {% call forms.boolean(field['name'], field['label'], '', data | value_from_json(field['name'], config | value_from_json("default", false)), config=config ) -%}
                     {% endcall -%}
                 {% endif -%}
                 {% if field['control']=="TEXTAREA" -%}
@@ -81,6 +84,7 @@
 
 
             {% endcall -%}
+            {% endif -%}
         {% endfor -%}
 
         {% call forms.form_api_action("default") -%}

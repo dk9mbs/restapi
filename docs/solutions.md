@@ -84,6 +84,19 @@ Das Skript läuft bei jedem Import erneut und muss deshalb mehrfach ausführbar 
 - **Metadaten:** Neue Tabellen brauchen eine Zeile in `api_table` (mit `solution_id`) und Rechte in `api_group_permission`. Gib dabei nur die Rechte, die die Gruppen wirklich brauchen. Für `guest` gilt das besonders.
 - **Plugins registrieren:** in `api_event_handler` mit `solution_id` (siehe „Aufbau“ in [plugins.md](plugins.md)).
 
+### Felder im Standardformular (`control_config`)
+
+Das Standardformular (`$default_ui`) richtet sich nach `api_table_field.control_config` (JSON, letzter Parameter von `api_proc_create_table_field_instance`):
+
+| Schlüssel | Wirkung |
+|---|---|
+| `disabled` | `true`: Feld nur anzeigen, nicht bearbeiten |
+| `hidden` | `true`: Feld erscheint nicht im Formular, z. B. `sys_row_id` |
+| `default` | Startwert eines Ja/Nein-Felds (Steuerelement 19) in einem neuen Datensatz, z. B. `-1` für „Yes“. Vorhandene Datensätze zeigen immer ihren gespeicherten Wert |
+| `true_value` | Wert für „Yes“ bei Ja/Nein-Feldern, Vorgabe `-1` |
+
+Die Feldzeile `sys_row_id` in `api_table_field` legt erst `tools/metadata.py` an. Ein `UPDATE api_table_field SET control_config=... WHERE name='sys_row_id'` in `install.sql` wirkt deshalb erst beim nächsten Import. `tools/metadata.py` überschreibt `control_config` nicht.
+
 ## Regeln für `plugins/`
 
 - **Eindeutige Dateinamen:** Alle Lösungen landen im selben Verzeichnis `<restapi>/plugins/`, und eine Datei mit gleichem Namen wird überschrieben. Verwende deshalb ein Präfix der Lösung (`iot_`, `tuxlog_`, ...).

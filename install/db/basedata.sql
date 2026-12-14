@@ -476,7 +476,7 @@ call api_proc_create_table_field_instance(60,700, 'owner_id','Besitzer','int',2,
 UPDATE api_table_field SET referenced_table_name='api_user', referenced_table_id=2, referenced_field_name='id', is_lookup=-1 WHERE id=@out_value;
 call api_proc_create_table_field_instance(60,800, 'last_run_on','Letzter Termin','datetime',9,'{"disabled": true}', @out_value);
 call api_proc_create_table_field_instance(60,900, 'next_run_on','Nächster Termin','datetime',9,'{"disabled": true}', @out_value);
-call api_proc_create_table_field_instance(60,1000, 'is_enabled','Aktiv','int',19,'{"disabled": false}', @out_value);
+call api_proc_create_table_field_instance(60,1000, 'is_enabled','Aktiv','int',19,'{"disabled": false, "default": -1}', @out_value);
 call api_proc_create_table_field_instance(60,1100, 'solution_id','Lösung','int',2,'{"disabled": false}', @out_value);
 UPDATE api_table_field SET referenced_table_name='api_solution', referenced_table_id=25, referenced_field_name='id', is_lookup=-1 WHERE id=@out_value;
 
@@ -2140,7 +2140,8 @@ UPDATE api_file SET text='
                 }
               })
               .catch(function (error) {
-                alert(\'cannot save the record\');
+                var msg=(error.response && error.response.data && error.response.data.message) ? error.response.data.message : error;
+                alert(\'cannot save the record: \'+msg);
                 setDataStatus(true, error);
                 console.log(error);
               })
