@@ -1259,6 +1259,8 @@ CREATE TABLE IF NOT EXISTS api_mcp_tool (
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8;
 -- docs/mcp-output-schema.md: JSON Schema of the output of the action (outputSchema, structuredContent)
 ALTER TABLE api_mcp_tool ADD COLUMN IF NOT EXISTS output_schema text NULL COMMENT 'JSON-Schema des Ergebnisses (output der Aktion)' AFTER input_schema;
+-- docs/ai-agent.md, 4.3: tool is loaded for every agent automatically (write tools only with allow_write)
+ALTER TABLE api_mcp_tool ADD COLUMN IF NOT EXISTS is_agent_default smallint NOT NULL DEFAULT '0' COMMENT '-1: für Agenten automatisch laden 0: nur über api_ai_agent_tool' AFTER is_read_only;
 /* End MCP Server */
 
 /* Module store (docs/module-store.md) */

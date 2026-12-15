@@ -1,6 +1,6 @@
 # Spezifikation: Datentools als Core-Aktionen (`api_mcp_tool`)
 
-Stand: 15.12.2026 · Status: **Spezifikation, alle Punkte entschieden** (15.12.2026, siehe 9), noch nicht umgesetzt · Repository: restapi (Core)
+Stand: 15.12.2026 · Status: **umgesetzt** (15.12.2026, siehe 10) · Repository: restapi (Core)
 
 Voraussetzung für die Agenten aus [ai-agent.md](ai-agent.md) (Baustein 2), aber unabhängig davon umsetzbar.
 
@@ -15,7 +15,7 @@ Voraussetzung für die Agenten aus [ai-agent.md](ai-agent.md) (Baustein 2), aber
 ## 2. Ziel
 
 - Die Datentools sind **normale Core-Aktionen mit Einträgen in `api_mcp_tool`**. MCP-Server und Agenten nutzen dieselben Tools.
-- **Für MCP-Clients ändert sich nichts:** gleiche Tool-Namen, gleiche Parameter, gleiches Ergebnis.
+- **Für MCP-Clients ändert sich wenig:** gleiche Tool-Namen und Parameter. Die Zeilen von `query_records` und `get_record` stecken in einem Objekt (siehe 10), weil eine Aktion immer ein Objekt liefert.
 - `mcpservice.py` hat danach keine eigenen Datentools mehr, nur noch `get_doc` und die Doku-Resources (sie lesen Dateien des MCP-Servers).
 
 ## 3. Abgrenzung
@@ -121,3 +121,43 @@ Voraussetzung für die Agenten aus [ai-agent.md](ai-agent.md) (Baustein 2), aber
 | 3 | `DK9MBS_TABLES` entfällt, Gruppenrechte von `mcp` reichen | **Entschieden (15.12.2026)** |
 | 4 | ID-Feld aus `api_table.id_field_name` statt fest `id`. Der Parameter heißt weiter `record_id`. Für Tabellen mit ID-Feld `id` (Stand 15.12.2026 alle in der Testdatenbank) ändert sich nichts | **Entschieden (15.12.2026)** |
 | 5 | Begrenzung der Zeilen bei `query_records`: Parameter `limit` des Aufrufers, Vorgabe und Obergrenze in `api_setting`, `truncated` in der Antwort (4.1) | **Entschieden (15.12.2026)** |
+
+## 10. Umsetzung (15.12.2026)
+
+**Dateien**
+
+| Datei | Inhalt |
+|---|---|
+| `plugins/api_lib_data_tools.py` | Hilfsmodul: Eingaben prüfen, FetchXML mit `ElementTree` bauen, Operatoren, `limit` |
+| `plugins/api_data_query.py`, `api_data_get.py`, `api_data_insert.py`, `api_data_update.py` | die vier Aktionen |
+| `install/db/install.sql` | Spalte `api_mcp_tool.is_agent_default` (Vorgabe `0`) |
+| `install/db/basedata.sql` | Handler, sechs Zeilen in `api_mcp_tool`, Einstellungen `core.data_tools.*`, `is_agent_default=-1` für `api_process_get_result` (nur beim ersten Lauf) |
+| `install/db/post_metacache.sql` | Beschriftung „Für Agenten automatisch laden“ |
+| `mcpservice.py` | Datentools und ihre Hilfsfunktionen entfernt, Warnung bei gesetztem `DK9MBS_TABLES` |
+| `test/test_data_tools.py` | DB-Tests der Aktionen (Tabelle `dummy_alias`, Benutzer `mcp`) |
+| `test/test_mcp_data_tools.py` | MCP-Test, liest die Zeilen aus `basedata.sql` und prüft so auch die ausgelieferten Schemas |
+
+**Ergebnis der Tools.** Eine Aktion liefert immer ein Objekt (`output`), deshalb:
+
+| Tool | Ergebnis |
+|---|---|
+| `query_records` | `{"records": [...], "truncated": true\|false}` (bisher die Liste selbst) |
+| `get_record` | `{"record": {...}}` (bisher eine Liste mit einer Zeile) |
+| `insert_record` | `{"rows_affected": 1, "inserted_id": ...}` |
+| `update_record` | `{"rows_affected": n}` |
+
+**Ergänzungen gegenüber Abschnitt 4**
+
+- **Unbekannte Felder** in `fields`, `conditions` und `values` ergeben `BadRequest` mit den Feldnamen. Ohne diese Prüfung käme ein Datenbankfehler als 500 zurück, und das Modell sähe nur die allgemeine Meldung. Fehlen die Feldmetadaten einer Tabelle (Cache nicht gebaut), entscheidet wie bisher der Parser.
+- **Werte** in `conditions` und `values` dürfen Text, Zahl oder Wahrheitswert sein (`true` wird `-1`, `false` wird `0`). `record_id` darf Text oder Zahl sein. Listen und Objekte als Wert ergeben `BadRequest`.
+- **`values` ohne schreibbares Feld** (leer oder nur ID-Feld und `sys_row_id`): `BadRequest`.
+- **Update ohne Änderung:** MariaDB zählt nur geänderte Zeilen. Hat der Datensatz schon die übergebenen Werte, liefert `update_record` `rows_affected: 0`. `NotFound` kommt nur, wenn es den Datensatz nicht gibt.
+- **Falsche Einstellung:** Ist `core.data_tools.default_limit` oder `core.data_tools.max_limit` keine ganze Zahl ab 1, gilt die Vorgabe (100 bzw. 1000) mit einer Warnung im Log.
+
+**Update einer Instanz**
+
+1. `install.sh` laufen lassen (Spalte, Handler, Tools, Einstellungen, Metadaten-Cache).
+2. `systemctl reload restapi-mcp.<instance>.service` (oder Neustart): Der MCP-Server lädt die Datentools jetzt aus `api_mcp_tool`.
+3. Wer `DK9MBS_TABLES` gesetzt hatte: die Tabellen, die MCP nicht sehen soll, aus den Rechten der Gruppe `mcp` nehmen.
+
+Neue Python-Pakete gibt es nicht.

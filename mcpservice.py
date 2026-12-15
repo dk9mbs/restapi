@@ -1,9 +1,10 @@
 """
 MCP-Server für das dk9mbs restapi-Ökosystem.
 
-Core:     generische CRUD-Tools über den FetchXML-Endpunkt /v1.0/data
-Plugins:  fachliche Tools kommen aus dem bestehenden restapi-Pluginsystem.
-          Jede Zeile in api_mcp_tool wird zu einem MCP-Tool, das die Action
+Tools:    alle Tools kommen aus dem bestehenden restapi-Pluginsystem, auch die Datentools
+          (list_tables, describe_table, query_records, get_record, insert_record, update_record,
+          Core-Aktionen, docs/mcp-data-tools.md). Jede Zeile in api_mcp_tool wird zu einem
+          MCP-Tool, das die Action
           /v1.0/action/<action> aufruft. Dahinter steckt eine ganz normale Aktion
           (api_event_handler: publisher=<action>, event='execute', erst type='before',
           dann type='after'). Antworten: 200 mit output, 400/403/404 mit dem Text des
@@ -27,7 +28,6 @@ import os
 import re
 import stat
 import sys
-import xml.etree.ElementTree as ET
 from typing import Any
 
 import httpx
@@ -37,21 +37,11 @@ from mcp.server.mcpserver.exceptions import ToolError
 from mcp.server.mcpserver.resources import FunctionResource
 from mcp.server.mcpserver.tools import Tool
 from mcp.types import CallToolResult
-from pydantic import BaseModel, Field
 
 # --------------------------------------------------------------------------- Konfiguration
 API_BASE = os.getenv("DK9MBS_API_BASE", "https://dk9mbs.de/api").rstrip("/")
 API_KEY = os.getenv("DK9MBS_API_KEY", "")                 # API-Key des MCP-Benutzers
 READ_ONLY = os.getenv("DK9MBS_READ_ONLY", "1") == "1"     # Schreib-Tools standardmäßig gesperrt
-# Optionale zusätzliche Einschränkung; leer = alles, was der MCP-Benutzer laut api_group_permission darf
-ALLOWED_TABLES = {t.strip() for t in os.getenv("DK9MBS_TABLES", "").split(",") if t.strip()}
-# Operatoren laut core/fetchxmlparser.py
-OPERATORS = {
-    "eq", "neq", "geq", "leq", "=", "<>", ">=", "<=",
-    "null", "notnull", "like", "startsWith", "endsWith", "contains",
-    "lastXminutes", "lastXhours", "lastXdays", "lastXmonth", "lastXyears",
-    "olderThenXMinutes", "olderThenXHours",
-}
 # Entwickler-Doku: Verzeichnis mit index.md und den verlinkten Markdown-Dateien
 DOCS_DIR = os.getenv("DK9MBS_DOCS_DIR", os.path.join(os.path.dirname(os.path.abspath(__file__)), "docs"))
 DOCS_INDEX = "index.md"
@@ -73,41 +63,7 @@ mcp = MCPServer(
 )
 
 
-# --------------------------------------------------------------------------- Modelle
-class Condition(BaseModel):
-    field: str = Field(description="Spaltenname, z. B. 'last_scan_on'")
-    value: str = Field(default="", description="Vergleichswert als Text (bei null/notnull leer)")
-    operator: str = Field(default="eq", description=f"Einer von: {', '.join(sorted(OPERATORS))}")
-
-
 # --------------------------------------------------------------------------- Hilfsfunktionen
-def _check_table(table: str) -> None:
-    if ALLOWED_TABLES and table not in ALLOWED_TABLES:
-        raise ToolError(f"Tabelle '{table}' ist für MCP nicht freigegeben. Erlaubt: {sorted(ALLOWED_TABLES)}")
-
-
-def _check_write() -> None:
-    if READ_ONLY:
-        raise ToolError("Server läuft im Read-only-Modus (DK9MBS_READ_ONLY=1).")
-
-
-def _add_filter(parent: ET.Element, conditions: list[Condition] | None, filter_type: str = "and") -> None:
-    if not conditions:
-        return
-    if filter_type not in ("and", "or"):
-        raise ToolError("filter_type muss 'and' oder 'or' sein.")
-    flt = ET.SubElement(parent, "filter", type=filter_type)
-    for c in conditions:
-        if c.operator not in OPERATORS:
-            raise ToolError(f"Operator '{c.operator}' nicht erlaubt.")
-        ET.SubElement(flt, "condition", field=c.field, value=c.value, operator=c.operator)
-
-
-def _to_xml(root: ET.Element) -> str:
-    # ElementTree escaped alle Attributwerte (&, <, ", ...)
-    return ET.tostring(root, encoding="unicode")
-
-
 def _error_text(resp: httpx.Response) -> str:
     """{"message": "..."} der restapi (flask-restx) als Text, sonst die Antwort selbst."""
     try:
@@ -139,87 +95,6 @@ async def _request(path: str, *, xml: str | None = None, payload: Any = None) ->
 
 async def _post(xml: str) -> Any:
     return await _request("/v1.0/data", xml=xml)
-
-
-def _select_xml(table: str, fields: list[str] | None, conditions: list[Condition] | None,
-                filter_type: str = "and") -> str:
-    root = ET.Element("restapi", type="select")
-    ET.SubElement(root, "table", name=table, alias="a")
-    if fields:  # ohne <select> liefert die API alle Felder
-        sel = ET.SubElement(root, "select")
-        for f in fields:
-            ET.SubElement(sel, "field", name=f, table_alias="a")
-    _add_filter(root, conditions, filter_type)
-    return _to_xml(root)
-
-
-# --------------------------------------------------------------------------- Generische Tools
-@mcp.tool()
-async def list_tables() -> Any:
-    """Listet alle Tabellen, die gelesen werden dürfen: technischer Name ('table'), Klartext ('label'),
-    ID- und Beschreibungsfeld sowie ob Anlegen/Ändern/Löschen erlaubt ist.
-    Immer zuerst aufrufen, um die passende Tabelle zu finden."""
-    result = await _request("/v1.0/action/api_mcp_schema", payload={})
-    tables = result.get("tables", []) if isinstance(result, dict) else []
-    if ALLOWED_TABLES:
-        tables = [t for t in tables if t.get("table") in ALLOWED_TABLES]
-    return {"tables": tables}
-
-
-@mcp.tool()
-async def describe_table(table: str) -> Any:
-    """Beschreibt die Felder einer Tabelle: name, label, type, is_primary_key, allow_null, is_read_only
-    und 'references' (Tabelle, auf die ein *_id-Feld verweist).
-    Vor query_records aufrufen, damit die Feldnamen stimmen."""
-    _check_table(table)
-    return await _request("/v1.0/action/api_mcp_schema", payload={"table": table})
-
-
-@mcp.tool()
-async def query_records(table: str, fields: list[str] | None = None,
-                        conditions: list[Condition] | None = None, filter_type: str = "and") -> Any:
-    """Liest Datensätze per FetchXML-Select.
-    fields leer = alle Felder. Zu jedem Feld liefert die API zusätzlich __<feld>@formatted_value,
-    bei *_id-Feldern außerdem __<feld>@name (Name des referenzierten Datensatzes, spart einen Join)."""
-    _check_table(table)
-    return await _post(_select_xml(table, fields, conditions, filter_type))
-
-
-@mcp.tool()
-async def get_record(table: str, record_id: str) -> Any:
-    """Liest genau einen Datensatz anhand seiner id."""
-    _check_table(table)
-    return await _post(_select_xml(table, None, [Condition(field="id", value=record_id)]))
-
-
-@mcp.tool()
-async def insert_record(table: str, values: dict[str, str]) -> Any:
-    """Legt einen Datensatz an. sys_row_id wird automatisch vergeben und darf nicht gesetzt werden.
-    Der Platzhalter '{now}' als Wert setzt den aktuellen Zeitstempel."""
-    _check_write()
-    _check_table(table)
-    root = ET.Element("restapi", type="insert")
-    ET.SubElement(root, "table", name=table)
-    flds = ET.SubElement(root, "fields")
-    for k, v in values.items():
-        if k != "sys_row_id":
-            ET.SubElement(flds, "field", name=k, value=str(v))
-    return await _post(_to_xml(root))
-
-
-@mcp.tool()
-async def update_record(table: str, record_id: str, values: dict[str, str]) -> Any:
-    """Ändert Felder eines Datensatzes anhand seiner id."""
-    _check_write()
-    _check_table(table)
-    root = ET.Element("restapi", type="update")
-    ET.SubElement(root, "table", name=table)
-    _add_filter(root, [Condition(field="id", value=record_id)])
-    flds = ET.SubElement(root, "fields")
-    for k, v in values.items():
-        if k not in ("id", "sys_row_id"):
-            ET.SubElement(flds, "field", name=k, value=str(v))
-    return await _post(_to_xml(root))
 
 
 # --------------------------------------------------------------------------- Entwickler-Doku
@@ -373,6 +248,15 @@ def _load_output_schema(name: str, text: Any) -> dict[str, Any] | None:
 
 _action_tool_names: set[str] = set()   # aktuell registrierte Plugin-Tools (für das Neuladen)
 
+# Aktive Einträge aus api_mcp_tool (feste Abfrage, keine Werte von außen)
+TOOLS_XML = (
+    '<restapi type="select"><table name="api_mcp_tool" alias="a"/>'
+    '<select><field name="name" table_alias="a"/><field name="description" table_alias="a"/>'
+    '<field name="action" table_alias="a"/><field name="input_schema" table_alias="a"/>'
+    '<field name="output_schema" table_alias="a"/><field name="is_read_only" table_alias="a"/></select>'
+    '<filter type="and"><condition field="is_enabled" value="-1" operator="eq"/></filter></restapi>'
+)
+
 # Hinweis an der Beschreibung von Tools, deren Aktion asynchron läuft (docs/process-result.md, 6.1)
 ASYNC_HINT = ("Hinweis: Dieses Tool läuft asynchron. Es liefert sofort eine process_id in $async, "
               "nicht das Ergebnis. Das Ergebnis mit api_process_get_result und dieser process_id abholen.")
@@ -424,10 +308,8 @@ def _build_action_tool(row: dict[str, Any], async_actions: set[str] | None = Non
 async def load_action_tools() -> None:
     """Liest alle aktiven Einträge aus api_mcp_tool und registriert sie als MCP-Tools.
     Beim erneuten Aufruf (SIGHUP) werden neue Tools ergänzt, geänderte ersetzt und
-    gelöschte bzw. deaktivierte entfernt. Generische Tools bleiben unberührt."""
-    xml = _select_xml("api_mcp_tool", ["name", "description", "action", "input_schema", "output_schema",
-                                      "is_read_only"],
-                      [Condition(field="is_enabled", value="-1")])
+    gelöschte bzw. deaktivierte entfernt. get_doc bleibt unberührt."""
+    xml = TOOLS_XML
     try:
         rows = await _post(xml)
     except Exception:
@@ -475,6 +357,9 @@ if __name__ == "__main__":
     import signal
 
     logging.basicConfig(stream=sys.stderr, level=logging.INFO)
+    if os.getenv("DK9MBS_TABLES", "").strip():
+        log.warning("DK9MBS_TABLES wirkt nicht mehr (docs/mcp-data-tools.md): welche Tabellen der MCP-Server "
+                    "sieht, regeln die Gruppenrechte des Benutzers mcp")
     anyio.run(load_action_tools)
     load_doc_resources()
     signal.signal(signal.SIGHUP, _reload_on_sighup)

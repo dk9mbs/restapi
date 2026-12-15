@@ -26,6 +26,11 @@ plugins/*
 !plugins/api_lib_cron.py
 !plugins/api_schedule_validate.py
 !plugins/api_scheduler.py
+!plugins/api_lib_data_tools.py
+!plugins/api_data_query.py
+!plugins/api_data_get.py
+!plugins/api_data_insert.py
+!plugins/api_data_update.py
 3thparty
 wwwroot/*
 !wwwroot/index.htm

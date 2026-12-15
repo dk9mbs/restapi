@@ -189,7 +189,7 @@ Plugin parameters by trigger:
 
 `basedata.sql` creates this user `mcp` (id 101, random password, API-key login only) with the group `mcp` (id 101). By default it may only read `api_table` and `api_mcp_tool`. To make data visible to MCP clients, grant read permissions to group 101.
 
-- **Generic tools:** `list_tables`, `describe_table`, `query_records`, `get_record`, `insert_record`, `update_record`. The write tools are disabled unless `DK9MBS_READ_ONLY=0`.
+- **Data tools:** `list_tables`, `describe_table`, `query_records`, `get_record`, `insert_record`, `update_record`. They are rows in `api_mcp_tool` that call core actions (`docs/mcp-data-tools.md`), so agents can use them too. `query_records` returns at most `limit` rows (setting `core.data_tools.default_limit`, at most `core.data_tools.max_limit`) and sets `truncated` when there are more. The write tools are disabled unless `DK9MBS_READ_ONLY=0`.
 - **Custom tools:** every enabled row in `api_mcp_tool` becomes an MCP tool that calls `/v1.0/action/<action>`. To add one, write a plugin, register it as an action and insert an `api_mcp_tool` row with a JSON schema. See `api_mcp_demo` in `install/db/basedata.sql`.
 - **Developer documentation:** the tool `get_doc` returns `docs/index.md` without a parameter and a document from the index with `name` (e.g. `get_doc("fetchxml.md")`). The same files are available as resources `docs://<name>` (e.g. `@restapi:docs://plugins.md` in Claude Code). Only `index.md` and the files linked in it are served. Names must be plain file names (`[a-z0-9_-]+.md`), symlinks and other file types are rejected. The files are read from `docs/` next to `mcpservice.py` (`DK9MBS_DOCS_DIR` to change it) on every call, the list of resources is reloaded with SIGHUP.
 

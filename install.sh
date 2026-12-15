@@ -311,8 +311,6 @@ DK9MBS_API_KEY=$MCP_API_KEY
 
 # Schreibende Tools freigeben: 0 = ja, 1 = nur lesen
 DK9MBS_READ_ONLY=1
-# Optionale Einschränkung auf Tabellen (kommagetrennt), leer = Rechte laut api_group_permission
-DK9MBS_TABLES=
 
 # Transport hinter apache2
 MCP_TRANSPORT=streamable-http

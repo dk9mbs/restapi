@@ -21,3 +21,7 @@ DELETE FROM api_table_field WHERE label='plugin_module_type_id' AND name='plugin
 /* new tables: sys_row_id not in the default form (control_config "hidden", templates/base/dataform.htm) */
 UPDATE api_table_field SET control_config='{"disabled": true, "hidden": true}'
     WHERE table_id IN (58,59,60) AND name='sys_row_id' AND provider_id='MANUFACTURER';
+
+/* api_mcp_tool.is_agent_default (docs/mcp-data-tools.md): label of the field */
+UPDATE api_table_field SET label='Für Agenten automatisch laden'
+    WHERE table_id=55 AND name='is_agent_default' AND label='is_agent_default';

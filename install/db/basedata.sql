@@ -361,6 +361,72 @@ INSERT IGNORE INTO api_mcp_tool(name,description,action,input_schema,output_sche
 UPDATE api_mcp_tool SET output_schema='{"type":"object","properties":{"message":{"type":"string","description":"Begrüßung"},"username":{"type":"string","description":"Angemeldeter Benutzer (der MCP-Benutzer)"}},"required":["message","username"]}'
     WHERE name='api_mcp_demo' AND (output_schema IS NULL OR output_schema='');
 
+-- ------------------------------------------------------------------ Data tools (docs/mcp-data-tools.md)
+-- Generic table tools for MCP and agents, run with the rights of the caller.
+-- api_event_handler has no unique key: insert only once
+INSERT INTO api_event_handler(plugin_module_name,publisher,event,type,solution_id)
+    SELECT 'api_data_query','api_data_query','execute','before',1 FROM DUAL
+    WHERE NOT EXISTS (SELECT 1 FROM api_event_handler WHERE publisher='api_data_query' AND event='execute' AND plugin_module_name='api_data_query');
+INSERT INTO api_event_handler(plugin_module_name,publisher,event,type,solution_id)
+    SELECT 'api_data_get','api_data_get','execute','before',1 FROM DUAL
+    WHERE NOT EXISTS (SELECT 1 FROM api_event_handler WHERE publisher='api_data_get' AND event='execute' AND plugin_module_name='api_data_get');
+INSERT INTO api_event_handler(plugin_module_name,publisher,event,type,solution_id)
+    SELECT 'api_data_insert','api_data_insert','execute','before',1 FROM DUAL
+    WHERE NOT EXISTS (SELECT 1 FROM api_event_handler WHERE publisher='api_data_insert' AND event='execute' AND plugin_module_name='api_data_insert');
+INSERT INTO api_event_handler(plugin_module_name,publisher,event,type,solution_id)
+    SELECT 'api_data_update','api_data_update','execute','before',1 FROM DUAL
+    WHERE NOT EXISTS (SELECT 1 FROM api_event_handler WHERE publisher='api_data_update' AND event='execute' AND plugin_module_name='api_data_update');
+
+-- Tools: insert once, description, action and schema always on the state of the core
+-- (is_enabled and is_agent_default stay as the administrator set them)
+INSERT IGNORE INTO api_mcp_tool(name,description,action,input_schema,is_read_only,is_agent_default,solution_id)
+    VALUES ('list_tables','Listet alle Tabellen, die gelesen werden dürfen: technischer Name (table), Klartext (label), ID- und Beschreibungsfeld sowie ob Anlegen/Ändern/Löschen erlaubt ist. Immer zuerst aufrufen, um die passende Tabelle zu finden. Danach describe_table, dann query_records oder get_record mit exakt diesen Namen; Tabellen- und Feldnamen nie raten.','api_mcp_schema','{"type":"object","properties":{}}',-1,-1,1);
+UPDATE api_mcp_tool SET description='Listet alle Tabellen, die gelesen werden dürfen: technischer Name (table), Klartext (label), ID- und Beschreibungsfeld sowie ob Anlegen/Ändern/Löschen erlaubt ist. Immer zuerst aufrufen, um die passende Tabelle zu finden. Danach describe_table, dann query_records oder get_record mit exakt diesen Namen; Tabellen- und Feldnamen nie raten.',action='api_mcp_schema',
+    input_schema='{"type":"object","properties":{}}',
+    is_read_only=-1
+    WHERE name='list_tables' AND solution_id=1;
+INSERT IGNORE INTO api_mcp_tool(name,description,action,input_schema,is_read_only,is_agent_default,solution_id)
+    VALUES ('describe_table','Beschreibt die Felder einer Tabelle: name, label, type, is_primary_key, allow_null, is_read_only und references (Tabelle, auf die ein *_id-Feld verweist). Vor query_records aufrufen, damit die Feldnamen stimmen.','api_mcp_schema','{"type":"object","properties":{"table":{"type":"string","description":"Technischer Tabellenname (table) aus list_tables"}},"required":["table"]}',-1,-1,1);
+UPDATE api_mcp_tool SET description='Beschreibt die Felder einer Tabelle: name, label, type, is_primary_key, allow_null, is_read_only und references (Tabelle, auf die ein *_id-Feld verweist). Vor query_records aufrufen, damit die Feldnamen stimmen.',action='api_mcp_schema',
+    input_schema='{"type":"object","properties":{"table":{"type":"string","description":"Technischer Tabellenname (table) aus list_tables"}},"required":["table"]}',
+    is_read_only=-1
+    WHERE name='describe_table' AND solution_id=1;
+INSERT IGNORE INTO api_mcp_tool(name,description,action,input_schema,is_read_only,is_agent_default,solution_id)
+    VALUES ('query_records','Liest Datensätze einer Tabelle (Ergebnis in records). fields leer = alle Felder. Zu jedem Feld kommt zusätzlich __<feld>@formatted_value, bei Feldern mit references außerdem __<feld>@name (Klartext des verwiesenen Datensatzes, spart eine zweite Abfrage). Höchstens limit Zeilen; truncated true heißt, es gibt mehr Treffer: dann den Filter enger fassen.','api_data_query','{"type":"object","properties":{"table":{"type":"string","description":"Technischer Tabellenname (table) aus list_tables"},"fields":{"type":"array","items":{"type":"string"},"description":"Feldnamen aus describe_table, leer = alle Felder"},"conditions":{"type":"array","items":{"type":"object","properties":{"field":{"type":"string","description":"Spaltenname, z. B. last_scan_on"},"value":{"type":["string","number","integer","boolean","null"],"description":"Vergleichswert (bei null/notnull leer)"},"operator":{"type":"string","enum":["eq","neq","geq","leq","=","<>",">=","<=","null","notnull","like","startsWith","endsWith","contains","lastXminutes","lastXhours","lastXdays","lastXmonth","lastXyears","olderThenXMinutes","olderThenXHours"],"default":"eq","description":"Vergleich, Vorgabe eq"}},"required":["field"]},"description":"Bedingungen, verknüpft mit filter_type"},"filter_type":{"type":"string","enum":["and","or"],"default":"and","description":"Verknüpfung der Bedingungen"},"limit":{"type":"integer","minimum":1,"description":"Höchstzahl der Zeilen; ohne Angabe und nach oben begrenzt durch den Betreiber"}},"required":["table"]}',-1,-1,1);
+UPDATE api_mcp_tool SET description='Liest Datensätze einer Tabelle (Ergebnis in records). fields leer = alle Felder. Zu jedem Feld kommt zusätzlich __<feld>@formatted_value, bei Feldern mit references außerdem __<feld>@name (Klartext des verwiesenen Datensatzes, spart eine zweite Abfrage). Höchstens limit Zeilen; truncated true heißt, es gibt mehr Treffer: dann den Filter enger fassen.',action='api_data_query',
+    input_schema='{"type":"object","properties":{"table":{"type":"string","description":"Technischer Tabellenname (table) aus list_tables"},"fields":{"type":"array","items":{"type":"string"},"description":"Feldnamen aus describe_table, leer = alle Felder"},"conditions":{"type":"array","items":{"type":"object","properties":{"field":{"type":"string","description":"Spaltenname, z. B. last_scan_on"},"value":{"type":["string","number","integer","boolean","null"],"description":"Vergleichswert (bei null/notnull leer)"},"operator":{"type":"string","enum":["eq","neq","geq","leq","=","<>",">=","<=","null","notnull","like","startsWith","endsWith","contains","lastXminutes","lastXhours","lastXdays","lastXmonth","lastXyears","olderThenXMinutes","olderThenXHours"],"default":"eq","description":"Vergleich, Vorgabe eq"}},"required":["field"]},"description":"Bedingungen, verknüpft mit filter_type"},"filter_type":{"type":"string","enum":["and","or"],"default":"and","description":"Verknüpfung der Bedingungen"},"limit":{"type":"integer","minimum":1,"description":"Höchstzahl der Zeilen; ohne Angabe und nach oben begrenzt durch den Betreiber"}},"required":["table"]}',
+    is_read_only=-1
+    WHERE name='query_records' AND solution_id=1;
+INSERT IGNORE INTO api_mcp_tool(name,description,action,input_schema,is_read_only,is_agent_default,solution_id)
+    VALUES ('get_record','Liest genau einen Datensatz (Ergebnis in record) anhand des Werts seines ID-Felds (id_field aus list_tables).','api_data_get','{"type":"object","properties":{"table":{"type":"string","description":"Technischer Tabellenname (table) aus list_tables"},"record_id":{"type":["string","integer"],"description":"Wert des ID-Felds (id_field aus list_tables)"}},"required":["table","record_id"]}',-1,-1,1);
+UPDATE api_mcp_tool SET description='Liest genau einen Datensatz (Ergebnis in record) anhand des Werts seines ID-Felds (id_field aus list_tables).',action='api_data_get',
+    input_schema='{"type":"object","properties":{"table":{"type":"string","description":"Technischer Tabellenname (table) aus list_tables"},"record_id":{"type":["string","integer"],"description":"Wert des ID-Felds (id_field aus list_tables)"}},"required":["table","record_id"]}',
+    is_read_only=-1
+    WHERE name='get_record' AND solution_id=1;
+INSERT IGNORE INTO api_mcp_tool(name,description,action,input_schema,is_read_only,is_agent_default,solution_id)
+    VALUES ('insert_record','Legt einen Datensatz an. sys_row_id wird automatisch vergeben und darf nicht gesetzt werden. Der Platzhalter {now} als Wert setzt den aktuellen Zeitstempel. Liefert rows_affected und inserted_id.','api_data_insert','{"type":"object","properties":{"table":{"type":"string","description":"Technischer Tabellenname (table) aus list_tables"},"values":{"type":"object","description":"Feldname und Wert, Feldnamen aus describe_table","additionalProperties":{"type":["string","number","integer","boolean","null"]}}},"required":["table","values"]}',0,-1,1);
+UPDATE api_mcp_tool SET description='Legt einen Datensatz an. sys_row_id wird automatisch vergeben und darf nicht gesetzt werden. Der Platzhalter {now} als Wert setzt den aktuellen Zeitstempel. Liefert rows_affected und inserted_id.',action='api_data_insert',
+    input_schema='{"type":"object","properties":{"table":{"type":"string","description":"Technischer Tabellenname (table) aus list_tables"},"values":{"type":"object","description":"Feldname und Wert, Feldnamen aus describe_table","additionalProperties":{"type":["string","number","integer","boolean","null"]}}},"required":["table","values"]}',
+    is_read_only=0
+    WHERE name='insert_record' AND solution_id=1;
+INSERT IGNORE INTO api_mcp_tool(name,description,action,input_schema,is_read_only,is_agent_default,solution_id)
+    VALUES ('update_record','Ändert Felder eines Datensatzes anhand des Werts seines ID-Felds (id_field aus list_tables). Das ID-Feld und sys_row_id in values werden ignoriert. Liefert rows_affected.','api_data_update','{"type":"object","properties":{"table":{"type":"string","description":"Technischer Tabellenname (table) aus list_tables"},"record_id":{"type":["string","integer"],"description":"Wert des ID-Felds (id_field aus list_tables)"},"values":{"type":"object","description":"Feldname und Wert, Feldnamen aus describe_table","additionalProperties":{"type":["string","number","integer","boolean","null"]}}},"required":["table","record_id","values"]}',0,-1,1);
+UPDATE api_mcp_tool SET description='Ändert Felder eines Datensatzes anhand des Werts seines ID-Felds (id_field aus list_tables). Das ID-Feld und sys_row_id in values werden ignoriert. Liefert rows_affected.',action='api_data_update',
+    input_schema='{"type":"object","properties":{"table":{"type":"string","description":"Technischer Tabellenname (table) aus list_tables"},"record_id":{"type":["string","integer"],"description":"Wert des ID-Felds (id_field aus list_tables)"},"values":{"type":"object","description":"Feldname und Wert, Feldnamen aus describe_table","additionalProperties":{"type":["string","number","integer","boolean","null"]}}},"required":["table","record_id","values"]}',
+    is_read_only=0
+    WHERE name='update_record' AND solution_id=1;
+
+-- api_process_get_result belongs to every agent (docs/ai-agent.md, decision 5). Only on the first
+-- run of this block (the settings below are still missing), so a change by the administrator stays.
+UPDATE api_mcp_tool SET is_agent_default=-1 WHERE name='api_process_get_result' AND solution_id=1 AND is_agent_default=0
+    AND NOT EXISTS (SELECT 1 FROM api_setting WHERE setting='core.data_tools.default_limit');
+
+-- rows of query_records, only if missing
+INSERT IGNORE INTO api_setting(setting,value,description,solution_id)
+    VALUES ('core.data_tools.default_limit','100','Zeilen von query_records ohne limit',1);
+INSERT IGNORE INTO api_setting(setting,value,description,solution_id)
+    VALUES ('core.data_tools.max_limit','1000','Höchstzahl der Zeilen von query_records',1);
+
 
 
 -- ------------------------------------------------------------------ Module store (docs/module-store.md)
