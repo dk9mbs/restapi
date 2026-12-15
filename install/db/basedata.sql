@@ -551,15 +551,21 @@ INSERT IGNORE INTO api_setting(setting,value,description,solution_id)
     VALUES ('core.scheduler.timezone','Europe/Berlin','Zeitzone der Cron-Ausdrücke in api_schedule',1);
 INSERT IGNORE INTO api_setting(setting,value,description,solution_id)
     VALUES ('core.process_log.keep_hours','1','Aufbewahrung der Einträge in api_process_log in Stunden (api_clear_log, ganze Zahl ab 1)',1);
+UPDATE api_setting SET description='Aufbewahrung der Einträge in api_process_log in Stunden (api_clear_log, ganze Zahl ab 1)'
+    WHERE setting='core.process_log.keep_hours' AND description=LEFT('Aufbewahrung der Einträge in api_process_log in Stunden (api_clear_log, ganze Zahl ab 1)',50);
 
 -- api.ai (docs/core-ai-preparation.md, 7.5): only if missing, existing values stay.
 -- ai.model is only a start value: the model is set here, not in code.
 INSERT IGNORE INTO api_setting(setting,value,description,solution_id)
     VALUES ('ai.provider','claude','Anbieter des Sprachmodells für api.ai (vorerst nur claude)',1);
+UPDATE api_setting SET description='Anbieter des Sprachmodells für api.ai (vorerst nur claude)'
+    WHERE setting='ai.provider' AND description=LEFT('Anbieter des Sprachmodells für api.ai (vorerst nur claude)',50);
 INSERT IGNORE INTO api_setting(setting,value,description,solution_id)
     VALUES ('ai.model','claude-sonnet-5-5','Modell für api.ai, wird bei jedem Aufruf gelesen',1);
 INSERT IGNORE INTO api_setting(setting,value,description,solution_id)
     VALUES ('ai.api_key','','API-Schlüssel für api.ai (nur für Administratoren lesbar)',1);
+UPDATE api_setting SET description='API-Schlüssel für api.ai (nur für Administratoren lesbar)'
+    WHERE setting='ai.api_key' AND description=LEFT('API-Schlüssel für api.ai (nur für Administratoren lesbar)',50);
 INSERT IGNORE INTO api_setting(setting,value,description,solution_id)
     VALUES ('ai.max_tokens','4096','Höchstens erzeugte Tokens je Aufruf von api.ai',1);
 INSERT IGNORE INTO api_setting(setting,value,description,solution_id)

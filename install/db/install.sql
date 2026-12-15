@@ -920,13 +920,15 @@ CREATE TABLE IF NOT EXISTS api_setting (
     id int NOT NULL AUTO_INCREMENT COMMENT 'Unique ID',
     setting varchar(250) NOT NULL,
     value varchar(250) NOT NULL,
-    description varchar(50) NOT NULL,
+    description varchar(250) NOT NULL,
     solution_id int NOT NULL DEFAULT'1',
     FOREIGN KEY(solution_id) REFERENCES api_solution(id),
     PRIMARY KEY(id),
     UNIQUE KEY(setting)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8;
 ALTER TABLE api_setting AUTO_INCREMENT=900000000;
+-- description was varchar(50): longer texts were cut without an error
+ALTER TABLE api_setting MODIFY COLUMN description varchar(250) NOT NULL;
 
 CREATE TABLE IF NOT EXISTS api_mqtt_message_bus(
     id int NOT NULL AUTO_INCREMENT COMMENT '',
