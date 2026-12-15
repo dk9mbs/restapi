@@ -1,6 +1,6 @@
 # Spezifikation: Datentools als Core-Aktionen (`api_mcp_tool`)
 
-Stand: 15.12.2026 · Status: **Spezifikation**, noch nicht zur Umsetzung freigegeben (offene Punkte in 9) · Repository: restapi (Core)
+Stand: 15.12.2026 · Status: **Spezifikation, alle Punkte entschieden** (15.12.2026, siehe 9), noch nicht umgesetzt · Repository: restapi (Core)
 
 Voraussetzung für die Agenten aus [ai-agent.md](ai-agent.md) (Baustein 2), aber unabhängig davon umsetzbar.
 
@@ -87,7 +87,7 @@ Voraussetzung für die Agenten aus [ai-agent.md](ai-agent.md) (Baustein 2), aber
 
 - Die sechs Tools und ihre Hilfsfunktionen (`_select_xml`, `_add_filter`, `_check_table`, `_check_write`, `Condition`, `OPERATORS`) entfallen. Die Tools kommen über `load_action_tools()` aus `api_mcp_tool`.
 - **`DK9MBS_READ_ONLY`** wirkt weiter über `is_read_only` (wie bei allen Tools aus `api_mcp_tool`).
-- **`DK9MBS_TABLES` entfällt.** Welche Tabellen der MCP-Server sieht, regeln die Gruppenrechte des Benutzers `mcp`. Instanzen, die die Variable setzen, bekommen beim Start eine Warnung im Log, dass sie nicht mehr wirkt.
+- **`DK9MBS_TABLES` entfällt.** Welche Tabellen der MCP-Server sieht, regeln die Gruppenrechte des Benutzers `mcp`. Instanzen, die die Variable setzen, bekommen beim Start eine Warnung im Log, dass sie nicht mehr wirkt. Die Zeile verschwindet aus `install.sh`, `CLAUDE.md` und der Doku. Vorhandene env-Dateien bleiben unverändert, die Zeile darin ist wirkungslos. Wer dort eine Liste eingetragen hat, nimmt vor dem Update die übrigen Tabellen aus den Rechten der Gruppe `mcp`.
 - **Reihenfolge beim Start:** Ist die restapi nicht erreichbar, fehlen auch die Datentools, bis zum nächsten Reload. Das gilt heute schon für alle Tools aus `api_mcp_tool`.
 
 ## 7. Datenbank (`basedata.sql`)
@@ -118,6 +118,6 @@ Voraussetzung für die Agenten aus [ai-agent.md](ai-agent.md) (Baustein 2), aber
 |---|---|---|
 | 1 | Datentools als Core-Aktionen in `api_mcp_tool`, MCP-Server ohne eigene Datentools | **Entschieden (15.12.2026)** |
 | 2 | Agenten dürfen mit `insert_record`/`update_record` jede Tabelle schreiben, die ihr Besitzer schreiben darf; keine Eingrenzung je Agent | **Entschieden (15.12.2026)** |
-| 3 | `DK9MBS_TABLES` entfällt, Gruppenrechte von `mcp` reichen | Vorschlag |
-| 4 | ID-Feld aus `api_table.id_field_name` statt fest `id` | Vorschlag |
+| 3 | `DK9MBS_TABLES` entfällt, Gruppenrechte von `mcp` reichen | **Entschieden (15.12.2026)** |
+| 4 | ID-Feld aus `api_table.id_field_name` statt fest `id`. Der Parameter heißt weiter `record_id`. Für Tabellen mit ID-Feld `id` (Stand 15.12.2026 alle in der Testdatenbank) ändert sich nichts | **Entschieden (15.12.2026)** |
 | 5 | Begrenzung der Zeilen bei `query_records`: Parameter `limit` des Aufrufers, Vorgabe und Obergrenze in `api_setting`, `truncated` in der Antwort (4.1) | **Entschieden (15.12.2026)** |
