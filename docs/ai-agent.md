@@ -104,16 +104,18 @@ Ein Tool des Agenten ist ein Eintrag in `api_mcp_tool`. Der Agent nutzt dieselbe
 
 | Spalte | Verwendung im Agenten |
 |---|---|
-| `name` | Name, den das Modell sieht; steht in der Freigabeliste des Agenten (`api_ai_agent_tool`, siehe 4.8.1) |
+| `name` | Name, den das Modell sieht; schreibende Tools stehen mit diesem Namen in `write_tools` des Agenten (siehe 4.8.1) |
 | `description` | Beschreibung für das Modell |
 | `action` | Aktion, die `api.action.call` aufruft |
 | `input_schema` | Was das Modell senden muss; das Plugin prüft `input` vor dem Aufruf |
 | `output_schema` | Was zurückkommt (siehe [mcp-output-schema.md](mcp-output-schema.md)) |
-| `is_read_only` | Bei `allow_write` aus sind nur diese Tools erlaubt |
+| `is_read_only` | `-1`: lesendes Tool, bekommt jeder Agent automatisch. `0`: schreibendes Tool, nur wenn es in `write_tools` des Agenten steht |
 | `is_enabled` | Ausgeschaltete Tools stehen auch dem Agenten nicht zur Verfügung |
 
 Weil `name` und `action` getrennt sind, kann dieselbe Aktion unter mehreren Tool-Namen mit unterschiedlicher Beschreibung und engerem `input_schema` erscheinen.
 
+- **Welche Tools ein Agent bekommt** (Entscheidung zu Frage 5, 15.12.2026): alle aktiven **lesenden** Tools aus `api_mcp_tool` automatisch, **schreibende** nur, wenn sie in `write_tools` am Agenten stehen. Eine Freigabeliste für lesende Tools gibt es nicht. Ein leeres `write_tools` heißt „nur lesen“. Grund für die Liste bei schreibenden Tools: Sie laufen ohne Freigabe durch einen Menschen (Frage 3), und Anweisungen in den Daten (Sensornamen, Alarmtexte, MQTT) sollen nur die schreibenden Tools erreichen, die der Agent wirklich braucht.
+- **Allgemeine Datentools:** `list_tables`, `describe_table`, `query_records`, `get_record` (lesend) sowie `insert_record`, `update_record` (schreibend) werden Core-Aktionen mit Einträgen in `api_mcp_tool` ([mcp-data-tools.md](mcp-data-tools.md)). Ein Agent liest damit jede Tabelle, die sein Besitzer lesen darf. Steht `update_record` in `write_tools`, darf er jede Tabelle ändern, die sein Besitzer schreiben darf, ohne Eingrenzung je Agent (Entscheidung 15.12.2026).
 - **Nur MCP-Tools** (Entscheidung zu Frage 6): Ein Agent ruft ausschließlich Aktionen auf, die als Tool in `api_mcp_tool` stehen. Eine Tabelle `api_action` für Aktionen ohne Tool gibt es nicht.
 - **Asynchrone Tools sind erlaubt** (Entscheidung zu Frage 5): Ist die Aktion eines Tools asynchron registriert, bekommt das Modell als Ergebnis `$async` mit der `process_id`, also „Auftrag angenommen“. Braucht es das Ergebnis, ruft es das Tool `api_process_get_result` auf, wenn es ihm freigegeben ist. Jede Abfrage kostet eine Runde, `max_steps` begrenzt das.
 
@@ -123,7 +125,7 @@ Die KI führt selbst nichts aus. Sie schlägt Aufrufe vor, das Plugin prüft und
 
 1. **Tools anbieten:** Das Plugin lädt die freigegebenen Tools des Agenten mit `description` und `input_schema` und schickt sie an das Modell.
 2. **Modell antwortet:** mit der fertigen Antwort oder mit Tool-Aufrufen (`tool_use`).
-3. **Prüfen:** Name in der Freigabeliste? Tool aktiv? Bei `allow_write` aus lesend? `input` passt zum `input_schema`? Wenn nicht, geht ein Fehler als Ergebnis an das Modell, nichts wird ausgeführt.
+3. **Prüfen:** Tool angeboten (lesend oder in `write_tools`)? Tool aktiv? `input` passt zum `input_schema`? Wenn nicht, geht ein Fehler als Ergebnis an das Modell, nichts wird ausgeführt.
 4. **Ausführen:** `api.action.call(action, input)` im Context des Plugin-Laufs. Rechte, `before`/`after`, `api_process_log` und Fehlerbehandlung gelten wie bei jedem Aufruf.
 5. **Ergebnis zurück:** `output` als `tool_result` an das Modell, weiter mit 2, bis das Modell fertig ist oder `max_steps` erreicht ist.
 
@@ -159,7 +161,7 @@ def _run_tool(api, cfg, tools, call):
 ```
 
 - **Nur erwartete Fehler gehen ans Modell:** `BadRequest`, `NotFound`, `NotAllowed`. Jede andere Exception bricht den Lauf ab, wie beim MCP-Server.
-- **Freigabeliste und Schema prüft der Code**, nicht das Modell. Ein Prompt in den Daten kann sie nicht umgehen.
+- **Angebotene Tools und Schema prüft der Code**, nicht das Modell. Ein Prompt in den Daten kann sie nicht umgehen.
 
 #### 4.4.1 Warum es mehrere Runden gibt
 
@@ -294,7 +296,7 @@ Vorgabe (04.12.2026): Lösungen können Kontext mitliefern.
 
 - **Kein `run_as_system`** für den Agenten. Er läuft mit den Rechten seines Besitzers (`owner_id`, siehe 4.8.3).
 - **Kein SQL, kein Code:** Der Agent kennt nur Tools. Er schreibt nicht in `api_event_handler` und nicht in `inline_code`.
-- **Schreibende Tools ohne Freigabe durch einen Menschen** (Entscheidung zu Frage 3): Was ein Agent schreiben darf, bestimmen allein die Rechte seines Besitzers in der restapi und `allow_write` am Agenten.
+- **Schreibende Tools ohne Freigabe durch einen Menschen** (Entscheidung zu Frage 3): Was ein Agent schreiben darf, bestimmen die Rechte seines Besitzers in der restapi und die schreibenden Tools in `write_tools` am Agenten.
 - **Nachvollziehbar:** Jeder Tool-Aufruf steht als eigener Lauf in `api_process_log`.
 
 ### 4.7 Beispiele
@@ -319,13 +321,13 @@ Vorgabe (04.12.2026): Lösungen können Kontext mitliefern.
 | `prompt` | der Auftrag (statt `inline_code`, siehe 4.2), Feld vom Typ `multiline` mit Markdown-Editor |
 | `context` | weitere Kontextdateien mit Präfix (`fs:iotsensornet/sensoren.md`, `db:ai/haus.md`), eine je Zeile oder JSON-Liste. Core-Kontext und `CLAUDE.md` der eigenen Lösung kommen automatisch dazu (Vorschlag, Frage 8) |
 | `max_steps` | Höchstzahl an Runden |
-| `allow_write` | aus: nur Tools mit `api_mcp_tool.is_read_only` |
+| `write_tools` | schreibende Tools, die der Agent nutzen darf: Namen aus `api_mcp_tool.name`, eines je Zeile. Leer: nur lesen |
 | `is_action` | Agent ist als Aktion aufrufbar (siehe 4.8.2) |
 | `owner_id` | Benutzer, mit dessen Rechten der Agent läuft (siehe 4.8.3) |
 | `is_enabled` | aktiv/aus |
 | `solution_id` | Lösung, die den Agenten mitbringt |
 
-Dazu die Freigabeliste als eigene Tabelle `api_ai_agent_tool` (`agent_id`, `tool_id` → `api_mcp_tool`), pflegbar im UI als Unterliste des Agenten und per Fremdschlüssel geprüft (Entscheidung zu Frage 5).
+Keine eigene Tabelle für die Tools: Lesende Tools bekommt jeder Agent automatisch, schreibende stehen in `write_tools` (Entscheidung zu Frage 5, 15.12.2026; ersetzt den Plan einer Tabelle `api_ai_agent_tool`).
 
 #### 4.8.2 Auslöser ohne eigene Zeile in `api_event_handler`
 
@@ -349,9 +351,8 @@ Die Zeilen in `api_event_handler` legt der Core einmal fest an (in `install/db/`
   - **Zeitplan:** `api_scheduler` meldet je fälligem Eintrag `owner_id` an, startet die Aktion in diesem Context und meldet ihn wieder ab (heute: Context von `system`, `owner_id` nur als Aufrufer).
   - **Asynchrone Läufe:** Warteschlange (`TaskQueueWorker`) und `AsyncWrapper` melden heute immer `system` an. Der Aufrufer steht schon in `api_process_log.user_id`. Vorschlag: neue Spalte `api_event_handler.run_as_caller` (Vorgabe `0`). Ist sie `-1`, meldet der Worker `user_id` des Laufs an statt `system`. Nur der Handler des Agenten setzt sie, bestehende asynchrone Plugins laufen unverändert als `system`.
   - **Besitzer gesperrt oder gelöscht:** Der Lauf endet mit einem Fehler (`status_id=20`), er fällt nicht auf `system` zurück.
-- **Tools beim Speichern prüfen:** Ein `before`-Plugin auf `api_ai_agent_tool` prüft, ob der Besitzer die Aktion des Tools ausführen darf (bzw. ob das Tool für seine Gruppe freigegeben ist). Sonst `NotAllowed`.
-- **Tool-Aktion darf asynchron sein** (Entscheidung zu Frage 5, ersetzt die frühere Regel „nur synchron“): Seit `$async` ([process-result.md](process-result.md)) bekommt das Modell bei einer asynchronen Aktion die `process_id` statt eines leeren Ergebnisses. Das `before`-Plugin auf `api_ai_agent_tool` prüft nur noch, ob die Aktion des Tools überhaupt einen aktiven Handler hat. Damit ein asynchroner Lauf mit den Rechten des Besitzers läuft, braucht sein Handler `run_as_caller` (siehe oben).
-- **`allow_write`** nur, wenn der Besitzer selbst schreiben darf.
+- **`write_tools` beim Speichern prüfen:** Ein `before`-Plugin auf `api_ai_agent` prüft, ob jeder Name in `api_mcp_tool` steht und aktiv ist. Sonst `BadRequest`. Zur Laufzeit wird nochmals geprüft, ein inzwischen gelöschtes oder ausgeschaltetes Tool wird nicht angeboten.
+- **Tool-Aktion darf asynchron sein** (Entscheidung zu Frage 5, ersetzt die frühere Regel „nur synchron“): Seit `$async` ([process-result.md](process-result.md)) bekommt das Modell bei einer asynchronen Aktion die `process_id` statt eines leeren Ergebnisses. Angeboten wird ein Tool nur, wenn seine Aktion überhaupt einen aktiven Handler hat. Damit ein asynchroner Lauf mit den Rechten des Besitzers läuft, braucht sein Handler `run_as_caller` (siehe oben).
 - **`owner_id`** setzt der Core beim Anlegen auf den angemeldeten Benutzer. Ändern darf es nur ein Administrator.
 - **Kontextdateien:** `fs:` darf jeder verwenden (liegt in Git, nur lesbar). `db:` nur Dateien, die der Besitzer in `api_file` lesen darf.
 
@@ -628,7 +629,7 @@ Die KI erzeugt Erweiterungen der restapi als Lösung, nicht als direkte Änderun
 | Baustein | braucht |
 |---|---|
 | 1 `api.ai` | Plugin-Fassade (umgesetzt) |
-| 2 `api_ai_agent` | Baustein 1, `api_mcp_tool` mit `output_schema` ([mcp-output-schema.md](mcp-output-schema.md)) |
+| 2 `api_ai_agent` | Baustein 1, `api_mcp_tool` mit `output_schema` ([mcp-output-schema.md](mcp-output-schema.md)), Datentools als Core-Aktionen ([mcp-data-tools.md](mcp-data-tools.md)) |
 | 3 Pipeline | Architekturtest, `solution.py`, Testsystem; unabhängig von 1 und 2 |
 | Zeitplan `api_schedule` (4.8.4) | Warteschlange mit Benutzer je Lauf; unabhängig von der KI, kann zuerst kommen |
 
@@ -642,9 +643,9 @@ Stand 15.12.2026. „Entschieden“ ist im Text eingearbeitet. „Vorschlag“ i
 |---|---|---|
 | 1 | Schwerpunkt | **Entschieden (15.12.2026):** Agenten zur Laufzeit (Baustein 2). Baustein 3 (KI als Entwickler) später. |
 | 2 | Modell | **Entschieden (05.12.2026, umgesetzt 14.12.2026):** Claude-API über `api.ai`, Anbieter in `ai.provider`, Modell nur in `ai.model`. Ein lokales Modell wäre ein weiterer Anbieter. |
-| 3 | Schreibende Tools | **Entschieden (15.12.2026):** erlaubt, ohne Freigabe durch einen Menschen. Grenzen setzen die Rechte des Besitzers und `allow_write` am Agenten (4.6). |
+| 3 | Schreibende Tools | **Entschieden (15.12.2026):** erlaubt, ohne Freigabe durch einen Menschen. Grenzen setzen die Rechte des Besitzers und `write_tools` am Agenten (4.6). |
 | 4 | Benutzer des Agenten | **Entschieden (15.12.2026):** `owner_id`. Anmeldung wie bei `system` (4.8.3). **Vorschlag:** `api_event_handler.run_as_caller` für asynchrone Läufe; `api_scheduler` meldet `owner_id` an. |
-| 5 | Freigabeliste | **Entschieden (15.12.2026):** eigene Tabelle `api_ai_agent_tool` (4.8.1). Asynchrone Tools sind erlaubt, das Modell bekommt `$async` und kann `api_process_get_result` nutzen (4.3, 4.8.3). |
+| 5 | Freigabeliste | **Entschieden (15.12.2026):** keine Liste für lesende Tools, alle aktiven lesenden Tools automatisch; schreibende nur aus `write_tools` am Agenten, begrenzt durch die Rechte des Besitzers, ohne Eingrenzung auf Tabellen (4.3, 4.8.1). Asynchrone Tools sind erlaubt (4.3, 4.8.3). Allgemeine Datentools als Core-Aktionen: [mcp-data-tools.md](mcp-data-tools.md). |
 | 6 | Aktionen ohne MCP-Tool | **Entschieden (15.12.2026):** nein, nur Tools aus `api_mcp_tool`. |
 | 7 | Kontextdateien | **Entschieden:** Quellen `api_file` und `ai/` (04.12.2026); Unterordner `ai/<solution_key>/` wird beim Import ganz ersetzt, Kurzname `solution_key` (umgesetzt 14.12.2026); eine Datei in `api_file` ersetzt eine gleichnamige aus `ai/` (15.12.2026). **Vorschlag:** Pfad in `api_file` ist `ai/<pfad>` (4.5.1). |
 | 8 | Kontext aus Lösungen | **Vorschlag:** Core-Kontext immer, `CLAUDE.md` der Lösung des Agenten (`solution_id`) automatisch, wenn vorhanden; weitere Dateien ausdrücklich in `context` mit Präfix. |
