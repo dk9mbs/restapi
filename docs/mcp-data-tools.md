@@ -46,6 +46,13 @@ Voraussetzung für die Agenten aus [ai-agent.md](ai-agent.md) (Baustein 2), aber
 - **Operatoren** nur aus der Liste, die heute in `mcpservice.py` steht (`OPERATORS`). Sonst `BadRequest`.
 - **Tabelle** muss in `api_table` stehen (`api.meta.table`), sonst `NotFound`.
 - **Ergebnis:** die Zeilen wie heute, mit `__<feld>@formatted_value` und bei Verweisen `__<feld>@name` (liefert der Parser).
+- **Zeilenzahl begrenzt** (Entscheidung 15.12.2026):
+  - Neuer optionaler Parameter `limit` für den Aufrufer, also das Modell über MCP oder den Agenten.
+  - Ohne `limit` gilt `api_setting` `core.data_tools.default_limit` (Vorgabe 100).
+  - Höchstens gilt `core.data_tools.max_limit` (Vorgabe 1000). Ein größerer Wert wird auf die Obergrenze gekürzt, nicht abgewiesen.
+  - Wurden mehr Zeilen gefunden, als geliefert werden, enthält die Antwort `"truncated": true`, damit das Modell den Filter enger fasst.
+  - Blättern gibt es vorerst nicht.
+  - Für MCP-Clients ist das eine Ergänzung, ändert aber das Verhalten: Bisher kamen alle Zeilen.
 
 ### 4.2 `api_data_get`
 
@@ -86,7 +93,8 @@ Voraussetzung für die Agenten aus [ai-agent.md](ai-agent.md) (Baustein 2), aber
 ## 7. Datenbank (`basedata.sql`)
 
 - Handler für `api_data_query`, `api_data_get`, `api_data_insert`, `api_data_update` (nur wenn fehlend, feste Werte).
-- Sechs Zeilen in `api_mcp_tool` (`INSERT IGNORE` über den eindeutigen `name`, Beschreibung und Schemas danach per `UPDATE` auf den Stand des Core).
+- Sechs Zeilen in `api_mcp_tool` (`INSERT IGNORE` über den eindeutigen `name`, Beschreibung und Schemas danach per `UPDATE` auf den Stand des Core), mit `is_agent_default=-1` (siehe [ai-agent.md](ai-agent.md), 4.3). Die Spalte `is_agent_default` kommt mit den Agenten. Wird diese Spec zuerst umgesetzt, legt sie die Spalte schon an.
+- Einstellungen `core.data_tools.default_limit` (100) und `core.data_tools.max_limit` (1000), nur wenn fehlend.
 
 ## 8. Tests
 
@@ -97,6 +105,7 @@ Voraussetzung für die Agenten aus [ai-agent.md](ai-agent.md) (Baustein 2), aber
   - unbekannte Tabelle
   - Tabelle mit anderem ID-Feld
   - fehlendes Leserecht
+  - `limit`: Vorgabe, eigener Wert, Kürzen auf die Obergrenze, `truncated`
   - Insert und Update mit Ergebnis
   - `sys_row_id` wird ignoriert
   - Update ohne Treffer
@@ -111,4 +120,4 @@ Voraussetzung für die Agenten aus [ai-agent.md](ai-agent.md) (Baustein 2), aber
 | 2 | Agenten dürfen mit `insert_record`/`update_record` jede Tabelle schreiben, die ihr Besitzer schreiben darf; keine Eingrenzung je Agent | **Entschieden (15.12.2026)** |
 | 3 | `DK9MBS_TABLES` entfällt, Gruppenrechte von `mcp` reichen | Vorschlag |
 | 4 | ID-Feld aus `api_table.id_field_name` statt fest `id` | Vorschlag |
-| 5 | Begrenzung der Zeilen bei `query_records` (neuer optionaler Parameter `limit`, Vorgabe z. B. 100), damit ein Agent nicht versehentlich ganze Tabellen in den Prompt lädt | Vorschlag; für MCP-Clients eine Ergänzung, kein Bruch |
+| 5 | Begrenzung der Zeilen bei `query_records`: Parameter `limit` des Aufrufers, Vorgabe und Obergrenze in `api_setting`, `truncated` in der Antwort (4.1) | **Entschieden (15.12.2026)** |
