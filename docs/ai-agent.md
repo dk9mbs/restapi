@@ -1,10 +1,10 @@
 # Spezifikation: KI in der restapi
 
-Stand: 14.12.2026 · Status: **Brainstorming**, Core-Bausteine umgesetzt (siehe unten), Agenten offen · Repository: restapi (Core)
+Stand: 15.12.2026 · Status: **Spezifikation in Arbeit**, Grundsatzentscheidungen getroffen (siehe 7), einige Vorschläge noch zu bestätigen · Repository: restapi (Core)
 
 **Im Core umgesetzt** (14.12.2026, [core-ai-preparation.md](core-ai-preparation.md)): die Fassade `api.ai` (3), Kontextdateien aus `api_file` und `ai/` mit dem Ordner `ai/` der Lösungen (4.5.1, 4.5.2) und der Zeitplan `api_schedule` (4.8.4). Die Agenten selbst (`api_ai_agent`) sind weiter offen.
 
-Dieses Dokument sammelt Ideen, wie die KI Teil der restapi wird, statt nur von außen über MCP zu lesen. Es ist kein Umsetzungsauftrag. Entscheidungen werden in einem späteren Stand festgehalten.
+Dieses Dokument beschreibt, wie die KI Teil der restapi wird, statt nur von außen über MCP zu lesen. Schwerpunkt sind die Agenten zur Laufzeit (Baustein 2). Die Entscheidungen vom 15.12.2026 stehen in Abschnitt 7 und sind im Text eingearbeitet. Ein Umsetzungsauftrag wird es, sobald die offenen Punkte in 7 bestätigt sind.
 
 ## 1. Problem
 
@@ -35,9 +35,9 @@ Neuer Bereich in `PluginApi` (`services/plugin_api.py`, siehe [plugin-api.md](pl
 | `api.ai.chat(messages, system=None, tools=None)` | Ein Schritt eines Gesprächs mit Tools. Liefert Text oder Tool-Aufrufe (`stop_reason`, `tool_calls`) |
 | `api.ai.context(source)` | Liest eine Kontextdatei aus `api_file` (`db:`) oder aus `<restapi>/ai/` (`fs:`), mit Pfadprüfung (siehe 4.5.1) |
 
-- **Zugang:** Anbieter, Modell, API-Schlüssel und Timeout in `api_setting` (z. B. `ai.provider`, `ai.model`, `ai.api_key`, `ai.timeout`). Nie im Code, nie in `params`, nie im Log.
-- **Austauschbar:** `api.ai` kapselt den Anbieter. Claude-API oder ein lokales Modell, ohne Änderung an den Plugins.
-- **Protokoll:** Modell, Tokens und Dauer je Aufruf über `api.process.set_status_info` bzw. in `api_process_log`. Prompt und Antwort nur gekürzt oder gar nicht, weil darin Daten stehen können.
+- **Zugang:** Anbieter, Modell, API-Schlüssel, Grenzen und Timeout in `api_setting` (`ai.provider`, `ai.model`, `ai.api_key`, `ai.max_tokens`, `ai.timeout_sec`, `ai.context_max_bytes`). Nie im Code, nie in `params`, nie im Log. Umgesetzt (14.12.2026, [core-ai-preparation.md](core-ai-preparation.md), 7).
+- **Anbieter:** Claude-API (`ai.provider=claude`, Entscheidung zu Frage 2). Ein lokales Modell ginge später als weiterer Anbieter hinter `api.ai`, ohne Änderung an den Plugins.
+- **Protokoll eines Aufrufs:** `api.ai` schreibt nur `stop_reason` und Tokens ins Log. Den Verlauf eines Agenten-Laufs speichert der Agent in `api_process_log.ai_transcript` (siehe 4.10).
 - **Laufzeit:** Synchron nur für kurze Aufrufe deutlich unter `harakiri`. Alles andere asynchron (`run_async=-1`) oder über die Warteschlange (`run_queue=-1`).
 - **Schnittstelle:** Wie jeder Bereich in `EXPECTED_API` und mit Unit- und DB-Tests (siehe [plugin-api.md](plugin-api.md), 9).
 
@@ -46,6 +46,8 @@ Neuer Bereich in `PluginApi` (`services/plugin_api.py`, siehe [plugin-api.md](pl
 Ein Plugin wie `api_exec_inline_code`, aber statt Python steht in `inline_code` ein Auftrag in natürlicher Sprache. Die KI arbeitet ausschließlich über freigegebene Aktionen.
 
 ### 4.1 Registrierung
+
+> Variante über `api_event_handler`. Vorschlag zu Frage 11 (siehe 7): Diese Variante entfällt, Agenten stehen nur in der Tabelle `api_ai_agent` (4.8). 4.1 und 4.2 bleiben bis zur Entscheidung zum Vergleich stehen.
 
 Eintrag in `api_event_handler`, z. B.:
 
@@ -102,23 +104,26 @@ Ein Tool des Agenten ist ein Eintrag in `api_mcp_tool`. Der Agent nutzt dieselbe
 
 | Spalte | Verwendung im Agenten |
 |---|---|
-| `name` | Name, den das Modell sieht; steht in `config["tools"]` |
+| `name` | Name, den das Modell sieht; steht in der Freigabeliste des Agenten (`api_ai_agent_tool`, siehe 4.8.1) |
 | `description` | Beschreibung für das Modell |
 | `action` | Aktion, die `api.action.call` aufruft |
 | `input_schema` | Was das Modell senden muss; das Plugin prüft `input` vor dem Aufruf |
 | `output_schema` | Was zurückkommt (siehe [mcp-output-schema.md](mcp-output-schema.md)) |
-| `is_read_only` | Bei `"write": false` sind nur diese Tools erlaubt |
+| `is_read_only` | Bei `allow_write` aus sind nur diese Tools erlaubt |
 | `is_enabled` | Ausgeschaltete Tools stehen auch dem Agenten nicht zur Verfügung |
 
 Weil `name` und `action` getrennt sind, kann dieselbe Aktion unter mehreren Tool-Namen mit unterschiedlicher Beschreibung und engerem `input_schema` erscheinen.
+
+- **Nur MCP-Tools** (Entscheidung zu Frage 6): Ein Agent ruft ausschließlich Aktionen auf, die als Tool in `api_mcp_tool` stehen. Eine Tabelle `api_action` für Aktionen ohne Tool gibt es nicht.
+- **Asynchrone Tools sind erlaubt** (Entscheidung zu Frage 5): Ist die Aktion eines Tools asynchron registriert, bekommt das Modell als Ergebnis `$async` mit der `process_id`, also „Auftrag angenommen“. Braucht es das Ergebnis, ruft es das Tool `api_process_get_result` auf, wenn es ihm freigegeben ist. Jede Abfrage kostet eine Runde, `max_steps` begrenzt das.
 
 ### 4.4 Ablauf: Die KI schlägt vor, das Plugin führt aus
 
 Die KI führt selbst nichts aus. Sie schlägt Aufrufe vor, das Plugin prüft und führt sie aus:
 
-1. **Tools anbieten:** Das Plugin lädt die Tools aus `config["tools"]` mit `description` und `input_schema` und schickt sie an das Modell.
+1. **Tools anbieten:** Das Plugin lädt die freigegebenen Tools des Agenten mit `description` und `input_schema` und schickt sie an das Modell.
 2. **Modell antwortet:** mit der fertigen Antwort oder mit Tool-Aufrufen (`tool_use`).
-3. **Prüfen:** Name in der Freigabeliste? Tool aktiv? Bei `"write": false` lesend? `input` passt zum `input_schema`? Wenn nicht, geht ein Fehler als Ergebnis an das Modell, nichts wird ausgeführt.
+3. **Prüfen:** Name in der Freigabeliste? Tool aktiv? Bei `allow_write` aus lesend? `input` passt zum `input_schema`? Wenn nicht, geht ein Fehler als Ergebnis an das Modell, nichts wird ausgeführt.
 4. **Ausführen:** `api.action.call(action, input)` im Context des Plugin-Laufs. Rechte, `before`/`after`, `api_process_log` und Fehlerbehandlung gelten wie bei jedem Aufruf.
 5. **Ergebnis zurück:** `output` als `tool_result` an das Modell, weiter mit 2, bis das Modell fertig ist oder `max_steps` erreicht ist.
 
@@ -208,7 +213,8 @@ Regeln:
 | Ebene | Quelle | Beispiel |
 |---|---|---|
 | Global | `api_setting` `ai.context_file`, z. B. `fs:CLAUDE.md` | Regeln für alle Agents: Sprache, keine Vermutungen, Umgang mit Rechten |
-| Lösung/Thema | `config["context"]` | `fs:iotsensornet/CLAUDE.md`: Räume, Sensortypen, Schwellenwerte |
+| Lösung | automatisch `fs:<solution_key>/CLAUDE.md` der Lösung des Agenten, falls vorhanden (Vorschlag, siehe 7, Frage 8) | Räume, Sensortypen, Schwellenwerte von IoTSensorNet |
+| Thema | ausdrücklich am Agenten (`context`) | `fs:iotsensornet/sensoren.md`, `db:ai/haus.md` |
 | Auftrag | `inline_code` + Daten aus `params` | der konkrete Lauf |
 
 #### 4.5.1 Quellen: `api_file` und Dateisystem
@@ -225,6 +231,7 @@ Vorgabe (04.12.2026): Eine Kontextdatei kann aus `api_file` oder aus dem Dateisy
 - **Nur Textdateien:** `.md` und `.txt`, mit Größenlimit je Datei (z. B. `api_setting` `ai.context_max_bytes`).
 - **Ohne Neustart wirksam:** Kontextdateien werden bei jedem Lauf gelesen. Anders als Plugin-Code braucht eine Änderung keinen `./services.sh restart`.
 - **Lesen über die Fassade:** Der Zugriff auf das Dateisystem gehört nicht ins Plugin, sondern in einen Bereich der Fassade, z. B. `api.ai.context(path)`. Dort liegen Präfix-Auswertung und Pfadprüfung an einer Stelle.
+- **`api_file` ersetzt das Dateisystem** (Entscheidung zu Frage 7): Gibt es zu `fs:<pfad>` eine gleichnamige Datei in `api_file`, wird diese gelesen. So passt eine Instanz den Kontext einer Lösung an, ohne Git zu ändern. Vorschlag für den Pfad in `api_file`: `ai/<pfad>`, z. B. `ai/iotsensornet/CLAUDE.md` für `fs:iotsensornet/CLAUDE.md`. Gelesen wird mit den Rechten des Laufs. `api.ai.context` muss dafür erweitert werden.
 
 ```python
 def _build_system(api, cfg):
@@ -285,9 +292,9 @@ Vorgabe (04.12.2026): Lösungen können Kontext mitliefern.
 
 ### 4.6 Rechte und Grenzen
 
-- **Kein `run_as_system`** für den Agenten. Er läuft mit den Rechten eines Benutzers. Asynchrone Plugins laufen heute als `system` (siehe [plugins.md](plugins.md), „Rechte“), dafür braucht es eine Lösung (siehe 7).
+- **Kein `run_as_system`** für den Agenten. Er läuft mit den Rechten seines Besitzers (`owner_id`, siehe 4.8.3).
 - **Kein SQL, kein Code:** Der Agent kennt nur Tools. Er schreibt nicht in `api_event_handler` und nicht in `inline_code`.
-- **Schreibende Tools** nur mit `"write": true`. Optional eine Freigabe durch einen Menschen vor jedem schreibenden Aufruf (z. B. per ntfy).
+- **Schreibende Tools ohne Freigabe durch einen Menschen** (Entscheidung zu Frage 3): Was ein Agent schreiben darf, bestimmen allein die Rechte seines Besitzers in der restapi und `allow_write` am Agenten.
 - **Nachvollziehbar:** Jeder Tool-Aufruf steht als eigener Lauf in `api_process_log`.
 
 ### 4.7 Beispiele
@@ -310,15 +317,15 @@ Vorgabe (04.12.2026): Lösungen können Kontext mitliefern.
 | `name` | eindeutiger Name, z. B. `sensor_watchdog` |
 | `description` | wofür der Agent da ist |
 | `prompt` | der Auftrag (statt `inline_code`, siehe 4.2), Feld vom Typ `multiline` mit Markdown-Editor |
-| `context` | Kontextdateien (`db:`/`fs:`), eine je Zeile oder JSON-Liste |
+| `context` | weitere Kontextdateien mit Präfix (`fs:iotsensornet/sensoren.md`, `db:ai/haus.md`), eine je Zeile oder JSON-Liste. Core-Kontext und `CLAUDE.md` der eigenen Lösung kommen automatisch dazu (Vorschlag, Frage 8) |
 | `max_steps` | Höchstzahl an Runden |
-| `allow_write` | entspricht `"write"` |
+| `allow_write` | aus: nur Tools mit `api_mcp_tool.is_read_only` |
 | `is_action` | Agent ist als Aktion aufrufbar (siehe 4.8.2) |
 | `owner_id` | Benutzer, mit dessen Rechten der Agent läuft (siehe 4.8.3) |
 | `is_enabled` | aktiv/aus |
 | `solution_id` | Lösung, die den Agenten mitbringt |
 
-Dazu die Freigabeliste als eigene Tabelle `api_ai_agent_tool` (`agent_id`, `tool_id` → `api_mcp_tool`), pflegbar im UI und per Fremdschlüssel geprüft (vgl. offene Frage 5).
+Dazu die Freigabeliste als eigene Tabelle `api_ai_agent_tool` (`agent_id`, `tool_id` → `api_mcp_tool`), pflegbar im UI als Unterliste des Agenten und per Fremdschlüssel geprüft (Entscheidung zu Frage 5).
 
 #### 4.8.2 Auslöser ohne eigene Zeile in `api_event_handler`
 
@@ -337,11 +344,13 @@ Die Zeilen in `api_event_handler` legt der Core einmal fest an (in `install/db/`
 
 #### 4.8.3 Rechte
 
-- **Der Agent läuft als `owner_id`**, nicht als `system`. Sonst könnte ein Benutzer über einen Agenten Daten lesen und schreiben, die er selbst nicht darf. Dafür braucht der Plugin-Lauf einen Context für einen anderen Benutzer als `system` (offene Frage 4).
+- **Der Agent läuft als `owner_id`**, nicht als `system` (Entscheidung zu Frage 4). Sonst könnte ein Benutzer über einen Agenten Daten lesen und schreiben, die er selbst nicht darf.
+  - **Anmeldung wie bei `system`:** Dienste melden `system` mit `AppInfo.system_credentials()`, `AppInfo.login()` und `AppInfo.create_context()` an und am Ende mit `AppInfo.logoff()` ab. Für einen beliebigen Benutzer gibt es das schon: Der Msg-Dienst meldet `run_as_user_id` eines MQTT-Brokers mit `AppInfo.user_credentials_by_id()` an. Ein Lauf als `owner_id` nutzt denselben Weg.
+  - **Zeitplan:** `api_scheduler` meldet je fälligem Eintrag `owner_id` an, startet die Aktion in diesem Context und meldet ihn wieder ab (heute: Context von `system`, `owner_id` nur als Aufrufer).
+  - **Asynchrone Läufe:** Warteschlange (`TaskQueueWorker`) und `AsyncWrapper` melden heute immer `system` an. Der Aufrufer steht schon in `api_process_log.user_id`. Vorschlag: neue Spalte `api_event_handler.run_as_caller` (Vorgabe `0`). Ist sie `-1`, meldet der Worker `user_id` des Laufs an statt `system`. Nur der Handler des Agenten setzt sie, bestehende asynchrone Plugins laufen unverändert als `system`.
+  - **Besitzer gesperrt oder gelöscht:** Der Lauf endet mit einem Fehler (`status_id=20`), er fällt nicht auf `system` zurück.
 - **Tools beim Speichern prüfen:** Ein `before`-Plugin auf `api_ai_agent_tool` prüft, ob der Besitzer die Aktion des Tools ausführen darf (bzw. ob das Tool für seine Gruppe freigegeben ist). Sonst `NotAllowed`.
-- **Tool-Aktion muss synchron sein:** Dasselbe `before`-Plugin auf `api_ai_agent_tool` prüft, ob die Aktion des Tools (`api_mcp_tool.action`) mindestens einen aktiven Handler mit `run_async=0` hat. Nur dann füllt `api.action.call` das `output`, bevor es zurückkehrt (siehe [plugins.md](plugins.md), „Andere Plugins aufrufen“). Ein Tool, dessen Aktion nur asynchrone Handler (`run_async=-1`, auch über die Warteschlange) oder gar keinen Handler hat, wird mit `BadRequest` abgewiesen. Sonst bekäme das Modell immer ein leeres Ergebnis.
-  - **Auch zur Laufzeit:** Die Handler einer Aktion können sich nach dem Speichern ändern. `_run_tool` prüft deshalb vor dem Aufruf noch einmal und gibt bei einer nur asynchronen Aktion `call.error("Tool liefert kein Ergebnis (asynchron)")` an das Modell zurück, statt ein leeres `output` als Erfolg zu melden.
-  - **Gemischte Handler** (synchron und asynchron für dieselbe Aktion) sind erlaubt. Das Modell sieht nur, was die synchronen liefern.
+- **Tool-Aktion darf asynchron sein** (Entscheidung zu Frage 5, ersetzt die frühere Regel „nur synchron“): Seit `$async` ([process-result.md](process-result.md)) bekommt das Modell bei einer asynchronen Aktion die `process_id` statt eines leeren Ergebnisses. Das `before`-Plugin auf `api_ai_agent_tool` prüft nur noch, ob die Aktion des Tools überhaupt einen aktiven Handler hat. Damit ein asynchroner Lauf mit den Rechten des Besitzers läuft, braucht sein Handler `run_as_caller` (siehe oben).
 - **`allow_write`** nur, wenn der Besitzer selbst schreiben darf.
 - **`owner_id`** setzt der Core beim Anlegen auf den angemeldeten Benutzer. Ändern darf es nur ein Administrator.
 - **Kontextdateien:** `fs:` darf jeder verwenden (liegt in Git, nur lesbar). `db:` nur Dateien, die der Besitzer in `api_file` lesen darf.
@@ -366,7 +375,7 @@ Damit gibt es keinen eigenen `api_ai_agent_scheduler`. Ein Agent mit Zeitplan is
 | `action` | Aktion, die gestartet wird (`publisher` in `api_event_handler`) |
 | `input` | JSON für `params['input']` der Aktion, z. B. `{"agent": "sensor_watchdog"}` |
 | `min_interval_minutes` | Mindestabstand zwischen zwei Läufen, `NULL` = kein Limit (siehe unten) |
-| `owner_id` | Benutzer, mit dessen Rechten die Aktion läuft |
+| `owner_id` | Benutzer, mit dessen Rechten die Aktion läuft (umgesetzt am 14.12.2026 zunächst nur als Aufrufer asynchroner Läufe, Lauf als `owner_id` siehe 4.8.3) |
 | `last_run_on` | zuletzt gestarteter Termin, setzt der Scheduler |
 | `next_run_on` | nächster Termin, nur zur Anzeige im UI |
 | `is_enabled` | aktiv/aus |
@@ -397,10 +406,10 @@ def execute(context, plugin_context, params, api):
             continue
         _mark_scheduled(api, entry['id'], due, api_lib_cron.next(entry['cron'], now))
         input=api.json.merge(json.loads(entry['input'] or "{}"), {"scheduled_for": due})
-        _enqueue(api, entry['action'], input, run_as=entry['owner_id'])
+        api.action.call_on_behalf(entry['action'], input, entry['owner_id'])
 ```
 
-`_enqueue` stellt die Aktion als eigenen Lauf in die Warteschlange des Timer-Dienstes, unter dem Benutzer `owner_id`. Dafür muss die Warteschlange einen Benutzer je Eintrag kennen (offene Frage 4). Ein langsamer oder fehlerhafter Lauf hält die anderen nicht auf, jeder Lauf steht für sich in `api_process_log`.
+**Umgesetzt (14.12.2026):** Die Aktion startet im Context des Timer-Dienstes (`system`). `api.action.call_on_behalf` speichert `owner_id` als Aufrufer asynchroner Läufe, damit der Besitzer das Ergebnis abholen kann. Ob die Aktion sofort läuft oder eingestellt wird, bestimmt ihr Handler. Ein Fehler eines Eintrags hält die anderen nicht auf. Der Lauf mit den Rechten von `owner_id` kommt mit den Agenten (4.8.3).
 
 ##### Festlegungen
 
@@ -463,7 +472,7 @@ def execute(context, plugin_context, params, api):
 - **Status kommt vom Core:** `waiting`, `running`, `done`, `error` aus `api_process_log.status_id`. Der Agent setzt keinen Status selbst.
 - **Fehler:** Eine Exception im Plugin ergibt `status=error`. Der Aufrufer sieht nur eine allgemeine Meldung, außer bei `BadRequest`, `NotAllowed`, `NotFound`.
 - **Schleife ohne Deadline:** `run_steps` endet bei `end_turn`, bei `max_steps` (Fehler) oder beim Gesamtlimit `ai.max_run_sec`. Ein Timeout oder eine Überlastung des Modells wird bis zu `ai.max_retries` Mal wiederholt.
-- **Kein Zwischenstand in der ersten Stufe:** Bricht der Lauf ab, wird er nicht fortgesetzt. Den Gesprächsstand je Schritt zu speichern, braucht erst der Ausbau (4.9.1).
+- **Kein Fortsetzen in der ersten Stufe:** Bricht der Lauf ab, wird er nicht fortgesetzt. Der Verlauf bis zum Abbruch steht aber in `ai_transcript` (4.10). Fortsetzen braucht erst der Ausbau (4.9.1).
 - **Über MCP:** Claude ruft `api_ai_agent_execute` auf, bekommt die `process_id` und fragt mit `api_process_get_result` nach.
 - **Zeitplan:** Ein Eintrag in `api_schedule` mit `action=api_ai_agent_execute` und `input={"agent": "<name>"}`.
 
@@ -528,7 +537,7 @@ def execute(context, plugin_context, params, api):
 - **Beide Schalter nötig:** In die Warteschlange kommt ein Plugin nur mit `run_async=-1` **und** `run_queue=-1`. Mit `run_async=0` läuft es synchron im Request, `run_queue` wird dann nicht beachtet.
 - **Einstellen = Eintrag in `api_process_log`:** `Plugin.execute()` legt den Eintrag an (`create_process`, `status_id=0`, `request_msg`=`params` als JSON) und startet nichts.
 - **Abarbeiten:** Der Timer-Dienst sucht **alle 30 Sekunden** (`TaskQueueWorker`, `Wait(30, ...)`) Einträge mit `status_id=0`, setzt sie auf `5` und führt sie mit `params` aus `request_msg` aus.
-- **Benutzer:** Der Timer-Dienst arbeitet die Warteschlange als `system` ab (`Session(name="queue")`). Ein Lauf als `owner_id` braucht eine Erweiterung (offene Frage 4).
+- **Benutzer:** Der Timer-Dienst arbeitet die Warteschlange als `system` ab (`Session(name="queue")`). Ein Lauf als `owner_id` braucht `run_as_caller` (siehe 4.8.3).
 
 #### 4.9.3 Ablauf von `api_ai_agent_ask` (Ausbau)
 
@@ -577,13 +586,24 @@ Festlegungen:
 - **Gesprächsstand nicht in `params`:** `params` landet als `request_msg` in `api_process_log`. Die Fortsetzung bekommt deshalb nur die `process_id`, `messages` steht in `api_ai_agent_state`.
 - **Nie mitten in einem Schritt abbrechen:** Ein begonnener Tool-Aufruf läuft zu Ende, bevor gespeichert wird. Gespeichert wird nur der Stand nach abgeschlossenen Schritten. So wird beim Fortsetzen kein Tool-Aufruf doppelt ausgeführt, was bei schreibenden Tools wichtig ist.
 - **Commit vor dem Einstellen in die Warteschlange:** Der Datensatz mit `messages` muss für den Timer-Dienst sichtbar sein. `api_ai_agent_ask` ruft deshalb vor dem Einstellen `api.db.commit()` auf. Damit committet die synchrone Aktion auch alles, was der Request vorher geschrieben hat (siehe [plugins.md](plugins.md), „Commit“). Das steht in der Beschreibung des MCP-Tools.
-- **Gleicher Benutzer beim Fortsetzen:** `api_ai_agent_execute` läuft als `owner_id` des Laufs, nicht als `system` (offene Frage 4).
+- **Gleicher Benutzer beim Fortsetzen:** `api_ai_agent_execute` läuft als `owner_id` des Laufs, nicht als `system` (`run_as_caller`, siehe 4.8.3).
 - **`max_steps` gilt über beide Teile:** Synchroner Teil und Fortsetzung zusammen.
 - **Tool-Ergebnisse gekürzt speichern:** `messages` kann groß werden. Ergebnisse über einer Grenze (`ai.max_tool_result_bytes`) werden gekürzt, bevor sie ans Modell gehen und gespeichert werden.
 
 #### 4.9.4 Über MCP
 
-Fragt Claude über MCP (`api_ai_agent_ask` als Tool), bekommt es entweder die Antwort oder `{"status": "running", "process_id": ...}` und kann `api_process_get_result` als zweites Tool später aufrufen. MCP kennt inzwischen auch eigene Abläufe für lang laufende Tool-Aufrufe (Tasks). Ob `mcpservice.py` die nutzen kann, ist offen (offene Frage 14). Der Weg über `process_id` funktioniert mit jedem Client.
+Fragt Claude über MCP (`api_ai_agent_ask` als Tool), bekommt es entweder die Antwort oder `{"status": "running", "process_id": ...}` und kann `api_process_get_result` als zweites Tool später aufrufen. MCP kennt inzwischen auch eigene Abläufe für lang laufende Tool-Aufrufe (Tasks). Ob `mcpservice.py` die nutzen kann, ist offen (Frage 14 in 7, Vorschlag: vorerst nicht). Der Weg über `process_id` funktioniert mit jedem Client.
+
+### 4.10 Protokoll eines Laufs (`api_process_log.ai_transcript`)
+
+Entscheidung zu Frage 9 (15.12.2026): Der Verlauf eines Agenten-Laufs steht vollständig in `api_process_log`, nicht in einer eigenen Tabelle.
+
+- **Neue Spalte** `api_process_log.ai_transcript` (`longtext`, `NULL`). Bei allen anderen Plugin-Läufen bleibt sie leer.
+- **Inhalt (JSON):** Auftrag, Namen der Kontextdateien (nicht ihr Inhalt), je Runde die Antwort des Modells, die Tool-Aufrufe mit Eingabe und Ergebnis, `stop_reason` und Tokens, am Ende Summe der Tokens und Dauer. Der API-Schlüssel steht nie darin.
+- **Nach jeder Runde aktualisiert**, damit auch ein abgebrochener Lauf zeigt, wie weit er kam. Dafür bekommt die Fassade eine Funktion, z. B. `api.process.set_transcript(data)`.
+- **Tool-Aufrufe** stehen zusätzlich wie bisher als eigene Läufe in `api_process_log`.
+- **Aufbewahrung:** wie jeder Eintrag in `api_process_log`, `api_clear_log` mit `core.process_log.keep_hours`.
+- **Lesen:** Administratoren über die Tabelle, der Besitzer über `api_process_get_result` (Vorschlag: Feld `transcript` in der Antwort, nur für den Aufrufer und Administratoren). In den Tool-Ergebnissen stehen echte Daten.
 
 ## 5. Baustein 3: KI als Entwickler (Erweiterungs-Pipeline)
 
@@ -614,26 +634,26 @@ Die KI erzeugt Erweiterungen der restapi als Lösung, nicht als direkte Änderun
 
 Mögliche Reihenfolge: 1 → 2 → 3.
 
-## 7. Offene Fragen
+## 7. Entscheidungen und offene Punkte
 
-1. **Schwerpunkt:** KI zur Laufzeit (Bausteine 1 und 2), KI als Entwickler (Baustein 3) oder beides?
-2. **Modell:** Claude-API direkt vom Server oder ein lokales Modell? Beides über `api.ai`?
-3. **Schreiben:** Dürfen Agents schreibende Tools nutzen? Mit Freigabe durch einen Menschen (z. B. ntfy) oder ohne?
-4. **Benutzer des Agenten:** Asynchrone Plugins laufen als `system`. Unter welchem Benutzer läuft ein Agent, damit die Tabellenrechte greifen? Eigener Benutzer `ai_agent` mit eigener Gruppe?
-5. **Freigabeliste:** nur in `config["tools"]` oder in einer eigenen Tabelle (z. B. `api_ai_agent_tool`), pflegbar im UI und per Fremdschlüssel geprüft?
-6. **Aktionen ohne MCP-Tool:** Sollen Agents auch Aktionen nutzen, die nicht in `api_mcp_tool` stehen? Dann braucht es eine Tabelle `api_action` (siehe [mcp-output-schema.md](mcp-output-schema.md), 11.1).
-7. ~~**Ablage der Kontextdateien**~~ → Vorgabe: `api_file` und Dateisystem, siehe 4.5.1. Offen dazu:
-   - **Überschreiben:** Soll eine Datei in `api_file` eine gleichnamige aus dem Dateisystem ersetzen können (z. B. `db:ai/iotsensornet/CLAUDE.md` vor `fs:iotsensornet/CLAUDE.md`), damit eine Instanz den Kontext einer Lösung anpassen kann, ohne Git zu ändern? Oder bleibt es bei der festen Quelle je Eintrag?
-   - **Aufräumen:** Ersetzt `solution.py` den Ordner `<restapi>/ai/<lösung>/` bei jedem Import ganz, oder kopiert es nur darüber wie bei `plugins/`?
-   - **Kurzname der Lösung:** neues Feld in `solution.json` (z. B. `"key": "iotsensornet"`) oder aus dem Namen abgeleitet?
-8. ~~**Kontext aus Lösungen**~~ → Vorgabe: ja, Ordner `ai/` in der Lösung, siehe 4.5.2. Offen dazu: Soll der Kontext einer Lösung automatisch geladen werden, wenn ein Handler zur Lösung gehört (`solution_id`), oder nur, wenn er in `config["context"]` steht?
-9. **Protokoll:** Wie viel von Prompt und Antwort wird gespeichert, ohne Geheimnisse oder zu viele Daten in `api_process_log` zu schreiben?
-10. **Kosten:** Budget oder Limit je Handler bzw. je Tag (Tokens), Abbruch bei Überschreitung?
+Stand 15.12.2026. „Entschieden“ ist im Text eingearbeitet. „Vorschlag“ ist ausgearbeitet, aber noch nicht bestätigt.
 
-11. **Agenten-Tabelle (4.8) statt oder neben `api_event_handler` (4.1/4.2)?** Nur die Tabelle, oder beide Wege, die Tabelle für Benutzer und den direkten Handler für Administratoren?
-12. **Auslöser für Tabellenänderungen und MQTT:** gespiegelte Zeilen in `api_event_handler` (4.8.2) oder vorerst nur Zeitplan und Aktion?
-13. ~~**Benachrichtigung bei fertigem Lauf**~~ → Vorgabe (04.12.2026): Abholen reicht, siehe 4.9.3.
-14. **MCP-Tasks:** Kann `mcpservice.py` lang laufende Agenten über die Task-Funktion von MCP abbilden, statt über `process_id` und `api_process_get_result`?
+| Nr. | Frage | Stand |
+|---|---|---|
+| 1 | Schwerpunkt | **Entschieden (15.12.2026):** Agenten zur Laufzeit (Baustein 2). Baustein 3 (KI als Entwickler) später. |
+| 2 | Modell | **Entschieden (05.12.2026, umgesetzt 14.12.2026):** Claude-API über `api.ai`, Anbieter in `ai.provider`, Modell nur in `ai.model`. Ein lokales Modell wäre ein weiterer Anbieter. |
+| 3 | Schreibende Tools | **Entschieden (15.12.2026):** erlaubt, ohne Freigabe durch einen Menschen. Grenzen setzen die Rechte des Besitzers und `allow_write` am Agenten (4.6). |
+| 4 | Benutzer des Agenten | **Entschieden (15.12.2026):** `owner_id`. Anmeldung wie bei `system` (4.8.3). **Vorschlag:** `api_event_handler.run_as_caller` für asynchrone Läufe; `api_scheduler` meldet `owner_id` an. |
+| 5 | Freigabeliste | **Entschieden (15.12.2026):** eigene Tabelle `api_ai_agent_tool` (4.8.1). Asynchrone Tools sind erlaubt, das Modell bekommt `$async` und kann `api_process_get_result` nutzen (4.3, 4.8.3). |
+| 6 | Aktionen ohne MCP-Tool | **Entschieden (15.12.2026):** nein, nur Tools aus `api_mcp_tool`. |
+| 7 | Kontextdateien | **Entschieden:** Quellen `api_file` und `ai/` (04.12.2026); Unterordner `ai/<solution_key>/` wird beim Import ganz ersetzt, Kurzname `solution_key` (umgesetzt 14.12.2026); eine Datei in `api_file` ersetzt eine gleichnamige aus `ai/` (15.12.2026). **Vorschlag:** Pfad in `api_file` ist `ai/<pfad>` (4.5.1). |
+| 8 | Kontext aus Lösungen | **Vorschlag:** Core-Kontext immer, `CLAUDE.md` der Lösung des Agenten (`solution_id`) automatisch, wenn vorhanden; weitere Dateien ausdrücklich in `context` mit Präfix. |
+| 9 | Protokoll | **Entschieden (15.12.2026):** vollständiger Verlauf in `api_process_log.ai_transcript` (4.10). **Vorschlag:** Besitzer liest ihn über `api_process_get_result`. |
+| 10 | Kosten | **Entschieden (15.12.2026):** vorerst kein Budget und kein Limit. `max_steps` bleibt die Notbremse. |
+| 11 | Agenten-Tabelle oder `api_event_handler` | **Vorschlag:** nur die Tabelle `api_ai_agent` (4.8). Der Weg über `api_event_handler` (4.1, 4.2) entfällt dann, ebenso Vorgemerkt 8.1. |
+| 12 | Auslöser Tabellenänderung, MQTT | **Vorschlag:** erste Stufe nur Zeitplan und Aktion. Tabellen und MQTT später über gespiegelte Zeilen in `api_event_handler` (4.8.2), mit Positivliste der Tabellen bzw. Mindestabstand, weil häufig geschriebene Tabellen sonst sehr viele Läufe erzeugen. |
+| 13 | Benachrichtigung bei fertigem Lauf | **Entschieden (04.12.2026):** Abholen reicht (4.9.3). |
+| 14 | MCP-Tasks | **Vorschlag:** vorerst nicht. Der Weg über `process_id` und `api_process_get_result` funktioniert mit jedem Client. Später prüfen, ob claude.ai und Claude Code Tasks unterstützen. |
 
 ## 8. Vorgemerkt
 
