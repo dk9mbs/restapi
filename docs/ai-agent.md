@@ -1,6 +1,6 @@
 # Spezifikation: KI in der restapi
 
-Stand: 15.12.2026 · Status: **Spezifikation in Arbeit**, Grundsatzentscheidungen getroffen (siehe 7), einige Vorschläge noch zu bestätigen · Repository: restapi (Core)
+Stand: 16.12.2026 · Status: **Spezifikation in Arbeit**, Grundsatzentscheidungen getroffen (siehe 7), einige Vorschläge noch zu bestätigen · Repository: restapi (Core)
 
 **Im Core umgesetzt** (14.12.2026, [core-ai-preparation.md](core-ai-preparation.md)): die Fassade `api.ai` (3), Kontextdateien aus `api_file` und `ai/` mit dem Ordner `ai/` der Lösungen (4.5.1, 4.5.2) und der Zeitplan `api_schedule` (4.8.4). Die Agenten selbst (`api_ai_agent`) sind weiter offen.
 
@@ -605,7 +605,7 @@ Festlegungen:
 
 #### 4.9.4 Über MCP
 
-Fragt Claude über MCP (`api_ai_agent_ask` als Tool), bekommt es entweder die Antwort oder `{"status": "running", "process_id": ...}` und kann `api_process_get_result` als zweites Tool später aufrufen. MCP kennt inzwischen auch eigene Abläufe für lang laufende Tool-Aufrufe (Tasks). Ob `mcpservice.py` die nutzen kann, ist offen (Frage 14 in 7, Vorschlag: vorerst nicht). Der Weg über `process_id` funktioniert mit jedem Client.
+Fragt Claude über MCP (`api_ai_agent_ask` als Tool), bekommt es entweder die Antwort oder `{"status": "running", "process_id": ...}` und kann `api_process_get_result` als zweites Tool später aufrufen. MCP kennt inzwischen auch eigene Abläufe für lang laufende Tool-Aufrufe (Tasks). `mcpservice.py` nutzt sie vorerst nicht (Entscheidung 14 in 7, 16.12.2026). Der Weg über `process_id` funktioniert mit jedem Client.
 
 ### 4.10 Protokoll eines Laufs (`api_process_log.ai_transcript`)
 
@@ -649,7 +649,7 @@ Mögliche Reihenfolge: 1 → 2 → 3.
 
 ## 7. Entscheidungen und offene Punkte
 
-Stand 15.12.2026. „Entschieden“ ist im Text eingearbeitet. „Vorschlag“ ist ausgearbeitet, aber noch nicht bestätigt.
+Stand 16.12.2026. „Entschieden“ ist im Text eingearbeitet. „Vorschlag“ ist ausgearbeitet, aber noch nicht bestätigt.
 
 | Nr. | Frage | Stand |
 |---|---|---|
@@ -666,7 +666,7 @@ Stand 15.12.2026. „Entschieden“ ist im Text eingearbeitet. „Vorschlag“ i
 | 11 | Agenten-Tabelle oder `api_event_handler` | **Vorschlag:** nur die Tabelle `api_ai_agent` (4.8). Der Weg über `api_event_handler` (4.1, 4.2) entfällt dann, ebenso Vorgemerkt 8.1. |
 | 12 | Auslöser Tabellenänderung, MQTT | **Vorschlag:** erste Stufe nur Zeitplan und Aktion. Tabellen und MQTT später über gespiegelte Zeilen in `api_event_handler` (4.8.2), mit Positivliste der Tabellen bzw. Mindestabstand, weil häufig geschriebene Tabellen sonst sehr viele Läufe erzeugen. |
 | 13 | Benachrichtigung bei fertigem Lauf | **Entschieden (04.12.2026):** Abholen reicht (4.9.3). |
-| 14 | MCP-Tasks | **Vorschlag:** vorerst nicht. Der Weg über `process_id` und `api_process_get_result` funktioniert mit jedem Client. Später prüfen, ob claude.ai und Claude Code Tasks unterstützen. |
+| 14 | MCP-Tasks | **Entschieden (16.12.2026):** vorerst nicht, weil Tasks im MCP-Protokoll noch experimentell sind. Der Weg über `process_id` und `api_process_get_result` funktioniert mit jedem Client. Später prüfen, ob claude.ai und Claude Code Tasks unterstützen. |
 
 ## 8. Vorgemerkt
 
