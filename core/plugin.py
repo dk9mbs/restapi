@@ -331,6 +331,25 @@ class ProcessTools(object):
             connection.close()
 
     #
+    # Transcript of an agent run (api_process_log.ai_transcript, docs/ai-agent.md, 4.10):
+    # data (dict or list) as json, None clears it. Written after every round, so
+    # an own short connection like set_process_status_info: visible at once and
+    # kept when the plugin run is rolled back.
+    #
+    @staticmethod
+    def set_process_transcript(context, plugin_context, data):
+        value=json.dumps(data, default=json_serial) if data!=None else None
+        connection=AppInfo.create_connection()
+        try:
+            cursor=connection.cursor()
+            sql=f"""UPDATE api_process_log SET ai_transcript=%s WHERE id=%s"""
+            cursor.execute(sql,[value, plugin_context['process_id']])
+            connection.commit()
+            cursor.close()
+        finally:
+            connection.close()
+
+    #
     # Caller of an async action (user_id in api_process_log), None otherwise.
     # Only known here: the timer service and AsyncWrapper run as system.
     #

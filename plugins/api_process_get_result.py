@@ -7,6 +7,10 @@
 # Lesen darf nur der Aufrufer der Aktion (api_process_log.user_id) oder ein Administrator.
 # Alles andere ist NotFound, damit fremde IDs nicht erraten werden können.
 #
+# Bei Agenten-Läufen kommt der Verlauf (api_process_log.ai_transcript) als
+# 'transcript' dazu (docs/ai-agent.md, 4.10). Andere Läufe haben keinen Verlauf,
+# ihre Ausgabe bleibt unverändert.
+#
 import json
 import xml.etree.ElementTree as ET
 
@@ -20,7 +24,7 @@ def _read(api, process_id):
     root=ET.Element('restapi', {'type': 'select'})
     ET.SubElement(root, 'table', {'name': 'api_process_log', 'alias': 'l'})
     select=ET.SubElement(root, 'select')
-    for field in ('id', 'status_id', 'user_id', 'output_msg', 'error_text', 'public_error_text', 'run_async'):
+    for field in ('id', 'status_id', 'user_id', 'output_msg', 'ai_transcript', 'error_text', 'public_error_text', 'run_async'):
         ET.SubElement(select, 'field', {'name': field, 'table_alias': 'l'})
     flt=ET.SubElement(root, 'filter', {'type': 'and'})
     ET.SubElement(flt, 'condition', {'field': 'id', 'value': process_id, 'operator': 'eq'})
@@ -64,3 +68,6 @@ def execute(context, plugin_context, params, api):
     params['output']['status']=status
     params['output']['output']=output
     params['output']['error_text']=_error_text(api, row, is_admin) if status=="error" else None
+
+    if row['ai_transcript'] not in (None, ''):
+        params['output']['transcript']=json.loads(row['ai_transcript'])

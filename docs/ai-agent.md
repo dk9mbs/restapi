@@ -2,7 +2,7 @@
 
 Stand: 16.12.2026 · Status: **Spezifikation in Arbeit**, Grundsatzentscheidungen getroffen (siehe 7), einige Vorschläge noch zu bestätigen · Repository: restapi (Core)
 
-**Im Core umgesetzt** (14.12.2026, [core-ai-preparation.md](core-ai-preparation.md)): die Fassade `api.ai` (3), Kontextdateien aus `api_file` und `ai/` mit dem Ordner `ai/` der Lösungen (4.5.1, 4.5.2) und der Zeitplan `api_schedule` (4.8.4). Die Agenten selbst (`api_ai_agent`) sind weiter offen.
+**Im Core umgesetzt** (14.12.2026, [core-ai-preparation.md](core-ai-preparation.md)): die Fassade `api.ai` (3), Kontextdateien aus `api_file` und `ai/` mit dem Ordner `ai/` der Lösungen (4.5.1, 4.5.2) und der Zeitplan `api_schedule` (4.8.4). Am 16.12.2026 dazu das Protokoll eines Laufs im Core (4.10): Spalte `api_process_log.ai_transcript`, `ProcessTools.set_process_transcript` und das Feld `transcript` in `api_process_get_result`. Die Agenten selbst (`api_ai_agent`) sind weiter offen.
 
 Dieses Dokument beschreibt, wie die KI Teil der restapi wird, statt nur von außen über MCP zu lesen. Schwerpunkt sind die Agenten zur Laufzeit (Baustein 2). Die Entscheidungen vom 15.12.2026 stehen in Abschnitt 7 und sind im Text eingearbeitet. Ein Umsetzungsauftrag wird es, sobald die offenen Punkte in 7 bestätigt sind.
 
@@ -613,10 +613,10 @@ Entscheidung zu Frage 9 (15.12.2026): Der Verlauf eines Agenten-Laufs steht voll
 
 - **Neue Spalte** `api_process_log.ai_transcript` (`longtext`, `NULL`). Bei allen anderen Plugin-Läufen bleibt sie leer.
 - **Inhalt (JSON):** Auftrag, Namen der Kontextdateien (nicht ihr Inhalt), je Runde die Antwort des Modells, die Tool-Aufrufe mit Eingabe und Ergebnis, `stop_reason` und Tokens, am Ende Summe der Tokens und Dauer. Der API-Schlüssel steht nie darin.
-- **Nach jeder Runde aktualisiert**, damit auch ein abgebrochener Lauf zeigt, wie weit er kam. Dafür bekommt die Fassade eine Funktion, z. B. `api.process.set_transcript(data)`.
+- **Nach jeder Runde aktualisiert**, damit auch ein abgebrochener Lauf zeigt, wie weit er kam. Im Core schreibt `ProcessTools.set_process_transcript(context, plugin_context, data)` (`core/plugin.py`) den ganzen Verlauf neu, als JSON (`None` leert die Spalte). Wie `set_process_status_info` nutzt sie eine eigene kurze Verbindung: Der Verlauf ist sofort sichtbar und bleibt erhalten, wenn der Lauf zurückgerollt wird. Für Plugins bekommt die Fassade eine Funktion `api.process.set_transcript(data)`. Sie kommt mit den Agenten, weil sie die feste Schnittstelle der Fassade (`EXPECTED_API`) erweitert.
 - **Tool-Aufrufe** stehen zusätzlich wie bisher als eigene Läufe in `api_process_log`.
 - **Aufbewahrung:** wie jeder Eintrag in `api_process_log`, `api_clear_log` mit `core.process_log.keep_hours`.
-- **Lesen:** Administratoren über die Tabelle, der Besitzer über `api_process_get_result` (Vorschlag: Feld `transcript` in der Antwort, nur für den Aufrufer und Administratoren). In den Tool-Ergebnissen stehen echte Daten.
+- **Lesen:** Administratoren über die Tabelle (Feld „KI-Verlauf“), der Besitzer über `api_process_get_result`: Ist `ai_transcript` gefüllt, steht der Verlauf als Feld `transcript` in der Antwort. Die Aktion liefert ohnehin nur dem Aufrufer und Administratoren etwas. Läufe ohne Verlauf liefern das Feld nicht, ihre Antwort bleibt unverändert. Im `output_schema` des MCP-Tools ist `transcript` optional (umgesetzt 16.12.2026). In den Tool-Ergebnissen stehen echte Daten.
 
 ## 5. Baustein 3: KI als Entwickler (Erweiterungs-Pipeline)
 
@@ -661,7 +661,7 @@ Stand 16.12.2026. „Entschieden“ ist im Text eingearbeitet. „Vorschlag“ i
 | 6 | Aktionen ohne MCP-Tool | **Entschieden (15.12.2026):** nein, nur Tools aus `api_mcp_tool`. |
 | 7 | Kontextdateien | **Entschieden:** Quellen `api_file` und `ai/` (04.12.2026); Unterordner `ai/<solution_key>/` wird beim Import ganz ersetzt, Kurzname `solution_key` (umgesetzt 14.12.2026); eine Datei in `api_file` ersetzt eine gleichnamige aus `ai/` (15.12.2026). **Vorschlag:** Pfad in `api_file` ist `ai/<pfad>` (4.5.1). |
 | 8 | Kontext aus Lösungen | **Vorschlag:** Core-Kontext immer, `CLAUDE.md` der Lösung des Agenten (`solution_id`) automatisch, wenn vorhanden; weitere Dateien ausdrücklich in `context` mit Präfix. |
-| 9 | Protokoll | **Entschieden (15.12.2026):** vollständiger Verlauf in `api_process_log.ai_transcript` (4.10). **Vorschlag:** Besitzer liest ihn über `api_process_get_result`. |
+| 9 | Protokoll | **Entschieden (15.12.2026):** vollständiger Verlauf in `api_process_log.ai_transcript` (4.10). **Entschieden (16.12.2026, umgesetzt):** Der Besitzer liest ihn über `api_process_get_result` (Feld `transcript`). |
 | 10 | Kosten | **Entschieden (15.12.2026):** vorerst kein Budget und kein Limit. `max_steps` bleibt die Notbremse. |
 | 11 | Agenten-Tabelle oder `api_event_handler` | **Vorschlag:** nur die Tabelle `api_ai_agent` (4.8). Der Weg über `api_event_handler` (4.1, 4.2) entfällt dann, ebenso Vorgemerkt 8.1. |
 | 12 | Auslöser Tabellenänderung, MQTT | **Vorschlag:** erste Stufe nur Zeitplan und Aktion. Tabellen und MQTT später über gespiegelte Zeilen in `api_event_handler` (4.8.2), mit Positivliste der Tabellen bzw. Mindestabstand, weil häufig geschriebene Tabellen sonst sehr viele Läufe erzeugen. |

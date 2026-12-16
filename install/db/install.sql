@@ -691,6 +691,10 @@ ALTER TABLE api_process_log
 ALTER TABLE api_process_log
     MODIFY status_id int NOT NULL DEFAULT '0' COMMENT '0=Pending 5=Worker (running, queue) 10=Success 20=Error 30=Timeout';
 
+/* Transcript of an agent run (docs/ai-agent.md, 4.10) */
+ALTER TABLE api_process_log
+    ADD COLUMN IF NOT EXISTS ai_transcript longtext NULL COMMENT 'transcript of an agent run (json)' AFTER output_msg;
+
 /* Bugfixing api_process_log */
 
 

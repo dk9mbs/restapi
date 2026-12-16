@@ -158,6 +158,7 @@ Core-Aktion, synchron (`run_async=0`, `run_queue=0`), `raise_exception: True`.
 - **Nur asynchrone Einträge:** Einträge ohne `user_id` (synchron gelaufen) gelten als nicht gefunden.
 - **Rechte:** Lesen darf nur `user_id` oder ein Administrator (`api.permission.is_admin()`). Sonst `NotFound`, nicht `NotAllowed`, damit fremde IDs nicht erraten werden können. Ein Recht auf `api_process_log` selbst braucht der Aufrufer nicht, die Aktion liest mit `run_as_system`.
 - **Unbekannte ID:** `NotFound`.
+- **Verlauf eines Agenten:** Ist `api_process_log.ai_transcript` gefüllt, kommt der Verlauf als Feld `transcript` dazu (16.12.2026, [ai-agent.md](ai-agent.md), 4.10). Andere Läufe liefern das Feld nicht.
 - **Als MCP-Tool:** siehe 6.1.
 
 ### 6.1 Über MCP

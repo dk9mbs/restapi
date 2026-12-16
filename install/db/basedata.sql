@@ -354,8 +354,14 @@ INSERT IGNORE INTO api_mcp_tool(name,description,action,input_schema,output_sche
     'Liefert Status und Ergebnis eines asynchron gestarteten Tools. Eingabe: die process_id aus $async. status waiting oder running: später erneut fragen. done: Ergebnis steht in output. error: Fehlertext in error_text.',
     'api_process_get_result',
     '{"type":"object","properties":{"process_id":{"type":"string","description":"process_id aus $async"}},"required":["process_id"]}',
-    '{"type":"object","properties":{"process_id":{"type":"string","description":"Job-ID"},"status":{"type":"string","enum":["waiting","running","done","error"],"description":"waiting/running: später erneut fragen, done: Ergebnis in output, error: Fehlertext in error_text"},"output":{"type":["object","null"],"description":"output der Aktion, bei waiting/running leer"},"error_text":{"type":["string","null"],"description":"Fehlertext bei status error"}},"required":["process_id","status","output","error_text"]}',
+    '{"type":"object","properties":{"process_id":{"type":"string","description":"Job-ID"},"status":{"type":"string","enum":["waiting","running","done","error"],"description":"waiting/running: später erneut fragen, done: Ergebnis in output, error: Fehlertext in error_text"},"output":{"type":["object","null"],"description":"output der Aktion, bei waiting/running leer"},"error_text":{"type":["string","null"],"description":"Fehlertext bei status error"},"transcript":{"type":["object","array","null"],"description":"Verlauf eines KI-Agenten-Laufs, nur bei Agenten"}},"required":["process_id","status","output","error_text"]}',
     -1,1);
+
+-- transcript of agent runs in the output_schema of api_process_get_result (docs/ai-agent.md, 4.10), only if missing
+UPDATE api_mcp_tool SET output_schema=JSON_SET(output_schema, '$.properties.transcript',
+        JSON_QUERY('{"t":{"type":["object","array","null"],"description":"Verlauf eines KI-Agenten-Laufs, nur bei Agenten"}}', '$.t'))
+    WHERE name='api_process_get_result' AND solution_id=1 AND JSON_VALID(output_schema)
+        AND JSON_EXISTS(output_schema, '$.properties') AND NOT JSON_EXISTS(output_schema, '$.properties.transcript');
 
 -- output_schema of the demo tool, only if missing (docs/mcp-output-schema.md)
 UPDATE api_mcp_tool SET output_schema='{"type":"object","properties":{"message":{"type":"string","description":"Begrüßung"},"username":{"type":"string","description":"Angemeldeter Benutzer (der MCP-Benutzer)"}},"required":["message","username"]}'
@@ -741,6 +747,7 @@ call api_proc_create_table_field_instance(23,1000, 'config','Configuration','int
 call api_proc_create_table_field_instance(23,1100, 'output_msg','Ergebnis','string',18,'{"disabled": true}', @out_value);
 call api_proc_create_table_field_instance(23,1200, 'public_error_text','Fehlertext für Aufrufer','string',18,'{"disabled": true}', @out_value);
 call api_proc_create_table_field_instance(23,1300, 'user_id','Aufrufer','int',14,'{"disabled": true}', @out_value);
+call api_proc_create_table_field_instance(23,1400, 'ai_transcript','KI-Verlauf','string',18,'{"disabled": true}', @out_value);
 call api_proc_create_table_field_instance(23,1100, 'event_handler_id','Event','int',14,'{"disabled": true}', @out_value);
 call api_proc_create_table_field_instance(23,1200, 'run_async', 'Asynchron','int' ,19,'{"disabled": true}', @out_value);
 call api_proc_create_table_field_instance(23,1300, 'retries','Wiederholungen','int',14,'{"disabled": true}', @out_value);
