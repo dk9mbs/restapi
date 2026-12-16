@@ -10,6 +10,11 @@ import api_lib_cron
 
 CHECKED=('cron', 'action', 'input', 'min_interval_minutes')
 
+# schedules of AI agents: at least ai.min_schedule_minutes apart (docs/ai-agent.md, 4.8.4)
+AGENT_ACTION="api_ai_agent_execute"
+SETTING_AGENT_MINIMUM="ai.min_schedule_minutes"
+DEFAULT_AGENT_MINIMUM=5
+
 def config():
     return {"raise_exception": True}
 
@@ -53,6 +58,14 @@ def _read(api, id):
     return result[0] if result else None
 
 
+def _agent_minimum(api):
+    value=api.setting.get_value(SETTING_AGENT_MINIMUM, '')
+    try:
+        return int(value) if value not in (None, '') else DEFAULT_AGENT_MINIMUM
+    except (TypeError, ValueError):
+        return DEFAULT_AGENT_MINIMUM
+
+
 #
 # Checks one entry (values after the change). Raises BadRequest.
 #
@@ -81,6 +94,9 @@ def _validate(api, entry):
             minimum=int(minimum)
         except (TypeError, ValueError):
             raise api.errors.BadRequest("min_interval_minutes muss eine Zahl sein")
+    if str(action).strip()==AGENT_ACTION:
+        minimum=max(minimum if not _empty(minimum) else 0, _agent_minimum(api))
+    if not _empty(minimum):
         interval=api_lib_cron.min_interval_minutes(cron)
         if minimum>0 and interval!=None and interval<minimum:
             raise api.errors.BadRequest(

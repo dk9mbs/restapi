@@ -271,11 +271,18 @@ def install_folder(path, root, warn=None, mysql_config=None, verbose=False):
     if run_mysql(mysql_config, [], install_sql, verbose)!=0:
         raise InstallError("error in database/install.sql (see the output of the mysql client above)")
 
-    # add the system fields (sys_row_id) to the tables the solution registered in api_table
+    # add the system fields (sys_row_id) to the tables the solution registered in api_table.
+    # With a folder ai/ also store solution_key, AI agents of the solution read
+    # ai/<solution_key>/CLAUDE.md (docs/ai-agent.md, 4.5). Both values were checked
+    # by check_folder (int, a-z0-9_).
+    statement='call api_proc_prepare_api_tables();'
+    if os.path.isdir(os.path.join(path, 'ai')):
+        key=module_store.read_solution_key(path)
+        statement+=f" UPDATE api_solution SET solution_key='{key}' WHERE id={int(solution_id)};"
     line()
     print("| adding the system fields (sys_row_id) ...")
     line()
-    if run_mysql(mysql_config, ['-e', 'call api_proc_prepare_api_tables();'], None, verbose)!=0:
+    if run_mysql(mysql_config, ['-e', statement], None, verbose)!=0:
         raise InstallError("error while adding the system fields (procedure api_proc_prepare_api_tables)")
 
     line()

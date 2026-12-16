@@ -35,7 +35,7 @@ Ein Plugin der neuen Form importiert nichts aus `core/` oder `services/`. Modell
 | `api.log` | Logger mit dem Modulnamen des Plugins (`debug`, `info`, `warning`, `error`, `exception`) |
 | `api.meta` | `table(...)`, `fields(...)`, `all_tables()`, `table_info(...)` |
 | `api.permission` | `is_admin()`, `table_permissions()`, `validate(mode, table)`, ohne `username` für den angemeldeten Benutzer |
-| `api.action` | `call(name, input, required=True)`: andere Plugins aufrufen (siehe [Andere Plugins aufrufen](#andere-plugins-aufrufen)), `call_on_behalf(name, input, user_id)` nur für Administratoren |
+| `api.action` | `call(name, input, required=True)`: andere Plugins aufrufen (siehe [Andere Plugins aufrufen](#andere-plugins-aufrufen)), `call_on_behalf(name, input, user_id)` nur für Administratoren: läuft als `user_id` |
 | `api.process` | `set_status_info(text)`, `cancel()` |
 | `api.file` | `read`, `create`, `update`, `exists` für Dateien in `api_file`, `read_upload` für den Text einer mit `/v1.0/import` hochgeladenen Datei (`params['data']['file_full_name']`, mit `binary=True` die Bytes) |
 | `api.xml` | `read(xml, event, globals=None, aliases=None, callback=None)`: löst für jedes Element ein Event mit seinem Pfad als Publisher aus, siehe [xml-import.md](xml-import.md) |
@@ -62,6 +62,7 @@ Registriert wird ein Plugin über eine Zeile in `api_event_handler`:
 | `type` | `before` oder `after` |
 | `run_async` | `0` synchron im Request, `-1` in einem eigenen Thread |
 | `run_queue` | `-1`: asynchron über die Warteschlange des Timer-Dienstes statt in einem Thread |
+| `run_as_caller` | `-1`: ein asynchroner Lauf einer Aktion meldet sich als ihr Aufrufer an statt als `system` (Rechte des Aufrufers). Fehlt der Aufrufer oder ist er gesperrt, endet der Lauf mit einem Fehler |
 | `is_single_instance` | `-1`: läuft nicht parallel ein zweites Mal |
 | `sorting` | Reihenfolge, wenn mehrere Plugins auf dasselbe Ereignis reagieren |
 | `is_enabled` | `-1` aktiv, `0` aus |
@@ -388,7 +389,8 @@ Die Tabelle `api_schedule` (UI: „Zeitpläne“, nur Administratoren) startet e
 - **Eingabe:** Die Aktion bekommt `input` des Eintrags und zusätzlich `scheduled_for` (Termin als ISO-Text, Ortszeit).
 - **Zeitzone:** `api_setting` `core.scheduler.timezone`, Vorgabe `Europe/Berlin`. `last_run_on` und `next_run_on` stehen in Ortszeit. Ein Termin in der Stunde, die beim Wechsel auf Sommerzeit ausfällt, läuft einmal um 3:00. Beim Wechsel auf Winterzeit läuft ein Termin in der doppelten Stunde nur einmal.
 - **Prüfung beim Speichern** (`api_schedule_validate`): gültiger Ausdruck, registrierte Aktion, `input` als JSON-Objekt, Mindestabstand. Fehler mit `BadRequest`. Ein neuer oder geänderter Ausdruck bekommt `last_run_on` auf den letzten Termin vor jetzt und läuft deshalb nicht sofort. Zeilen, die eine Lösung direkt per SQL anlegt (ohne `last_run_on`), laufen beim nächsten Minuten-Timer.
-- **Benutzer:** Die Aktion läuft als `system`. `owner_id` (beim Anlegen der angemeldete Benutzer) wird bei asynchronen Handlern als Aufrufer gespeichert (`api.action.call_on_behalf`), damit der Besitzer das Ergebnis mit `api_process_get_result` abholen kann.
+- **Benutzer:** Die Aktion läuft als `owner_id` (beim Anlegen der angemeldete Benutzer), mit dessen Rechten (`api.action.call_on_behalf`, seit 16.12.2026). Asynchrone Läufe speichern ihn als Aufrufer, er holt das Ergebnis mit `api_process_get_result` ab. Als `owner_id` läuft auch ein asynchroner Lauf nur, wenn sein Handler `run_as_caller=-1` hat, sonst arbeitet die Warteschlange als `system`. Ist der Besitzer gesperrt, schlägt der Lauf fehl. Einträge ohne `owner_id` (z. B. per SQL aus einer Lösung) laufen wie bisher als `system`.
+- **KI-Agenten:** Für `action=api_ai_agent_execute` gilt ein Mindestabstand von `ai.min_schedule_minutes` (Vorgabe 5), auch wenn `min_interval_minutes` kleiner oder leer ist.
 - **Lange Aktionen** asynchron registrieren (`run_queue=-1`), sonst hält eine Aktion den Minuten-Timer auf.
 
 ## Sprachmodell (`api.ai`)
@@ -409,6 +411,28 @@ result=api.ai.complete(f"Ordne die Buchung ein: {text}", schema=schema)   # Dict
 - **Fehler:** `AiTimeout` (keine Antwort in der Zeit), `AiUnavailable` (Überlastung, Rate-Limit, keine Verbindung: später noch einmal), `AiError` (alles andere, z. B. falscher Schlüssel). `AiTimeout` und `AiUnavailable` sind Unterklassen von `AiError`. Das SDK wiederholt nichts selbst.
 - **Laufzeit und Kosten:** Ein Aufruf kann viele Sekunden dauern und kostet Geld. Aktionen mit `api.ai` asynchron registrieren (`run_queue=-1`), nicht in `before`-Plugins von Tabellen und nicht im Minuten-Timer ohne Zeitplan.
 - **Log:** `api.ai` schreibt nur `stop_reason` und `usage` ins Log, nie Schlüssel, Prompt oder Antwort.
+- **Verlauf eines Agenten:** `api.process.set_transcript(data)` schreibt den ganzen Verlauf eines Laufs nach `api_process_log.ai_transcript` (JSON, `None` leert ihn). Er ist sofort sichtbar und bleibt bei einem Fehler erhalten. `api_process_get_result` liefert ihn als `transcript`.
+
+## KI-Agenten (`api_ai_agent`)
+
+Ein KI-Agent ist ein Datensatz in `api_ai_agent` (UI: „KI-Agenten“, nur Administratoren), kein Plugin-Code. Er hat einen Auftrag in natürlicher Sprache (`prompt`), den das Sprachmodell mit freigegebenen Tools aus `api_mcp_tool` abarbeitet. Spezifikation: [ai-agent.md](ai-agent.md).
+
+| Spalte | Bedeutung |
+|---|---|
+| `name` | eindeutiger Name, nur `a-z`, `0-9`, `_` |
+| `prompt` | der Auftrag (Markdown) |
+| `context` | weitere Kontextdateien mit Präfix `db:` oder `fs:`, eine je Zeile oder als JSON-Liste |
+| `max_steps` | Höchstzahl an Runden mit dem Modell (1 bis 100, Vorgabe 10) |
+| `allow_write` | `-1`: auch die automatischen schreibenden Tools |
+| `is_action` | `0`: nur über einen Zeitplan startbar |
+| `owner_id` | Besitzer, beim Anlegen der angemeldete Benutzer. Ändern darf ihn nur ein Administrator |
+
+- **Starten:** Aktion `api_ai_agent_execute` mit `{"agent": "<name>", "question": "..."}`, über `/v1.0/action`, `api.action.call`, das MCP-Tool `api_ai_agent_execute` oder einen Zeitplan (`api_schedule` mit `input={"agent": "<name>"}`). Starten darf nur der Besitzer oder ein Administrator. Weitere Werte in `input` bekommt das Modell als Daten, nicht als Anweisung.
+- **Im Hintergrund:** Die Aktion läuft über die Warteschlange (`run_queue=-1`) und als Aufrufer (`run_as_caller=-1`), also mit den Rechten des Besitzers. Die Antwort holt man mit `api_process_get_result` ab: `output` mit `answer`, `steps`, `tokens_in`, `tokens_out`, dazu der Verlauf `transcript`.
+- **Tools:** automatisch alle aktiven Tools mit `is_agent_default=-1` (schreibende nur mit `allow_write`), dazu die Tools des Agenten in `api_ai_agent_tool`. Angeboten wird ein Tool nur, wenn seine Aktion einen aktiven Handler hat. Das Plugin prüft jeden Aufruf gegen `input_schema` und ruft die Aktion mit `api.action.call` auf. `BadRequest`, `NotFound` und `NotAllowed` gehen als Fehler ans Modell, jede andere Exception beendet den Lauf.
+- **Kontext (System-Prompt):** `ai.context_file` (Vorgabe `fs:CLAUDE.md`), die `CLAUDE.md` der Lösung des Agenten (`fs:<solution_key>/CLAUDE.md`, wenn es sie gibt) und die Einträge in `context`, als Jinja-Template. Zu `fs:<pfad>` gewinnt eine Datei `ai/<pfad>` in `api_file`.
+- **Grenzen:** `max_steps`, Gesamtlimit `ai.max_run_sec` (Vorgabe 600), Wiederholungen bei Timeout oder Überlastung `ai.max_retries` (Vorgabe 2), Tool-Ergebnisse ab `ai.max_tool_result_bytes` (Vorgabe 20000) gekürzt.
+- **Lösungen** legen Agenten in `install.sql` als Zeilen in `api_ai_agent` an, mit `solution_id` und `owner_id`.
 
 ## Checkliste
 

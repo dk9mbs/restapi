@@ -233,7 +233,7 @@ Ein MCP-Aufruf ist immer ein synchroner HTTP-Request (`mcpservice.py` → `POST 
 1. **Hängende Läufe auf `5`:** Soll der Timer-Dienst beim Start Einträge auf `5` als abgebrochen markieren (`20`, „Timer-Dienst neu gestartet“)? Für Threads gilt dasselbe beim Neustart eines uWSGI-Workers, dort ist der Zeitpunkt schwerer zu erkennen (z. B. über ein Höchstalter für Einträge auf `5`).
 2. **Eine Warteschlange für alles:** Der Timer-Dienst arbeitet Einträge nacheinander ab. Ein langer Agentenlauf hält Importe auf und umgekehrt. Mehrere Worker oder eine Warteschlange je Art?
 3. **Abfrageintervall:** Alle 30 Sekunden. Kürzer (z. B. 5 Sekunden) für schnellere Jobs?
-4. **Lauf als Aufrufer:** Der Timer-Dienst arbeitet als `system`. Soll ein eingestellter Lauf als `user_id` laufen? Das betrifft Rechte in allen Plugins mit Warteschlange (siehe [ai-agent.md](ai-agent.md), offene Frage 4).
+4. ~~**Lauf als Aufrufer**~~ → entschieden am 16.12.2026: nur Handler mit `api_event_handler.run_as_caller=-1` laufen als `user_id`, alle anderen weiter als `system` ([ai-agent.md](ai-agent.md), 4.8.3).
 5. ~~**Erwartete Fehler für den Aufrufer**~~ → entschieden: Spalte `public_error_text` (siehe 7, 11).
 
 ## 11. Entscheidungen

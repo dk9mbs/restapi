@@ -31,6 +31,9 @@ plugins/*
 !plugins/api_data_get.py
 !plugins/api_data_insert.py
 !plugins/api_data_update.py
+!plugins/api_lib_ai_agent.py
+!plugins/api_ai_agent.py
+!plugins/api_ai_agent_validate.py
 3thparty
 wwwroot/*
 !wwwroot/index.htm

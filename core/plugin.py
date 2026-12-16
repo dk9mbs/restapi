@@ -48,6 +48,29 @@ def call_plugin(fn, context, plugin_context, params):
     api=Plugin.create_api(context, proxy, plugin_context, fn.__module__)
     return fn(proxy, plugin_context, params, api)
 
+#
+# Context of the user with this id, for runs as the caller (docs/ai-agent.md, 4.8.3).
+# A missing or disabled user raises RestApiNotAllowed: there is no fallback to system.
+#
+def login_user(user_id):
+    credentials=AppInfo.user_credentials_by_id(user_id)
+    session_id=None
+    if credentials!=None:
+        session_id=AppInfo.login(credentials['username'], credentials['password'])
+    if session_id==None:
+        raise RestApiNotAllowed(f"user {user_id} not found or disabled")
+    return AppInfo.create_context(session_id)
+
+#
+# Ends a context of login_user: commit (or rollback) and log off
+#
+def logoff_user(context, rollback=False):
+    if rollback:
+        context.close(rollback=True)
+    else:
+        AppInfo.save_context(context, True)
+    AppInfo.logoff(context)
+
 class SyncWrapper(object):
     def __init__(self,fn, context, plugin_context, params, config):
         super().__init__()
@@ -100,9 +123,24 @@ class AsyncWrapper(threading.Thread):
         self._plugin_context=plugin_context
         self._params=params
         self._config=config
+        # caller of the run, read here in the thread of the caller
+        self._caller_user_id=ProcessTools._caller_user_id(context, plugin_context)
         credentials=AppInfo.system_credentials()
         session_id=AppInfo.login(credentials['username'],credentials['password'])
         self._context=AppInfo.create_context(session_id)
+
+    #
+    # run_as_caller=-1 at the handler: the plugin runs as the caller of the action
+    # (api_process_log.user_id) instead of system (docs/ai-agent.md, 4.8.3).
+    # Without a caller or with a disabled caller the run fails.
+    #
+    def _run_as_caller(self):
+        return self._plugin_context.get('run_as_caller', 0)==-1 and self._plugin_context['trigger']=="execute"
+
+    def _caller_context(self):
+        if self._caller_user_id==None:
+            raise RestApiNotAllowed("run_as_caller: the run has no caller")
+        return login_user(self._caller_user_id)
 
     def run(self):
         status_id=10
@@ -110,7 +148,16 @@ class AsyncWrapper(threading.Thread):
 
         try:
             try:
-                call_plugin(self._fn, self._context, self._plugin_context, self._params)
+                if not self._run_as_caller():
+                    call_plugin(self._fn, self._context, self._plugin_context, self._params)
+                else:
+                    caller_context=self._caller_context()
+                    try:
+                        call_plugin(self._fn, caller_context, self._plugin_context, self._params)
+                    except Exception:
+                        logoff_user(caller_context, rollback=True)
+                        raise
+                    logoff_user(caller_context)
             except Exception as err:
                 logger.exception(f"Exception: {err}")
                 self._plugin_context['response']['error_text']=str(err)
@@ -186,8 +233,26 @@ class Plugin:
     # async runs instead of the user of the context, e.g. owner_id of a
     # schedule (docs/core-ai-preparation.md, 5).
     #
+    # If caller_user_id is another user than the one of the context, the action runs
+    # in a context of this user, with its rights (docs/ai-agent.md, 4.8.3). Writes of
+    # that context are committed when the action ends, rolled back on an exception.
+    #
     @staticmethod
     def execute_action(context, action, input, caller_user_id=None):
+        if caller_user_id!=None and str(caller_user_id)!=str(context.get_user_id()):
+            caller_context=login_user(caller_user_id)
+            try:
+                output=Plugin._execute_action(caller_context, action, input, caller_user_id)
+            except Exception:
+                logoff_user(caller_context, rollback=True)
+                raise
+            logoff_user(caller_context)
+            return output
+
+        return Plugin._execute_action(context, action, input, caller_user_id)
+
+    @staticmethod
+    def _execute_action(context, action, input, caller_user_id=None):
         handler=Plugin(context, action, "execute", caller_user_id=caller_user_id)
         if not handler.has_plugins():
             raise ActionNotRegistered(action)
@@ -219,7 +284,8 @@ class Plugin:
             sql=f"""
             select p.plugin_module_name,p.type,
                 p.run_async,p.id,p.run_async,p.config,
-                null AS process_id, p.run_queue, p.inline_code,p.is_single_instance
+                null AS process_id, p.run_queue, p.inline_code,p.is_single_instance,
+                p.run_as_caller, null AS log_user_id
                 from api_event_handler p
                 WHERE
                 p.publisher=%s AND p.event=%s AND p.is_enabled=-1
@@ -231,7 +297,8 @@ class Plugin:
             sql=f"""
             select p.plugin_module_name,p.type,
                 p.run_async,p.id,p.run_async,p.config,
-                l.id AS process_id, 0 AS run_queue, p.inline_code,p.is_single_instance
+                l.id AS process_id, 0 AS run_queue, p.inline_code,p.is_single_instance,
+                p.run_as_caller, l.user_id AS log_user_id
                 from api_event_handler p
                 INNER JOIN api_process_log l ON p.id=l.event_handler_id
                 WHERE
@@ -284,6 +351,10 @@ class Plugin:
                                 inline_code=p['inline_code'],is_single_instance=p['is_single_instance'])
                 if self._caller_user_id!=None:
                     plugin_context['caller_user_id']=self._caller_user_id
+                # a queued run (timer service): the caller stored with the entry
+                if p['log_user_id']!=None:
+                    plugin_context['caller_user_id']=p['log_user_id']
+                plugin_context['run_as_caller']=p['run_as_caller']
 
                 mod=importlib.import_module(p['plugin_module_name'])
                 config=Config(mod)

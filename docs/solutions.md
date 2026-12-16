@@ -108,6 +108,7 @@ Die Feldzeile `sys_row_id` in `api_table_field` legt erst `tools/metadata.py` an
 
 - **Inhalt:** Kontext für KI-Agenten der Lösung, z. B. `CLAUDE.md` mit Räumen, Sensortypen und Schwellenwerten. Nur `.md` und `.txt`, knapp halten: Der Kontext geht bei jedem Aufruf des Modells mit.
 - **Verweis:** Plugins lesen die Dateien mit `api.ai.context("fs:<solution_key>/CLAUDE.md")`. Der Kontext des Core steht unter `fs:CLAUDE.md`.
+- **KI-Agenten der Lösung** (`api_ai_agent` mit `solution_id`) bekommen `fs:<solution_key>/CLAUDE.md` automatisch in den System-Prompt. Dafür speichert `solution.py` den `solution_key` beim Import in `api_solution.solution_key`, nur wenn es einen Ordner `ai/` gibt.
 - **Ohne Neustart wirksam:** Kontextdateien werden bei jedem Aufruf gelesen.
 - **Anweisungen, keine Daten:** Kontextdateien gehören in den System-Prompt. Daten aus Eingaben, Geräten oder Datensätzen gehören nicht hinein.
 

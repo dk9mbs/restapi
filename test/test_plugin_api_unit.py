@@ -84,6 +84,7 @@ EXPECTED_API={
     'process': {
         'cancel': '()',
         'set_status_info': '(text)',
+        'set_transcript': '(data)',
     },
     'request': {
         'files': "(name='file')",
@@ -443,6 +444,11 @@ class TestPluginApiUnit(unittest.TestCase):
         with mock.patch.object(plugin_api, 'ProcessTools') as tools:
             self.api.process.set_status_info("50%")
             tools.set_process_status_info.assert_called_with(self.context, self.plugin_context, "50%")
+
+    def test_process_set_transcript(self):
+        with mock.patch.object(plugin_api, 'ProcessTools') as tools:
+            self.api.process.set_transcript({"rounds": []})
+            tools.set_process_transcript.assert_called_with(self.context, self.plugin_context, {"rounds": []})
 
     def test_process_cancel(self):
         self.api.process.cancel()

@@ -158,10 +158,11 @@ class _Action:
             raise
 
     #
-    # Like call, but async runs store user_id as their caller (api_process_log.user_id),
-    # so this user can read the result with api_process_get_result. Does not change the
-    # rights the action runs with. Only for administrators (e.g. system in the timer
-    # service, api_scheduler with owner_id of a schedule), otherwise NotAllowed.
+    # Like call, but the action runs as the user user_id, with its rights, and async
+    # runs store user_id as their caller (api_process_log.user_id), so this user can
+    # read the result with api_process_get_result (docs/ai-agent.md, 4.8.3). A missing
+    # or disabled user raises NotAllowed. Only for administrators (e.g. system in the
+    # timer service, api_scheduler with owner_id of a schedule), otherwise NotAllowed.
     #
     def call_on_behalf(self, name, input, user_id, required=True):
         if not Permission().is_admin(self._context, self._context.get_username()):
@@ -184,6 +185,14 @@ class _Process:
 
     def cancel(self):
         self._plugin_context['cancel']=True
+
+    #
+    # Transcript of an agent run (api_process_log.ai_transcript, docs/ai-agent.md, 4.10):
+    # replaces the whole transcript (dict or list as JSON, None clears it). Written at
+    # once with an own connection, kept when the run fails.
+    #
+    def set_transcript(self, data):
+        ProcessTools.set_process_transcript(self._context, self._plugin_context, data)
 
 
 class _File:

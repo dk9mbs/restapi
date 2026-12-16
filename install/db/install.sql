@@ -1269,6 +1269,46 @@ ALTER TABLE api_mcp_tool ADD COLUMN IF NOT EXISTS output_schema text NULL COMMEN
 ALTER TABLE api_mcp_tool ADD COLUMN IF NOT EXISTS is_agent_default smallint NOT NULL DEFAULT '0' COMMENT '-1: für Agenten automatisch laden 0: nur über api_ai_agent_tool' AFTER is_read_only;
 /* End MCP Server */
 
+/* AI agents (docs/ai-agent.md, 4.8) */
+-- async runs (thread or queue) log in as the caller of the action instead of system (4.8.3)
+ALTER TABLE api_event_handler ADD COLUMN IF NOT EXISTS run_as_caller smallint NOT NULL DEFAULT '0' COMMENT '-1: async runs log in as the caller (api_process_log.user_id) instead of system' AFTER run_queue;
+-- short name from solution.json, set by tools/solution.py, folder ai/<solution_key>/ (4.5.2)
+ALTER TABLE api_solution ADD COLUMN IF NOT EXISTS solution_key varchar(50) NULL COMMENT 'short name from solution.json, folder ai/<solution_key>/';
+
+CREATE TABLE IF NOT EXISTS api_ai_agent(
+    id int NOT NULL AUTO_INCREMENT,
+    name varchar(100) NOT NULL COMMENT 'unique name, input agent of api_ai_agent_execute',
+    description varchar(1000) NULL COMMENT 'what the agent is for',
+    prompt text NOT NULL COMMENT 'the task in natural language',
+    context text NULL COMMENT 'further context files with prefix db: or fs:, one per line or a json list',
+    max_steps int NOT NULL DEFAULT '10' COMMENT 'most rounds with the model',
+    allow_write smallint NOT NULL DEFAULT '0' COMMENT '-1: also the automatic write tools (is_agent_default)',
+    is_action smallint NOT NULL DEFAULT '-1' COMMENT '-1: can be started with the action api_ai_agent_execute',
+    owner_id int NULL COMMENT 'the agent runs with the rights of this user',
+    is_enabled smallint NOT NULL DEFAULT '-1',
+    solution_id int NOT NULL DEFAULT '1',
+    PRIMARY KEY(id),
+    UNIQUE KEY(name),
+    FOREIGN KEY(owner_id) REFERENCES api_user(id),
+    FOREIGN KEY(solution_id) REFERENCES api_solution(id)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8;
+ALTER TABLE api_ai_agent AUTO_INCREMENT=900000000;
+
+-- additional tools of an agent, independent of allow_write (4.3)
+CREATE TABLE IF NOT EXISTS api_ai_agent_tool(
+    id int NOT NULL AUTO_INCREMENT,
+    agent_id int NOT NULL,
+    tool_id int NOT NULL,
+    solution_id int NOT NULL DEFAULT '1',
+    PRIMARY KEY(id),
+    UNIQUE KEY(agent_id, tool_id),
+    FOREIGN KEY(agent_id) REFERENCES api_ai_agent(id) ON DELETE CASCADE,
+    FOREIGN KEY(tool_id) REFERENCES api_mcp_tool(id) ON DELETE CASCADE,
+    FOREIGN KEY(solution_id) REFERENCES api_solution(id)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8;
+ALTER TABLE api_ai_agent_tool AUTO_INCREMENT=900000000;
+/* End AI agents */
+
 /* Module store (docs/module-store.md) */
 CREATE TABLE IF NOT EXISTS api_solution_store_status (
     id varchar(20) NOT NULL,

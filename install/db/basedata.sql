@@ -460,6 +460,7 @@ call api_proc_create_table_field_instance(25,200, 'name','Name','string',1,'{"di
 call api_proc_create_table_field_instance(25,300, 'installed_commit','Installierter Commit','string',1,'{"disabled": true}', @out_value);
 call api_proc_create_table_field_instance(25,400, 'installed_on','Installiert am','datetime',9,'{"disabled": true}', @out_value);
 call api_proc_create_table_field_instance(25,500, 'installed_from','Installiert aus','string',1,'{"disabled": true}', @out_value);
+call api_proc_create_table_field_instance(25,600, 'solution_key','Kurzname (ai/)','string',1,'{"disabled": true}', @out_value);
 
 /* api_solution_store_status */
 call api_proc_create_table_field_instance(57,100, 'id','ID','string',1,'{"disabled": false}', @out_value);
@@ -589,6 +590,70 @@ INSERT INTO api_event_handler(plugin_module_name,publisher,event,type,solution_i
 INSERT INTO api_event_handler(plugin_module_name,publisher,event,type,run_async,is_single_instance,solution_id)
     SELECT 'api_scheduler','$timer_every_minute','execute','after',0,-1,1 FROM DUAL
     WHERE NOT EXISTS (SELECT 1 FROM api_event_handler WHERE publisher='$timer_every_minute' AND event='execute' AND plugin_module_name='api_scheduler');
+
+-- ------------------------------------------------------------------ AI agents (docs/ai-agent.md, 4.8 and 4.9.0)
+-- write access for administrators only (no group permissions)
+INSERT IGNORE INTO api_table(id,name,alias,table_name,id_field_name,id_field_type,desc_field_name,enable_audit_log)
+    VALUES (61,'KI-Agenten','api_ai_agent','api_ai_agent','id','int','name',-1);
+UPDATE api_table SET description='KI-Agenten: Auftrag in natürlicher Sprache, den das Sprachmodell mit freigegebenen Tools (api_mcp_tool) abarbeitet. Start über die Aktion api_ai_agent_execute oder einen Zeitplan'
+    WHERE id=61 AND (description IS NULL OR description='');
+INSERT IGNORE INTO api_table(id,name,alias,table_name,id_field_name,id_field_type,desc_field_name,enable_audit_log)
+    VALUES (62,'KI-Agenten Tools','api_ai_agent_tool','api_ai_agent_tool','id','int','id',-1);
+UPDATE api_table SET description='Zusätzliche Tools eines KI-Agenten (neben den automatischen Tools mit is_agent_default)'
+    WHERE id=62 AND (description IS NULL OR description='');
+
+call api_proc_create_table_field_instance(61,100, 'id','ID','int',14,'{"disabled": true}', @out_value);
+call api_proc_create_table_field_instance(61,200, 'name','Name','string',1,'{"disabled": false}', @out_value);
+call api_proc_create_table_field_instance(61,300, 'description','Beschreibung','multiline',18,'{"disabled": false}', @out_value);
+call api_proc_create_table_field_instance(61,400, 'prompt','Auftrag','string',101,'{"disabled": false, "mode":"ace/mode/markdown"}', @out_value);
+call api_proc_create_table_field_instance(61,500, 'context','Kontextdateien (db:/fs:, je Zeile)','multiline',18,'{"disabled": false}', @out_value);
+call api_proc_create_table_field_instance(61,600, 'max_steps','Höchstzahl Runden','int',14,'{"disabled": false, "default": 10}', @out_value);
+call api_proc_create_table_field_instance(61,700, 'allow_write','Automatische Schreibtools','int',19,'{"disabled": false, "default": 0}', @out_value);
+call api_proc_create_table_field_instance(61,800, 'is_action','Als Aktion aufrufbar','int',19,'{"disabled": false, "default": -1}', @out_value);
+call api_proc_create_table_field_instance(61,900, 'owner_id','Besitzer','int',2,'{"disabled": true}', @out_value);
+UPDATE api_table_field SET referenced_table_name='api_user', referenced_table_id=2, referenced_field_name='id', is_lookup=-1 WHERE id=@out_value;
+call api_proc_create_table_field_instance(61,1000, 'is_enabled','Aktiv','int',19,'{"disabled": false, "default": -1}', @out_value);
+call api_proc_create_table_field_instance(61,1100, 'solution_id','Lösung','int',2,'{"disabled": false}', @out_value);
+UPDATE api_table_field SET referenced_table_name='api_solution', referenced_table_id=25, referenced_field_name='id', is_lookup=-1 WHERE id=@out_value;
+
+call api_proc_create_table_field_instance(62,100, 'id','ID','int',14,'{"disabled": true}', @out_value);
+call api_proc_create_table_field_instance(62,200, 'agent_id','Agent','int',2,'{"disabled": false}', @out_value);
+UPDATE api_table_field SET referenced_table_name='api_ai_agent', referenced_table_id=61, referenced_field_name='id', is_lookup=-1 WHERE id=@out_value;
+call api_proc_create_table_field_instance(62,300, 'tool_id','Tool','int',2,'{"disabled": false}', @out_value);
+UPDATE api_table_field SET referenced_table_name='api_mcp_tool', referenced_table_id=55, referenced_field_name='id', is_lookup=-1 WHERE id=@out_value;
+call api_proc_create_table_field_instance(62,400, 'solution_id','Lösung','int',2,'{"disabled": false}', @out_value);
+UPDATE api_table_field SET referenced_table_name='api_solution', referenced_table_id=25, referenced_field_name='id', is_lookup=-1 WHERE id=@out_value;
+
+-- settings of the agents: only if missing, existing values stay
+INSERT IGNORE INTO api_setting(setting,value,description,solution_id)
+    VALUES ('ai.context_file','fs:CLAUDE.md','Kontextdatei für alle KI-Agenten (db: oder fs:), leer = keine',1);
+INSERT IGNORE INTO api_setting(setting,value,description,solution_id)
+    VALUES ('ai.max_run_sec','600','Gesamtlimit eines KI-Agenten-Laufs in Sekunden',1);
+INSERT IGNORE INTO api_setting(setting,value,description,solution_id)
+    VALUES ('ai.max_retries','2','Wiederholungen eines Modellaufrufs bei Timeout oder Überlastung (KI-Agenten)',1);
+INSERT IGNORE INTO api_setting(setting,value,description,solution_id)
+    VALUES ('ai.max_tool_result_bytes','20000','Größte Länge eines Tool-Ergebnisses für das Modell, Rest wird gekürzt',1);
+INSERT IGNORE INTO api_setting(setting,value,description,solution_id)
+    VALUES ('ai.min_schedule_minutes','5','Mindestabstand eines Zeitplans für KI-Agenten in Minuten',1);
+
+-- api_event_handler has no unique key: insert only once
+INSERT INTO api_event_handler(plugin_module_name,publisher,event,type,run_async,run_queue,run_as_caller,solution_id)
+    SELECT 'api_ai_agent','api_ai_agent_execute','execute','before',-1,-1,-1,1 FROM DUAL
+    WHERE NOT EXISTS (SELECT 1 FROM api_event_handler WHERE publisher='api_ai_agent_execute' AND event='execute' AND plugin_module_name='api_ai_agent');
+INSERT INTO api_event_handler(plugin_module_name,publisher,event,type,solution_id)
+    SELECT 'api_ai_agent_validate','api_ai_agent','insert','before',1 FROM DUAL
+    WHERE NOT EXISTS (SELECT 1 FROM api_event_handler WHERE publisher='api_ai_agent' AND event='insert' AND plugin_module_name='api_ai_agent_validate');
+INSERT INTO api_event_handler(plugin_module_name,publisher,event,type,solution_id)
+    SELECT 'api_ai_agent_validate','api_ai_agent','update','before',1 FROM DUAL
+    WHERE NOT EXISTS (SELECT 1 FROM api_event_handler WHERE publisher='api_ai_agent' AND event='update' AND plugin_module_name='api_ai_agent_validate');
+
+-- agents as MCP tool: starts a run, the result comes with api_process_get_result
+INSERT IGNORE INTO api_mcp_tool(name,description,action,input_schema,is_read_only,is_agent_default,solution_id)
+    VALUES ('api_ai_agent_execute',
+    'Startet einen KI-Agenten der restapi im Hintergrund. agent: Name aus api_ai_agent, question: optionale Frage oder Zusatzauftrag. Liefert die process_id, die Antwort steht danach in output.answer.',
+    'api_ai_agent_execute',
+    '{"type":"object","properties":{"agent":{"type":"string","description":"Name des Agenten (api_ai_agent.name)"},"question":{"type":"string","description":"Frage oder Zusatzauftrag an den Agenten"}},"required":["agent"]}',
+    0,0,1);
 
 -- Stand der Module über den MCP-Server lesbar (nur lesen)
 INSERT IGNORE INTO api_group_permission (group_id,table_id,mode_read) VALUES (101,25,-1);
@@ -796,6 +861,7 @@ call api_proc_create_table_field_instance(9,700, 'solution_id','Lösung','int',2
 UPDATE api_table_field SET referenced_table_name='api_solution', referenced_table_id=25, referenced_field_name='id', is_lookup=-1 WHERE id=@out_value;
 call api_proc_create_table_field_instance(9,800, 'run_async','Asynchron','int',19,'{"disabled": false}', @out_value);
 call api_proc_create_table_field_instance(9,900, 'run_queue','Queue','int',19,'{"disabled": false}', @out_value);
+call api_proc_create_table_field_instance(9,950, 'run_as_caller','Als Aufrufer ausführen','int',19,'{"disabled": false}', @out_value);
 
 call api_proc_create_table_field_instance(9,910, 'status_id','Single Instanz Status','string',2,'{"disabled": false}', @out_value);
 call api_proc_create_table_field_instance(9,920, 'is_single_instance','Single Instanz','int',19,'{"disabled": false}', @out_value);
@@ -1149,6 +1215,8 @@ INSERT IGNORE INTO api_ui_app_nav_item(id, app_id,name,url,type_id,solution_id) 
 INSERT IGNORE INTO api_ui_app_nav_item(id, app_id,name,url,type_id,solution_id) VALUES (1600,1,'MQTT Message Bus','/ui/v1.0/data/view/api_mqtt_message_bus/default',1,1);
 INSERT IGNORE INTO api_ui_app_nav_item(id, app_id,name,url,type_id,solution_id) VALUES (1610,1,'MQTT Broker','/ui/v1.0/data/view/api_mqtt_broker/default',1,1);
 INSERT IGNORE INTO api_ui_app_nav_item(id, app_id,name,url,type_id,solution_id) VALUES (1620,1,'Zeitpläne','/ui/v1.0/data/view/api_schedule/default',1,1);
+INSERT IGNORE INTO api_ui_app_nav_item(id, app_id,name,url,type_id,solution_id) VALUES (1630,1,'KI-Agenten','/ui/v1.0/data/view/api_ai_agent/default',1,1);
+INSERT IGNORE INTO api_ui_app_nav_item(id, app_id,name,url,type_id,solution_id) VALUES (1640,1,'KI-Agenten Tools','/ui/v1.0/data/view/api_ai_agent_tool/default',1,1);
 INSERT IGNORE INTO api_ui_app_nav_item(id, app_id,name,url,type_id,solution_id) VALUES (1700,1,'Datensatzverbindungen','/ui/v1.0/data/view/api_record_reference/default',1,1);
 INSERT IGNORE INTO api_ui_app_nav_item(id, app_id,name,url,type_id,solution_id) VALUES (1800,1,'Währungen','/ui/v1.0/data/view/api_currency/default',1,1);
 
@@ -1903,6 +1971,25 @@ INSERT IGNORE INTO api_table_view (id,type_id,name,table_id,id_field_name,soluti
     </orderby>
 </restapi>',
 '{"id": {},"name": {},"cron": {},"action": {},"last_run_on": {},"next_run_on": {},"is_enabled": {}}');
+
+INSERT IGNORE INTO api_table_view (id,type_id,name,table_id,id_field_name,solution_id,fetch_xml, columns) VALUES (
+126,'LISTVIEW','default',61,'id',1,'<restapi type="select">
+    <table name="api_ai_agent" alias="a"/>
+    <orderby>
+        <field name="name" alias="a" sort="ASC"/>
+    </orderby>
+</restapi>',
+'{"id": {},"name": {},"description": {},"max_steps": {},"allow_write": {},"owner_id": {},"is_enabled": {}}');
+
+INSERT IGNORE INTO api_table_view (id,type_id,name,table_id,id_field_name,solution_id,fetch_xml, columns) VALUES (
+127,'LISTVIEW','default',62,'id',1,'<restapi type="select">
+    <table name="api_ai_agent_tool" alias="t"/>
+    <orderby>
+        <field name="agent_id" alias="t" sort="ASC"/>
+        <field name="tool_id" alias="t" sort="ASC"/>
+    </orderby>
+</restapi>',
+'{"id": {},"agent_id": {},"tool_id": {}}');
 
 
 /* out_data_formatter */

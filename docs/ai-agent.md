@@ -1,10 +1,10 @@
 # Spezifikation: KI in der restapi
 
-Stand: 16.12.2026 · Status: **Spezifikation in Arbeit**, Grundsatzentscheidungen getroffen (siehe 7), einige Vorschläge noch zu bestätigen · Repository: restapi (Core)
+Stand: 16.12.2026 · Status: **erste Stufe der Agenten umgesetzt** (16.12.2026, siehe 9), alle Fragen in 7 entschieden; Ausbau (4.9.1 bis 4.9.4, Tabellen und MQTT als Auslöser, Baustein 3) offen · Repository: restapi (Core)
 
-**Im Core umgesetzt** (14.12.2026, [core-ai-preparation.md](core-ai-preparation.md)): die Fassade `api.ai` (3), Kontextdateien aus `api_file` und `ai/` mit dem Ordner `ai/` der Lösungen (4.5.1, 4.5.2) und der Zeitplan `api_schedule` (4.8.4). Am 16.12.2026 dazu das Protokoll eines Laufs im Core (4.10): Spalte `api_process_log.ai_transcript`, `ProcessTools.set_process_transcript` und das Feld `transcript` in `api_process_get_result`. Die Agenten selbst (`api_ai_agent`) sind weiter offen.
+**Im Core umgesetzt** (14.12.2026, [core-ai-preparation.md](core-ai-preparation.md)): die Fassade `api.ai` (3), Kontextdateien aus `api_file` und `ai/` mit dem Ordner `ai/` der Lösungen (4.5.1, 4.5.2) und der Zeitplan `api_schedule` (4.8.4). Am 16.12.2026 dazu das Protokoll eines Laufs im Core (4.10): Spalte `api_process_log.ai_transcript`, `ProcessTools.set_process_transcript` und das Feld `transcript` in `api_process_get_result`. Am 16.12.2026 die erste Stufe der Agenten (4.8, 4.9.0): Tabellen `api_ai_agent` und `api_ai_agent_tool`, Aktion `api_ai_agent_execute`, `run_as_caller` und Lauf als Besitzer (siehe 9).
 
-Dieses Dokument beschreibt, wie die KI Teil der restapi wird, statt nur von außen über MCP zu lesen. Schwerpunkt sind die Agenten zur Laufzeit (Baustein 2). Die Entscheidungen vom 15.12.2026 stehen in Abschnitt 7 und sind im Text eingearbeitet. Ein Umsetzungsauftrag wird es, sobald die offenen Punkte in 7 bestätigt sind.
+Dieses Dokument beschreibt, wie die KI Teil der restapi wird, statt nur von außen über MCP zu lesen. Schwerpunkt sind die Agenten zur Laufzeit (Baustein 2). Die Entscheidungen stehen in Abschnitt 7 und sind im Text eingearbeitet. Was umgesetzt ist und wo es vom Text abweicht, steht in Abschnitt 9.
 
 ## 1. Problem
 
@@ -47,7 +47,7 @@ Ein Plugin wie `api_exec_inline_code`, aber statt Python steht in `inline_code` 
 
 ### 4.1 Registrierung
 
-> Variante über `api_event_handler`. Vorschlag zu Frage 11 (siehe 7): Diese Variante entfällt, Agenten stehen nur in der Tabelle `api_ai_agent` (4.8). 4.1 und 4.2 bleiben bis zur Entscheidung zum Vergleich stehen.
+> **Entfällt** (Entscheidung zu Frage 11, 16.12.2026): Agenten stehen nur in der Tabelle `api_ai_agent` (4.8). 4.1 und 4.2 bleiben als Hintergrund der Überlegungen stehen.
 
 Eintrag in `api_event_handler`, z. B.:
 
@@ -227,7 +227,7 @@ Regeln:
 | Ebene | Quelle | Beispiel |
 |---|---|---|
 | Global | `api_setting` `ai.context_file`, z. B. `fs:CLAUDE.md` | Regeln für alle Agents: Sprache, keine Vermutungen, Umgang mit Rechten |
-| Lösung | automatisch `fs:<solution_key>/CLAUDE.md` der Lösung des Agenten, falls vorhanden (Vorschlag, siehe 7, Frage 8) | Räume, Sensortypen, Schwellenwerte von IoTSensorNet |
+| Lösung | automatisch `fs:<solution_key>/CLAUDE.md` der Lösung des Agenten, falls vorhanden (Entscheidung zu Frage 8) | Räume, Sensortypen, Schwellenwerte von IoTSensorNet |
 | Thema | ausdrücklich am Agenten (`context`) | `fs:iotsensornet/sensoren.md`, `db:ai/haus.md` |
 | Auftrag | `inline_code` + Daten aus `params` | der konkrete Lauf |
 
@@ -245,7 +245,7 @@ Vorgabe (04.12.2026): Eine Kontextdatei kann aus `api_file` oder aus dem Dateisy
 - **Nur Textdateien:** `.md` und `.txt`, mit Größenlimit je Datei (z. B. `api_setting` `ai.context_max_bytes`).
 - **Ohne Neustart wirksam:** Kontextdateien werden bei jedem Lauf gelesen. Anders als Plugin-Code braucht eine Änderung keinen `./services.sh restart`.
 - **Lesen über die Fassade:** Der Zugriff auf das Dateisystem gehört nicht ins Plugin, sondern in einen Bereich der Fassade, z. B. `api.ai.context(path)`. Dort liegen Präfix-Auswertung und Pfadprüfung an einer Stelle.
-- **`api_file` ersetzt das Dateisystem** (Entscheidung zu Frage 7): Gibt es zu `fs:<pfad>` eine gleichnamige Datei in `api_file`, wird diese gelesen. So passt eine Instanz den Kontext einer Lösung an, ohne Git zu ändern. Vorschlag für den Pfad in `api_file`: `ai/<pfad>`, z. B. `ai/iotsensornet/CLAUDE.md` für `fs:iotsensornet/CLAUDE.md`. Gelesen wird mit den Rechten des Laufs. `api.ai.context` muss dafür erweitert werden.
+- **`api_file` ersetzt das Dateisystem** (Entscheidung zu Frage 7): Gibt es zu `fs:<pfad>` eine gleichnamige Datei in `api_file`, wird diese gelesen. So passt eine Instanz den Kontext einer Lösung an, ohne Git zu ändern. Pfad in `api_file`: `ai/<pfad>`, z. B. `ai/iotsensornet/CLAUDE.md` für `fs:iotsensornet/CLAUDE.md` (Entscheidung zu Frage 7, 16.12.2026). Gelesen wird mit den Rechten des Laufs. Umgesetzt im Agenten (`api_lib_ai_agent.read_context`), nicht in `api.ai.context`: `fs:` liest dort weiter genau die Datei unter `ai/`.
 
 ```python
 def _build_system(api, cfg):
@@ -331,7 +331,7 @@ Vorgabe (04.12.2026): Lösungen können Kontext mitliefern.
 | `name` | eindeutiger Name, z. B. `sensor_watchdog` |
 | `description` | wofür der Agent da ist |
 | `prompt` | der Auftrag (statt `inline_code`, siehe 4.2), Feld vom Typ `multiline` mit Markdown-Editor |
-| `context` | weitere Kontextdateien mit Präfix (`fs:iotsensornet/sensoren.md`, `db:ai/haus.md`), eine je Zeile oder JSON-Liste. Core-Kontext und `CLAUDE.md` der eigenen Lösung kommen automatisch dazu (Vorschlag, Frage 8) |
+| `context` | weitere Kontextdateien mit Präfix (`fs:iotsensornet/sensoren.md`, `db:ai/haus.md`), eine je Zeile oder JSON-Liste. Core-Kontext und `CLAUDE.md` der eigenen Lösung kommen automatisch dazu (Frage 8) |
 | `max_steps` | Höchstzahl an Runden |
 | `allow_write` | an: der Agent bekommt auch die automatischen schreibenden Tools (`is_agent_default=-1`, `is_read_only=0`), siehe 4.3 |
 | `is_action` | Agent ist als Aktion aufrufbar (siehe 4.8.2) |
@@ -354,18 +354,19 @@ Die Zeilen in `api_event_handler` legt der Core einmal fest an (in `install/db/`
 **Tabellenänderungen und MQTT** brauchen einen `publisher` je Tabelle bzw. Topic. Zwei Möglichkeiten:
 
 - **Gespiegelte Zeilen:** Ein `after`-Plugin auf `api_ai_agent` (`insert`/`update`/`delete`) legt passende Zeilen in `api_event_handler` an, mit `run_as_system`. Es schreibt dabei nur fest vorgegebene Werte: `plugin_module_name=api_ai_agent`, `inline_code` leer, `config={"agent_id": <id>}`, `publisher` nur aus einer Positivliste (Tabellen, die der Besitzer lesen darf). Der Benutzer bestimmt also nur, *wann* der Agent läuft, nie *welcher Code*.
-- **Erst später:** Bausteine starten mit Zeitplan und Aktion. Tabellen und MQTT kommen dazu, wenn es einen Fall gibt.
+- **Erst später** (Entscheidung zu Frage 12, 16.12.2026): Die erste Stufe startet Agenten nur über Zeitplan und Aktion. Tabellen und MQTT kommen dazu, wenn es einen Fall gibt, dann über gespiegelte Zeilen mit Positivliste bzw. Mindestabstand.
 
 #### 4.8.3 Rechte
 
 - **Der Agent läuft als `owner_id`**, nicht als `system` (Entscheidung zu Frage 4). Sonst könnte ein Benutzer über einen Agenten Daten lesen und schreiben, die er selbst nicht darf.
   - **Anmeldung wie bei `system`:** Dienste melden `system` mit `AppInfo.system_credentials()`, `AppInfo.login()` und `AppInfo.create_context()` an und am Ende mit `AppInfo.logoff()` ab. Für einen beliebigen Benutzer gibt es das schon: Der Msg-Dienst meldet `run_as_user_id` eines MQTT-Brokers mit `AppInfo.user_credentials_by_id()` an. Ein Lauf als `owner_id` nutzt denselben Weg.
-  - **Zeitplan:** `api_scheduler` meldet je fälligem Eintrag `owner_id` an, startet die Aktion in diesem Context und meldet ihn wieder ab (heute: Context von `system`, `owner_id` nur als Aufrufer).
-  - **Asynchrone Läufe:** Warteschlange (`TaskQueueWorker`) und `AsyncWrapper` melden heute immer `system` an. Der Aufrufer steht schon in `api_process_log.user_id`. Vorschlag: neue Spalte `api_event_handler.run_as_caller` (Vorgabe `0`). Ist sie `-1`, meldet der Worker `user_id` des Laufs an statt `system`. Nur der Handler des Agenten setzt sie, bestehende asynchrone Plugins laufen unverändert als `system`.
+  - **Zeitplan:** `api_scheduler` startet die Aktion als `owner_id` (umgesetzt 16.12.2026): `api.action.call_on_behalf` bzw. `Plugin.execute_action(..., caller_user_id)` meldet den Benutzer an, führt die Aktion in seinem Context aus, committet und meldet ihn wieder ab (bei einer Exception Rollback). Einträge ohne `owner_id` laufen wie bisher als `system`.
+  - **Asynchrone Läufe:** Warteschlange (`TaskQueueWorker`) und `AsyncWrapper` melden heute immer `system` an. Der Aufrufer steht schon in `api_process_log.user_id`. Neue Spalte `api_event_handler.run_as_caller` (Vorgabe `0`, Entscheidung zu Frage 4, umgesetzt 16.12.2026). Ist sie `-1`, meldet `AsyncWrapper` den Aufrufer des Laufs an statt `system` (Thread: Aufrufer beim Start, Warteschlange: `api_process_log.user_id`). Nur der Handler des Agenten setzt sie, bestehende asynchrone Plugins laufen unverändert als `system`.
   - **Besitzer gesperrt oder gelöscht:** Der Lauf endet mit einem Fehler (`status_id=20`), er fällt nicht auf `system` zurück.
 - **Zur Laufzeit prüfen:** Die Tools werden bei jedem Lauf neu bestimmt (4.3). Ein inzwischen ausgeschaltetes Tool oder eines ohne aktiven Handler wird nicht angeboten. Ein gelöschtes Tool verschwindet über den Fremdschlüssel aus `api_ai_agent_tool`.
 - **Tool-Aktion darf asynchron sein** (Entscheidung zu Frage 5, ersetzt die frühere Regel „nur synchron“): Seit `$async` ([process-result.md](process-result.md)) bekommt das Modell bei einer asynchronen Aktion die `process_id` statt eines leeren Ergebnisses. Angeboten wird ein Tool nur, wenn seine Aktion überhaupt einen aktiven Handler hat. Damit ein asynchroner Lauf mit den Rechten des Besitzers läuft, braucht sein Handler `run_as_caller` (siehe oben).
 - **`owner_id`** setzt der Core beim Anlegen auf den angemeldeten Benutzer. Ändern darf es nur ein Administrator.
+- **Wer startet** (umgesetzt 16.12.2026): Die Aktion läuft als ihr Aufrufer (`run_as_caller`). Damit sie als Besitzer läuft, darf nur der Besitzer selbst oder ein Administrator einen Agenten starten. Startet ein Administrator den Agenten eines anderen, läuft er mit den Rechten des Administrators. Ein anderer Benutzer bekommt dieselbe Antwort wie bei einem unbekannten Agenten (`NotFound`), so verrät der Name nichts.
 - **Kontextdateien:** `fs:` darf jeder verwenden (liegt in Git, nur lesbar). `db:` nur Dateien, die der Besitzer in `api_file` lesen darf.
 
 #### 4.8.4 Zeitplan mit Cron im Core (`api_schedule`)
@@ -434,7 +435,7 @@ def execute(context, plugin_context, params, api):
 - **Zeitzone:** Ausdrücke gelten in der Zeitzone der Instanz (`api_setting` `core.scheduler.timezone`, Vorgabe `Europe/Berlin`), nicht in UTC. Beim Wechsel auf Sommerzeit läuft ein Termin in der übersprungenen Stunde einmal, nicht gar nicht. Muss mit `croniter` und zeitzonenbehafteten Werten getestet werden.
 - **Abhängigkeit:** `croniter` in `requirements.txt`. Gekapselt in einem Hilfsmodul `api_lib_cron` (bzw. später in der Fassade, z. B. `api.cron`), nicht verstreut in Plugins.
 - **Lösungen** legen Zeitpläne in `install.sql` als Zeilen in `api_schedule` an, mit `solution_id`.
-- **UI:** Am Agenten eine Unterliste seiner Einträge in `api_schedule` (Filter `action=api_ai_agent_execute` und `input.agent`), damit der Zeitplan dort gepflegt werden kann, wo der Agent steht. Offen, ob dafür eine Spalte `agent_id` an `api_schedule` sinnvoller ist als die Suche im JSON.
+- **UI:** Am Agenten eine Unterliste seiner Einträge in `api_schedule` (Filter `action=api_ai_agent_execute` und `input.agent`), damit der Zeitplan dort gepflegt werden kann, wo der Agent steht. Offen, ob dafür eine Spalte `agent_id` an `api_schedule` sinnvoller ist als die Suche im JSON. In der ersten Stufe nicht umgesetzt: Zeitpläne von Agenten stehen in der normalen Liste „Zeitpläne“.
 
 #### 4.8.5 Folgen für 4.1 und 4.2
 
@@ -442,7 +443,7 @@ def execute(context, plugin_context, params, api):
 - **`config` in `api_event_handler`** enthält nur noch `{"agent_id": ...}` (gespiegelte Zeilen für Tabellen und MQTT) bzw. wird gar nicht gebraucht: Zeitpläne laufen über `api_schedule`, Aufrufe über die Aktion `api_ai_agent_execute`.
 - **Lösungen** legen Agenten in `install.sql` als Zeilen in `api_ai_agent` an, mit `solution_id` und eigenem ID-Bereich (siehe [solutions.md](solutions.md)).
 - **Vorgemerkt 8.1** (Editor-Umschaltung für `inline_code`) entfällt dann, stattdessen bekommt `prompt` direkt einen Markdown-Editor.
-- 4.1 und 4.2 bleiben als einfachere Variante beschrieben, z. B. für Administratoren, die einen Agenten ohne Tabelle schnell einhängen wollen. Ob es beide Wege geben soll, ist offen (siehe 7).
+- 4.1 und 4.2 entfallen (Entscheidung zu Frage 11, 16.12.2026). Es gibt nur die Tabelle `api_ai_agent`.
 
 ### 4.9 Agenten, die eine Antwort liefern
 
@@ -649,22 +650,22 @@ Mögliche Reihenfolge: 1 → 2 → 3.
 
 ## 7. Entscheidungen und offene Punkte
 
-Stand 16.12.2026. „Entschieden“ ist im Text eingearbeitet. „Vorschlag“ ist ausgearbeitet, aber noch nicht bestätigt.
+Stand 16.12.2026. Alle Punkte sind entschieden und im Text eingearbeitet.
 
 | Nr. | Frage | Stand |
 |---|---|---|
 | 1 | Schwerpunkt | **Entschieden (15.12.2026):** Agenten zur Laufzeit (Baustein 2). Baustein 3 (KI als Entwickler) später. |
 | 2 | Modell | **Entschieden (05.12.2026, umgesetzt 14.12.2026):** Claude-API über `api.ai`, Anbieter in `ai.provider`, Modell nur in `ai.model`. Ein lokales Modell wäre ein weiterer Anbieter. |
 | 3 | Schreibende Tools | **Entschieden (15.12.2026):** erlaubt, ohne Freigabe durch einen Menschen. Grenzen setzen die Rechte des Besitzers, `allow_write` und die zugeordneten Tools am Agenten (4.6). |
-| 4 | Benutzer des Agenten | **Entschieden (15.12.2026):** `owner_id`. Anmeldung wie bei `system` (4.8.3). **Vorschlag:** `api_event_handler.run_as_caller` für asynchrone Läufe; `api_scheduler` meldet `owner_id` an. |
+| 4 | Benutzer des Agenten | **Entschieden (15.12.2026):** `owner_id`. Anmeldung wie bei `system` (4.8.3). **Entschieden (16.12.2026, umgesetzt):** `api_event_handler.run_as_caller` für asynchrone Läufe; `api_scheduler` startet die Aktion als `owner_id`; starten darf nur der Besitzer oder ein Administrator. |
 | 5 | Freigabeliste | **Entschieden (15.12.2026):** neues Feld `api_mcp_tool.is_agent_default` („Für Agenten automatisch laden“, Vorgabe nein); automatisch lesende Tools mit diesem Feld, schreibende nur mit `allow_write`; zusätzliche Tools je Agent in `api_ai_agent_tool`, unabhängig von `allow_write`. Schreiben ist nur durch die Rechte des Besitzers begrenzt, ohne Eingrenzung auf Tabellen (4.3, 4.8.1). Asynchrone Tools sind erlaubt (4.3, 4.8.3). Allgemeine Datentools als Core-Aktionen: [mcp-data-tools.md](mcp-data-tools.md). |
 | 6 | Aktionen ohne MCP-Tool | **Entschieden (15.12.2026):** nein, nur Tools aus `api_mcp_tool`. |
-| 7 | Kontextdateien | **Entschieden:** Quellen `api_file` und `ai/` (04.12.2026); Unterordner `ai/<solution_key>/` wird beim Import ganz ersetzt, Kurzname `solution_key` (umgesetzt 14.12.2026); eine Datei in `api_file` ersetzt eine gleichnamige aus `ai/` (15.12.2026). **Vorschlag:** Pfad in `api_file` ist `ai/<pfad>` (4.5.1). |
-| 8 | Kontext aus Lösungen | **Vorschlag:** Core-Kontext immer, `CLAUDE.md` der Lösung des Agenten (`solution_id`) automatisch, wenn vorhanden; weitere Dateien ausdrücklich in `context` mit Präfix. |
+| 7 | Kontextdateien | **Entschieden:** Quellen `api_file` und `ai/` (04.12.2026); Unterordner `ai/<solution_key>/` wird beim Import ganz ersetzt, Kurzname `solution_key` (umgesetzt 14.12.2026); eine Datei in `api_file` ersetzt eine gleichnamige aus `ai/` (15.12.2026). **Entschieden (16.12.2026, umgesetzt):** Pfad in `api_file` ist `ai/<pfad>` (4.5.1). |
+| 8 | Kontext aus Lösungen | **Entschieden (16.12.2026, umgesetzt):** Core-Kontext immer, `CLAUDE.md` der Lösung des Agenten (`solution_id`) automatisch, wenn vorhanden; weitere Dateien ausdrücklich in `context` mit Präfix. Dafür speichert `solution.py` den `solution_key` in `api_solution`. |
 | 9 | Protokoll | **Entschieden (15.12.2026):** vollständiger Verlauf in `api_process_log.ai_transcript` (4.10). **Entschieden (16.12.2026, umgesetzt):** Der Besitzer liest ihn über `api_process_get_result` (Feld `transcript`). |
 | 10 | Kosten | **Entschieden (15.12.2026):** vorerst kein Budget und kein Limit. `max_steps` bleibt die Notbremse. |
-| 11 | Agenten-Tabelle oder `api_event_handler` | **Vorschlag:** nur die Tabelle `api_ai_agent` (4.8). Der Weg über `api_event_handler` (4.1, 4.2) entfällt dann, ebenso Vorgemerkt 8.1. |
-| 12 | Auslöser Tabellenänderung, MQTT | **Vorschlag:** erste Stufe nur Zeitplan und Aktion. Tabellen und MQTT später über gespiegelte Zeilen in `api_event_handler` (4.8.2), mit Positivliste der Tabellen bzw. Mindestabstand, weil häufig geschriebene Tabellen sonst sehr viele Läufe erzeugen. |
+| 11 | Agenten-Tabelle oder `api_event_handler` | **Entschieden (16.12.2026, umgesetzt):** nur die Tabelle `api_ai_agent` (4.8). Der Weg über `api_event_handler` (4.1, 4.2) entfällt, ebenso Vorgemerkt 8.1. |
+| 12 | Auslöser Tabellenänderung, MQTT | **Entschieden (16.12.2026):** erste Stufe nur Zeitplan und Aktion. Tabellen und MQTT später über gespiegelte Zeilen in `api_event_handler` (4.8.2), mit Positivliste der Tabellen bzw. Mindestabstand, weil häufig geschriebene Tabellen sonst sehr viele Läufe erzeugen. |
 | 13 | Benachrichtigung bei fertigem Lauf | **Entschieden (04.12.2026):** Abholen reicht (4.9.3). |
 | 14 | MCP-Tasks | **Entschieden (16.12.2026):** vorerst nicht, weil Tasks im MCP-Protokoll noch experimentell sind. Der Weg über `process_id` und `api_process_get_result` funktioniert mit jedem Client. Später prüfen, ob claude.ai und Claude Code Tasks unterstützen. |
 
@@ -674,4 +675,35 @@ Punkte, die umgesetzt werden sollen, sobald der jeweilige Baustein angegangen wi
 
 | Nr. | Punkt | gehört zu | vorgemerkt am |
 |---|---|---|---|
-| 8.1 | **Editor für `inline_code` umschalten:** Im Formular von `api_event_handler` richtet sich der Editor nach `plugin_module_name`: `api_exec_inline_code` → Python, `api_ai_agent` → Markdown/Klartext, sonst wie bisher. Besser als eine feste Liste im UI: eine Zuordnung Plugin → Editor-Modus als Einstellung (z. B. `api_setting` `ui.inline_code_mode.<plugin>`), damit Lösungen eigene Plugins mit Inline-Inhalt eintragen können. Beim Wechsel des Plugins im Formular schaltet der Editor mit um. Entfällt, wenn nur die Agenten-Tabelle aus 4.8 kommt (dann Markdown-Editor direkt am Feld `prompt`). | Baustein 2 | 04.12.2026 |
+| 8.1 | **Editor für `inline_code` umschalten:** Im Formular von `api_event_handler` richtet sich der Editor nach `plugin_module_name`: `api_exec_inline_code` → Python, `api_ai_agent` → Markdown/Klartext, sonst wie bisher. Besser als eine feste Liste im UI: eine Zuordnung Plugin → Editor-Modus als Einstellung (z. B. `api_setting` `ui.inline_code_mode.<plugin>`), damit Lösungen eigene Plugins mit Inline-Inhalt eintragen können. Beim Wechsel des Plugins im Formular schaltet der Editor mit um. **Entfällt** (Frage 11): `prompt` in `api_ai_agent` hat direkt einen Markdown-Editor. | Baustein 2 | 04.12.2026 |
+
+## 9. Stand der Umsetzung (erste Stufe, 16.12.2026)
+
+Umgesetzt ist die erste Stufe aus 4.9.0: jeder Lauf im Hintergrund, gestartet über die Aktion oder einen Zeitplan.
+
+| Teil | Ort |
+|---|---|
+| Tabellen `api_ai_agent`, `api_ai_agent_tool` (api_table 61, 62), Spalten `api_event_handler.run_as_caller`, `api_solution.solution_key` | `install/db/install.sql`, Metadaten, Listen und Menü in `install/db/basedata.sql` |
+| Aktion `api_ai_agent_execute` → Plugin `api_ai_agent` (`before`, `run_async=-1`, `run_queue=-1`, `run_as_caller=-1`) | `plugins/api_ai_agent.py` |
+| Laden, Tools, Kontext, Tool-Schleife | Hilfsmodul `plugins/api_lib_ai_agent.py` |
+| Prüfung beim Speichern (Name, Auftrag, `context`, `max_steps`, `owner_id`) | `plugins/api_ai_agent_validate.py` |
+| Lauf als Aufrufer (`run_as_caller`), `execute_action` mit `caller_user_id` als dieser Benutzer | `core/plugin.py` (`login_user`, `AsyncWrapper`, `Plugin.execute_action`) |
+| Verlauf nach jeder Runde | `api.process.set_transcript` (Fassade), `ProcessTools.set_process_transcript` |
+| Mindestabstand für Agenten-Zeitpläne (`ai.min_schedule_minutes`) | `plugins/api_schedule_validate.py` |
+| `solution_key` beim Import | `tools/solution.py` |
+| MCP-Tool `api_ai_agent_execute` (`is_read_only=0`, nicht automatisch für Agenten) | `install/db/basedata.sql` |
+
+**Einstellungen** (`api_setting`, nur gesetzt, wenn sie fehlen): `ai.context_file` (`fs:CLAUDE.md`), `ai.max_run_sec` (600), `ai.max_retries` (2), `ai.max_tool_result_bytes` (20000), `ai.min_schedule_minutes` (5).
+
+**Abweichungen und Festlegungen gegenüber dem Text:**
+
+- **Wer startet:** nur der Besitzer oder ein Administrator (4.8.3). Die Aktion läuft als Aufrufer, also als Besitzer bzw. als der Administrator, der sie startet.
+- **`is_action=0`:** Der Agent startet nur, wenn `input` `scheduled_for` enthält, also über einen Zeitplan. Das ist eine Bedienhilfe, keine Rechtegrenze: Rechte regelt die Prüfung des Aufrufers.
+- **`call_on_behalf` läuft als `user_id`:** Seit dieser Stufe nicht nur Aufrufer asynchroner Läufe, sondern auch die Rechte (4.8.3). Betrifft nur den Scheduler, denn die Funktion ist Administratoren vorbehalten.
+- **Benutzernachricht:** `<auftrag>` (der `prompt`), `<frage>` (`input.question`, wenn vorhanden) und `<daten>` (übrige Werte aus `input`, ausdrücklich als Daten gekennzeichnet).
+- **Kontext als Jinja-Template:** Der letzte Zeilenumbruch einer Datei fällt dabei weg. Ein Template-Fehler beendet den Lauf mit `BadRequest`.
+- **Tools mit ungültigem `input_schema`** (kein JSON-Schema vom Typ `object`) werden nicht angeboten, mit Warnung im Log.
+- **Wiederholung:** `AiTimeout` und `AiUnavailable` werden bis zu `ai.max_retries` Mal wiederholt, jeder Aufruf mit höchstens `ai.timeout_sec` bzw. der Restzeit bis `ai.max_run_sec`.
+- **Nicht umgesetzt:** Unterliste der Zeitpläne und Tools am Agenten im UI (Tools pflegt man in „KI-Agenten Tools“), Ausbau mit `api_ai_agent_ask` (4.9.1 bis 4.9.4), Tabellen und MQTT als Auslöser (Frage 12).
+
+**Tests:** `test/test_ai_agent.py` (DB, Modell als Skript ohne Netz), `test/test_ai_transcript.py`, `test/test_solution_key.py`, `test_process_set_transcript` in `test/test_plugin_api_unit.py`. Mit echtem Modell braucht ein Lauf `ai.api_key`.
