@@ -136,7 +136,7 @@ Neuer Bereich der Fassade, Grundlage für alle späteren Agenten.
 
 Ein Aufruf des Modells mit dem bisherigen Verlauf. Aufbau wie im Entwurf aus dem Chat vom 05.12.2026:
 
-- `ChatReply`: `stop_reason`, `text` (Textblöcke zusammengesetzt), `tool_calls` (`ToolCall` mit `id`, `name`, `input`, `result(text)`, `error(text)`), `usage` (`input_tokens`, `output_tokens`), `as_message()` (Antwort als JSON-fähige `assistant`-Nachricht für den nächsten Aufruf).
+- `ChatReply`: `stop_reason`, `text` (Textblöcke zusammengesetzt), `tool_calls` (`ToolCall` mit `id`, `name`, `input`, `result(text)`, `error(text)`), `usage` (`input_tokens`, `output_tokens`, bei Nutzung des Prompt-Caches zusätzlich `cache_creation_input_tokens`/`cache_read_input_tokens`, die in `input_tokens` nicht enthalten sind), `as_message()` (Antwort als JSON-fähige `assistant`-Nachricht für den nächsten Aufruf).
 - Client je Aufruf, kein Client auf Modulebene. `max_retries=0` im SDK.
 - `system` mit `cache_control: ephemeral` (Prompt-Caching).
 - `timeout`: Vorgabe `ai.timeout_sec`.

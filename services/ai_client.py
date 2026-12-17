@@ -61,11 +61,24 @@ def _block_to_dict(block):
     return None
 
 
+#
+# input_tokens of the API does not include the tokens read from or written to the
+# prompt cache (system prompt with cache_control). They are passed on as
+# cache_creation_input_tokens/cache_read_input_tokens, but only when they are set.
+#
+CACHE_USAGE_FIELDS=("cache_creation_input_tokens", "cache_read_input_tokens")
+
+
 def _usage_to_dict(usage):
-    return {
+    result={
         "input_tokens": getattr(usage, "input_tokens", 0) or 0,
         "output_tokens": getattr(usage, "output_tokens", 0) or 0,
     }
+    for field in CACHE_USAGE_FIELDS:
+        value=getattr(usage, field, 0)
+        if isinstance(value, int) and value>0:
+            result[field]=value
+    return result
 
 
 class ClaudeClient:

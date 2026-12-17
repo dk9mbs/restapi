@@ -303,6 +303,8 @@ class Run:
         self.steps=0
         self.tokens_in=0
         self.tokens_out=0
+        self.tokens_cache_write=0
+        self.tokens_cache_read=0
         self.transcript={
             "agent": agent['name'],
             "task": agent['prompt'],
@@ -324,9 +326,34 @@ class Run:
             self.transcript['status']=status
         if error!=None:
             self.transcript['error']=error
-        self.transcript['tokens']={"input": self.tokens_in, "output": self.tokens_out}
+        self.transcript['tokens']=_tokens(self.tokens_in, self.tokens_out,
+            self.tokens_cache_write, self.tokens_cache_read)
         self.transcript['duration_sec']=round(self.elapsed(), 1)
         api.process.set_transcript(self.transcript)
+
+
+#
+# Usage of one reply as (input, output, cache_write, cache_read). input is the
+# whole input including the prompt cache: the API counts cached tokens separately
+# and leaves them out of input_tokens.
+#
+def _usage(usage):
+    cache_write=int(usage.get('cache_creation_input_tokens', 0) or 0)
+    cache_read=int(usage.get('cache_read_input_tokens', 0) or 0)
+    input=int(usage.get('input_tokens', 0) or 0)+cache_write+cache_read
+    return (input, int(usage.get('output_tokens', 0) or 0), cache_write, cache_read)
+
+
+#
+# Token counts for the transcript; the cache fields only when the cache was used.
+#
+def _tokens(input, output, cache_write=0, cache_read=0):
+    result={"input": input, "output": output}
+    if cache_write:
+        result['cache_write']=cache_write
+    if cache_read:
+        result['cache_read']=cache_read
+    return result
 
 
 def _truncate(text, max_bytes):
@@ -393,10 +420,13 @@ def run_steps(api, run):
                 raise api.errors.AiTimeout("Agent: Gesamtlimit ai.max_run_sec erreicht")
             reply=_chat(api, run)
             run.steps+=1
-            run.tokens_in+=int(reply.usage.get('input_tokens', 0))
-            run.tokens_out+=int(reply.usage.get('output_tokens', 0))
+            usage=_usage(reply.usage)
+            run.tokens_in+=usage[0]
+            run.tokens_out+=usage[1]
+            run.tokens_cache_write+=usage[2]
+            run.tokens_cache_read+=usage[3]
             entry={"no": run.steps, "reply": reply.text, "stop_reason": reply.stop_reason,
-                "tokens": {"input": reply.usage.get('input_tokens', 0), "output": reply.usage.get('output_tokens', 0)}}
+                "tokens": _tokens(*usage)}
             run.transcript['rounds'].append(entry)
 
             if reply.stop_reason=="end_turn":
