@@ -1,7 +1,8 @@
 #
 # before plugin on api_schedule (insert, update), docs/core-ai-preparation.md, 5:
 # checks cron expression, action, input and minimum interval, sets owner_id on
-# insert and last_run_on/next_run_on, so a new or changed entry does not run at once.
+# insert and last_run_on/next_run_on, so a new, changed or switched-on entry does not
+# run at once.
 #
 import json
 import xml.etree.ElementTree as ET
@@ -112,6 +113,32 @@ def _set_times(api, data, cron):
     _set(data, 'next_run_on', api_lib_cron.to_db(api_lib_cron.next(cron, now)))
 
 
+def _switched_on(data):
+    value=_value(data, 'is_enabled')
+    return value!=None and str(value).strip()=="-1"
+
+
+#
+# A schedule that is switched on does not run at once either, e.g. an inactive
+# example from basedata.sql (last_run_on empty) or one that was off for days:
+# last_run_on/next_run_on are set from now, as on insert. Only rows that were off
+# count, and only if they share one cron expression (the values apply to all rows).
+#
+def _times_on_enable(api, data, ids):
+    if not ids:
+        return
+    crons=set()
+    for id in ids:
+        row=_read(api, id)
+        if row==None or str(row.get('is_enabled'))=="-1":
+            continue
+        crons.add(row.get('cron'))
+    if len(crons)==1:
+        cron=crons.pop()
+        if api_lib_cron.is_valid(cron):
+            _set_times(api, data, cron)
+
+
 def execute(context, plugin_context, params, api):
     data=params['data']
     trigger=plugin_context['trigger']
@@ -130,6 +157,9 @@ def execute(context, plugin_context, params, api):
 
     if 'owner_id' in data and not api.permission.is_admin():
         raise api.errors.NotAllowed("owner_id darf nur ein Administrator ändern")
+
+    if 'cron' not in data and _switched_on(data):
+        _times_on_enable(api, data, params.get('affected_record_ids'))
 
     if not any(name in data for name in CHECKED):
         return

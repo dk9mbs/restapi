@@ -673,6 +673,32 @@ INSERT IGNORE INTO api_user (id,username,password,disabled,is_admin) VALUES (1,'
 INSERT IGNORE INTO api_user (id,username,password,disabled,is_admin) VALUES (99,'system','password',0,-1);
 INSERT IGNORE INTO api_user (id,username,password) VALUES (100,'guest','password');
 
+-- example agent and schedule, both inactive (docs/plugins.md, "KI-Agenten"):
+-- reads failed runs of the last 24 hours from api_process_log, read only.
+-- Fixed ids, INSERT IGNORE: changes made in the UI are kept.
+INSERT IGNORE INTO api_ai_agent(id,name,description,prompt,context,max_steps,allow_write,is_action,owner_id,is_enabled,solution_id)
+    VALUES (1,'example_process_errors',
+    'Beispiel: fasst die fehlgeschlagenen Läufe der letzten 24 Stunden aus api_process_log zusammen (nur lesend)',
+    '# Fehlgeschlagene Läufe
+
+Du prüfst das Prozessprotokoll der restapi (Tabelle api_process_log). Du arbeitest nur lesend.
+
+1. Lies mit query_records (filter_type and, limit 20) die Einträge mit status_id ab 20
+   (Operator geq, Wert 20: Fehler und Timeout), die in den letzten 24 Stunden angelegt
+   wurden (created_on, Operator lastXhours, Wert 24).
+   Felder: id, created_on, status_id, event_handler_id, public_error_text, error_text.
+2. Fasse gleiche Fehler zusammen: gleicher Eventhandler (__event_handler_id@name) und
+   gleicher Fehlertext zählen als ein Fehler.
+
+Antworte auf Deutsch als kurze Liste: je Fehler der Eventhandler, wie oft er auftrat, der
+letzte Zeitpunkt und der Fehlertext in einem Satz. Gibt es keine Einträge, antworte nur
+„Keine fehlgeschlagenen Läufe in den letzten 24 Stunden.“ Waren es 20 Einträge, weise darauf
+hin, dass es mehr sein können. Erfinde keine Werte; wenn eine Abfrage fehlschlägt, sag das.',
+    NULL,4,0,-1,1,0,1);
+INSERT IGNORE INTO api_schedule(id,name,cron,action,input,owner_id,is_enabled,solution_id)
+    VALUES (1,'Beispiel: fehlgeschlagene Läufe täglich','45 6 * * *','api_ai_agent_execute',
+    '{"agent": "example_process_errors"}',1,0,1);
+
 INSERT IGNORE INTO api_group (id,groupname,is_admin) VALUES (1,'sysadmin',-1);
 INSERT IGNORE INTO api_group (id,groupname,is_admin) VALUES (80,'activity',0);
 INSERT IGNORE INTO api_group (id,groupname,is_admin) VALUES (99,'base',0);
