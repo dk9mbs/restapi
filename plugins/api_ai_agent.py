@@ -1,10 +1,15 @@
 #
-# KI-Agent als Aktion api_ai_agent_execute (docs/ai-agent.md, 4.9.0).
-# api_event_handler: publisher=api_ai_agent_execute, event=execute, type=before,
-# run_async=-1, run_queue=-1 (Warteschlange), run_as_caller=-1 (läuft als Aufrufer).
+# KI-Agent als Aktion (docs/ai-agent.md, 4.9). Ein Modul, zwei Zeilen in api_event_handler:
+# - api_ai_agent_execute: event=execute, type=before, run_async=-1, run_queue=-1
+#   (Warteschlange), run_as_caller=-1 (läuft als Aufrufer), ohne Zeitbudget.
+# - api_ai_agent_ask: event=execute, type=before, run_async=0 (synchron im Request),
+#   mit Zeitbudget ai.sync_budget_sec. Ist es aufgebraucht, endet der Lauf mit
+#   BadRequest; er wird nicht im Hintergrund fortgesetzt oder neu gestartet.
 #
 # params['input']={"agent": "<name>", "question": "...", ...}
 # params['output']={"answer": "...", "steps": 3, "tokens_in": 5120, "tokens_out": 410}
+#
+# api_ai_agent_ask liefert dasselbe output direkt als Antwort der Aktion.
 #
 # Starten darf nur der Besitzer des Agenten oder ein Administrator. Der Aufrufer
 # bekommt sofort $async mit der process_id und holt das Ergebnis mit
@@ -24,9 +29,13 @@ def execute(context, plugin_context, params, api):
     agent=api_lib_ai_agent.load_agent(api, input.get('agent'))
     api_lib_ai_agent.check_caller(api, agent, input)
 
+    budget_sec=None
+    if plugin_context.get('publisher')==api_lib_ai_agent.ASK_ACTION:
+        budget_sec=api_lib_ai_agent.sync_budget_sec(api)
+
     process_id=plugin_context.get('process_id')
     try:
-        run=api_lib_ai_agent.Run(api, agent, input)
+        run=api_lib_ai_agent.Run(api, agent, input, budget_sec=budget_sec)
         api.log.info(f"agent {agent['name']}: {len(run.tools)} tools, context {run.transcript['context_files']}")
         answer=api_lib_ai_agent.run_steps(api, run)
     except Exception as err:

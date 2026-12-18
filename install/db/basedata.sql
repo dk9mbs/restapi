@@ -639,11 +639,17 @@ INSERT IGNORE INTO api_setting(setting,value,description,solution_id)
     VALUES ('ai.max_tool_result_bytes','20000','Größte Länge eines Tool-Ergebnisses für das Modell, Rest wird gekürzt',1);
 INSERT IGNORE INTO api_setting(setting,value,description,solution_id)
     VALUES ('ai.min_schedule_minutes','5','Mindestabstand eines Zeitplans für KI-Agenten in Minuten',1);
+INSERT IGNORE INTO api_setting(setting,value,description,solution_id)
+    VALUES ('ai.sync_budget_sec','40','Zeitbudget von api_ai_agent_ask in Sekunden, deutlich unter harakiri',1);
 
 -- api_event_handler has no unique key: insert only once
 INSERT INTO api_event_handler(plugin_module_name,publisher,event,type,run_async,run_queue,run_as_caller,solution_id)
     SELECT 'api_ai_agent','api_ai_agent_execute','execute','before',-1,-1,-1,1 FROM DUAL
     WHERE NOT EXISTS (SELECT 1 FROM api_event_handler WHERE publisher='api_ai_agent_execute' AND event='execute' AND plugin_module_name='api_ai_agent');
+-- api_ai_agent_ask: the same plugin, synchronous with time budget ai.sync_budget_sec
+INSERT INTO api_event_handler(plugin_module_name,publisher,event,type,run_async,run_queue,run_as_caller,solution_id)
+    SELECT 'api_ai_agent','api_ai_agent_ask','execute','before',0,0,0,1 FROM DUAL
+    WHERE NOT EXISTS (SELECT 1 FROM api_event_handler WHERE publisher='api_ai_agent_ask' AND event='execute' AND plugin_module_name='api_ai_agent');
 INSERT INTO api_event_handler(plugin_module_name,publisher,event,type,solution_id)
     SELECT 'api_ai_agent_validate','api_ai_agent','insert','before',1 FROM DUAL
     WHERE NOT EXISTS (SELECT 1 FROM api_event_handler WHERE publisher='api_ai_agent' AND event='insert' AND plugin_module_name='api_ai_agent_validate');
@@ -656,6 +662,12 @@ INSERT IGNORE INTO api_mcp_tool(name,description,action,input_schema,is_read_onl
     VALUES ('api_ai_agent_execute',
     'Startet einen KI-Agenten der restapi im Hintergrund. agent: Name aus api_ai_agent, question: optionale Frage oder Zusatzauftrag. Liefert die process_id, die Antwort steht danach in output.answer.',
     'api_ai_agent_execute',
+    '{"type":"object","properties":{"agent":{"type":"string","description":"Name des Agenten (api_ai_agent.name)"},"question":{"type":"string","description":"Frage oder Zusatzauftrag an den Agenten"}},"required":["agent"]}',
+    0,0,1);
+INSERT IGNORE INTO api_mcp_tool(name,description,action,input_schema,is_read_only,is_agent_default,solution_id)
+    VALUES ('api_ai_agent_ask',
+    'Fragt einen KI-Agenten der restapi und wartet auf die Antwort (output.answer). Nur für schnelle Agenten: Ist der Agent nicht innerhalb von ai.sync_budget_sec Sekunden fertig, endet der Aufruf mit einem Fehler, dann api_ai_agent_execute verwenden. agent: Name aus api_ai_agent, question: optionale Frage oder Zusatzauftrag.',
+    'api_ai_agent_ask',
     '{"type":"object","properties":{"agent":{"type":"string","description":"Name des Agenten (api_ai_agent.name)"},"question":{"type":"string","description":"Frage oder Zusatzauftrag an den Agenten"}},"required":["agent"]}',
     0,0,1);
 

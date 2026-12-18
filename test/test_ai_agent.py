@@ -49,6 +49,7 @@ MODULE="test_ai_agent_action"
 HANDLER_BASE=900801
 MCP_USER_ID=101
 AGENT_ACTION="api_ai_agent_execute"
+ASK_ACTION="api_ai_agent_ask"
 WAIT_SECONDS=15
 # action -> (run_async, run_queue, run_as_caller)
 HANDLERS={
@@ -70,7 +71,8 @@ def _reply(stop_reason, text="", tool_calls=(), tokens=(10, 2)):
 
 #
 # Replaces ClaudeClient in services/plugin_api.py: answers from a script,
-# records every call. An exception in the script is raised.
+# records every call. An exception in the script is raised, a callable is
+# called first (e.g. to move FakeTime on) and its result used.
 #
 class FakeClient:
     script=[]
@@ -83,8 +85,25 @@ class FakeClient:
         FakeClient.calls.append({"messages": json.loads(json.dumps(messages)), "system": system,
             "tools": tools, "timeout": timeout})
         item=FakeClient.script.pop(0)
+        if callable(item):
+            item=item()
         if isinstance(item, Exception):
             raise item
+        return item
+
+
+#
+# Replaces the module time in api_lib_ai_agent: the clock only moves with advance()
+#
+class FakeTime:
+    def __init__(self):
+        self.now=1000.0
+
+    def monotonic(self):
+        return self.now
+
+    def advance(self, seconds, item):
+        self.now+=seconds
         return item
 
 
@@ -154,6 +173,9 @@ class TestAiAgent(unittest.TestCase):
         exec_raw_sql(self.context, f"DELETE FROM api_event_handler WHERE id IN ({marks})", ids, 0, False)
         for process_id in getattr(self, 'process_ids', []):
             exec_raw_sql(self.context, "DELETE FROM api_process_log WHERE id=%s", [process_id], 0, False)
+        exec_raw_sql(self.context, """DELETE l FROM api_process_log l
+            INNER JOIN api_event_handler h ON h.id=l.event_handler_id
+            WHERE h.publisher=%s AND l.request_msg LIKE '%%"tag\\_%%'""", [ASK_ACTION], 0, False)
         exec_raw_sql(self.context, "DELETE FROM api_ai_agent WHERE name LIKE 'tag%%'", [], 0, False)
         exec_raw_sql(self.context, "DELETE FROM api_mcp_tool WHERE name LIKE 'tag%%'", [], 0, False)
         exec_raw_sql(self.context, "DELETE FROM api_schedule WHERE name LIKE 'tag%%'", [], 0, False)
@@ -580,6 +602,103 @@ class TestAiAgent(unittest.TestCase):
         row=exec_raw_sql(self.context, "SELECT run_async,run_queue,run_as_caller FROM api_event_handler WHERE id=%s",
             [self.agent_handler_id], 1, False)
         self.assertEqual((row['run_async'], row['run_queue'], row['run_as_caller']), (-1, -1, -1))
+
+    # ------------------------------------------------------------------ api_ai_agent_ask (synchronous)
+
+    def _ask(self, context, input, budget=40):
+        clock=FakeTime()
+        with mock.patch.object(api_lib_ai_agent, 'time', clock), \
+                mock.patch.object(api_lib_ai_agent, 'sync_budget_sec', return_value=budget):
+            return Plugin.execute_action(context, ASK_ACTION, input), clock
+
+    def _last_result(self, name):
+        self.context.commit()
+        return exec_raw_sql(self.context, "SELECT last_status,last_answer FROM api_ai_agent WHERE name=%s", [name], 1, False)
+
+    def test_ask_handler(self):
+        row=exec_raw_sql(self.context, """SELECT run_async,run_queue,run_as_caller,type FROM api_event_handler
+            WHERE publisher=%s AND event='execute' AND plugin_module_name='api_ai_agent'""", [ASK_ACTION], 1, False)
+        self.assertIsNotNone(row, "handler of api_ai_agent_ask missing - run install/db/basedata.sql")
+        self.assertEqual((row['run_async'], row['run_queue'], row['type']), (0, 0, "before"))
+        tool=exec_raw_sql(self.context, "SELECT action,is_read_only FROM api_mcp_tool WHERE name=%s", [ASK_ACTION], 1, False)
+        self.assertEqual((tool['action'], tool['is_read_only']), (ASK_ACTION, 0))
+
+    def test_ask_answers_directly(self):
+        self._agent("tag_ask", tools=[self.read_tool])
+        FakeClient.script=[
+            _reply("tool_use", tool_calls=[("tag_tool_read", {"room": "Bad"})], tokens=(100, 20)),
+            _reply("end_turn", "Bad ist auffällig.", tokens=(150, 30)),
+        ]
+        output, clock=self._ask(self.mcp_context, {"agent": "tag_ask", "question": "Was ist los?"})
+        self.assertEqual(output, {"answer": "Bad ist auffällig.", "steps": 2, "tokens_in": 250, "tokens_out": 50})
+        self.assertNotIn(ASYNC_KEY, output)
+        # synchronous: the tool ran in the request, as the caller
+        self.assertEqual(self.calls, [{"action": "tag_read", "user": "mcp", "input": {"room": "Bad"}}])
+        # a model call never waits longer than the budget
+        self.assertTrue(all(c['timeout']<=40 for c in FakeClient.calls))
+        self.assertEqual(self._last_result("tag_ask"), {"last_status": "done", "last_answer": "Bad ist auffällig."})
+
+    def test_ask_budget_used_up(self):
+        # after the first round only 2 of 10 seconds are left: no new model call,
+        # BadRequest to the caller, no run in the background
+        self._agent("tag_ask_slow", tools=[self.read_tool])
+        clock=FakeTime()
+        FakeClient.script=[
+            lambda: clock.advance(8, _reply("tool_use", tool_calls=[("tag_tool_read", {"room": "Bad"})])),
+            _reply("end_turn", "zu spät"),
+        ]
+        with mock.patch.object(api_lib_ai_agent, 'time', clock), \
+                mock.patch.object(api_lib_ai_agent, 'sync_budget_sec', return_value=10):
+            with self.assertRaisesRegex(RestApiBadRequest, "Zeitbudget"):
+                Plugin.execute_action(self.mcp_context, ASK_ACTION, {"agent": "tag_ask_slow"})
+        self.assertEqual(len(FakeClient.calls), 1)
+        self.assertEqual(len(self.calls), 1)       # the tool call of the first round ran to its end
+        last=self._last_result("tag_ask_slow")
+        self.assertEqual(last['last_status'], "error")
+        self.assertIn("Zeitbudget", last['last_answer'])
+        self.context.commit()
+        queued=exec_raw_sql(self.context, """SELECT COUNT(*) AS n FROM api_process_log WHERE event_handler_id=%s
+            AND request_msg LIKE '%%tag\\_ask\\_slow%%'""", [self.agent_handler_id], 1, False)
+        self.assertEqual(queued['n'], 0)
+
+    def test_ask_no_retry_without_budget(self):
+        # the model call times out and the budget is used up: no retry, BadRequest
+        self._agent("tag_ask_timeout")
+        clock=FakeTime()
+        FakeClient.script=[lambda: clock.advance(38, AiTimeout("langsam")), _reply("end_turn", "fertig")]
+        with mock.patch.object(api_lib_ai_agent, 'time', clock), \
+                mock.patch.object(api_lib_ai_agent, 'sync_budget_sec', return_value=40):
+            with self.assertRaisesRegex(RestApiBadRequest, "Zeitbudget"):
+                Plugin.execute_action(self.mcp_context, ASK_ACTION, {"agent": "tag_ask_timeout"})
+        self.assertEqual(len(FakeClient.calls), 1)
+
+    def test_ask_retry_within_budget(self):
+        # enough budget left: the timeout is repeated as in the background
+        self._agent("tag_ask_retry")
+        FakeClient.script=[AiTimeout("langsam"), _reply("end_turn", "fertig")]
+        output, clock=self._ask(self.mcp_context, {"agent": "tag_ask_retry"})
+        self.assertEqual(output['answer'], "fertig")
+        self.assertEqual(len(FakeClient.calls), 2)
+
+    def test_ask_same_checks_as_execute(self):
+        root_id=exec_raw_sql(self.context, "SELECT id FROM api_user WHERE username='root'", [], 1, False)['id']
+        self._agent("tag_ask_root", owner=root_id)
+        with self.assertRaisesRegex(RestApiNotFound, "nicht gefunden"):
+            self._ask(self.mcp_context, {"agent": "tag_ask_root"})
+        self._agent("tag_ask_scheduled", is_action=0)
+        with self.assertRaisesRegex(RestApiNotAllowed, "nur über einen Zeitplan"):
+            self._ask(self.mcp_context, {"agent": "tag_ask_scheduled"})
+        self.assertEqual(FakeClient.calls, [])
+
+    def test_execute_has_no_budget(self):
+        # in the background only ai.max_run_sec counts, not ai.sync_budget_sec
+        self._agent("tag_bg")
+        clock=FakeTime()
+        FakeClient.script=[lambda: clock.advance(100, _reply("end_turn", "fertig"))]
+        with mock.patch.object(api_lib_ai_agent, 'time', clock), \
+                mock.patch.object(api_lib_ai_agent, 'sync_budget_sec', return_value=10):
+            process_id=self._run_agent(self.mcp_context, {"agent": "tag_bg"})
+        self.assertEqual(self._result(self.mcp_context, process_id)['output']['answer'], "fertig")
 
     # ------------------------------------------------------------------ schedules of agents
 

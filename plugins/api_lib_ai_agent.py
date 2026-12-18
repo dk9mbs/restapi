@@ -16,18 +16,24 @@ import xml.etree.ElementTree as ET
 import jsonschema
 
 ACTION="api_ai_agent_execute"
+ASK_ACTION="api_ai_agent_ask"
 
 SETTING_CONTEXT_FILE="ai.context_file"
 SETTING_MAX_RUN_SEC="ai.max_run_sec"
 SETTING_MAX_RETRIES="ai.max_retries"
 SETTING_MAX_TOOL_RESULT_BYTES="ai.max_tool_result_bytes"
 SETTING_TIMEOUT_SEC="ai.timeout_sec"
+SETTING_SYNC_BUDGET_SEC="ai.sync_budget_sec"
 
 DEFAULT_CONTEXT_FILE="fs:CLAUDE.md"
 DEFAULT_MAX_RUN_SEC=600
 DEFAULT_MAX_RETRIES=2
 DEFAULT_MAX_TOOL_RESULT_BYTES=20000
 DEFAULT_TIMEOUT_SEC=60
+DEFAULT_SYNC_BUDGET_SEC=40
+# with less budget left no new model call is started (api_ai_agent_ask)
+MIN_STEP_SEC=5
+BUDGET_TEXT="Agent nicht im Zeitbudget fertig (ai.sync_budget_sec), im Hintergrund mit api_ai_agent_execute starten"
 MAX_STEPS_LIMIT=100
 
 # context files of api_file that replace a file of ai/ (docs/ai-agent.md, 4.5.1)
@@ -289,9 +295,20 @@ def build_task(api, agent, input):
 
 # ------------------------------------------------------------------ tool loop
 
+def sync_budget_sec(api):
+    return max(0, _setting_int(api, SETTING_SYNC_BUDGET_SEC, DEFAULT_SYNC_BUDGET_SEC))
+
+
 class Run:
-    def __init__(self, api, agent, input):
+    budget_sec=None
+
+    #
+    # budget_sec: time budget of a synchronous run (api_ai_agent_ask), None in the
+    # background. When it is used up, the run ends with BadRequest (BUDGET_TEXT).
+    #
+    def __init__(self, api, agent, input, budget_sec=None):
         self.agent=agent
+        self.budget_sec=budget_sec
         self.max_steps=int(agent['max_steps'])
         self.max_run_sec=_setting_int(api, SETTING_MAX_RUN_SEC, DEFAULT_MAX_RUN_SEC)
         self.max_retries=max(0, _setting_int(api, SETTING_MAX_RETRIES, DEFAULT_MAX_RETRIES))
@@ -320,7 +337,16 @@ class Run:
         return time.monotonic()-self.started
 
     def remaining(self):
-        return self.max_run_sec-self.elapsed()
+        limit=self.max_run_sec if self.budget_sec==None else min(self.max_run_sec, self.budget_sec)
+        return limit-self.elapsed()
+
+    #
+    # Only with a time budget: is there enough time left for another model call?
+    # Raises BadRequest, so the caller (and a model over MCP) sees the reason.
+    #
+    def check_budget(self, api):
+        if self.budget_sec!=None and self.remaining()<MIN_STEP_SEC:
+            raise api.errors.BadRequest(BUDGET_TEXT)
 
     def save(self, api, status=None, error=None):
         if status!=None:
@@ -370,6 +396,7 @@ def _truncate(text, max_bytes):
 def _chat(api, run):
     attempt=0
     while True:
+        run.check_budget(api)
         timeout=min(run.timeout_sec, run.remaining())
         if timeout<=0:
             raise api.errors.AiTimeout("Agent: Gesamtlimit ai.max_run_sec erreicht")
@@ -377,6 +404,7 @@ def _chat(api, run):
             return api.ai.chat(run.messages, system=run.system or None,
                 tools=tool_definitions(run.tools) or None, timeout=timeout)
         except (api.errors.AiTimeout, api.errors.AiUnavailable) as err:
+            run.check_budget(api)
             attempt+=1
             if attempt>run.max_retries:
                 raise
@@ -412,11 +440,14 @@ def run_tool(api, run, call, entry):
 
 #
 # The tool loop (docs/ai-agent.md, 4.4): ends with end_turn, at max_steps or at
-# ai.max_run_sec. The transcript is written after every round.
+# ai.max_run_sec. The transcript is written after every round. With a time budget
+# (api_ai_agent_ask) it ends with BadRequest when the budget is used up; this is
+# only checked before a model call, a tool call always runs to its end.
 #
 def run_steps(api, run):
     try:
         while run.steps<run.max_steps:
+            run.check_budget(api)
             if run.remaining()<=0:
                 raise api.errors.AiTimeout("Agent: Gesamtlimit ai.max_run_sec erreicht")
             reply=_chat(api, run)

@@ -1,6 +1,6 @@
 # Spezifikation: KI in der restapi
 
-Stand: 16.12.2026 · Status: **erste Stufe der Agenten umgesetzt** (16.12.2026, siehe 9), alle Fragen in 7 entschieden; Ausbau (4.9.1 bis 4.9.4, Tabellen und MQTT als Auslöser, Baustein 3) offen · Repository: restapi (Core)
+Stand: 18.12.2026 · Status: **erste Stufe der Agenten umgesetzt** (16.12.2026, siehe 9), dazu `api_ai_agent_ask` synchron mit Zeitbudget (18.12.2026, 4.9.1), alle Fragen in 7 entschieden; Tabellen und MQTT als Auslöser und Baustein 3 offen · Repository: restapi (Core)
 
 **Im Core umgesetzt** (14.12.2026, [core-ai-preparation.md](core-ai-preparation.md)): die Fassade `api.ai` (3), Kontextdateien aus `api_file` und `ai/` mit dem Ordner `ai/` der Lösungen (4.5.1, 4.5.2) und der Zeitplan `api_schedule` (4.8.4). Am 16.12.2026 dazu das Protokoll eines Laufs im Core (4.10): Spalte `api_process_log.ai_transcript`, `ProcessTools.set_process_transcript` und das Feld `transcript` in `api_process_get_result`. Am 16.12.2026 die erste Stufe der Agenten (4.8, 4.9.0): Tabellen `api_ai_agent` und `api_ai_agent_tool`, Aktion `api_ai_agent_execute`, `run_as_caller` und Lauf als Besitzer (siehe 9).
 
@@ -486,127 +486,40 @@ def execute(context, plugin_context, params, api):
 - **Status kommt vom Core:** `waiting`, `running`, `done`, `error` aus `api_process_log.status_id`. Der Agent setzt keinen Status selbst.
 - **Fehler:** Eine Exception im Plugin ergibt `status=error`. Der Aufrufer sieht nur eine allgemeine Meldung, außer bei `BadRequest`, `NotAllowed`, `NotFound`.
 - **Schleife ohne Deadline:** `run_steps` endet bei `end_turn`, bei `max_steps` (Fehler) oder beim Gesamtlimit `ai.max_run_sec`. Ein Timeout oder eine Überlastung des Modells wird bis zu `ai.max_retries` Mal wiederholt.
-- **Kein Fortsetzen in der ersten Stufe:** Bricht der Lauf ab, wird er nicht fortgesetzt. Der Verlauf bis zum Abbruch steht aber in `ai_transcript` (4.10). Fortsetzen braucht erst der Ausbau (4.9.1).
+- **Kein Fortsetzen:** Bricht der Lauf ab, wird er nicht fortgesetzt. Der Verlauf bis zum Abbruch steht aber in `ai_transcript` (4.10). Fortsetzen ist auch für `api_ai_agent_ask` verworfen (4.9.1).
 - **Über MCP:** Claude ruft `api_ai_agent_execute` auf, bekommt die `process_id` und fragt mit `api_process_get_result` nach.
 - **Zeitplan:** Ein Eintrag in `api_schedule` mit `action=api_ai_agent_execute` und `input={"agent": "<name>"}`.
 
-**Ausbau später:** 4.9.1 bis 4.9.4 beschreiben `api_ai_agent_ask`, das mit Zeitbudget bei schnellen Agenten direkt antwortet und sonst an `api_ai_agent_execute` übergibt. Dafür braucht es den Gesprächsstand in einer eigenen Tabelle `api_ai_agent_state`.
+**Direkte Antwort:** 4.9.1 beschreibt `api_ai_agent_ask`, das den Agenten synchron mit Zeitbudget laufen lässt (umgesetzt 18.12.2026).
 
-**Ausbau (später): synchron mit Zeitbudget.** Vorgabe (04.12.2026): Agenten sollen auch direkt antworten können, nicht nur im Hintergrund handeln.
+#### 4.9.1 Synchron mit Zeitbudget: `api_ai_agent_ask`
 
-**Problem:** In der ersten Stufe bekommt der Aufrufer nur eine `process_id`, auch wenn der Agent nach wenigen Sekunden fertig wäre. Synchron ginge es nur unter `harakiri` (Vorgabe 60 s), und ein Agent mit mehreren Runden und Tool-Aufrufen braucht oft länger.
+Vorgabe (04.12.2026): Agenten sollen auch direkt antworten können, nicht nur im Hintergrund handeln. Entscheidung (18.12.2026): **schlicht synchron**. Wird der Agent im Zeitbudget nicht fertig, endet der Aufruf mit einem Fehler. Er wird weder im Hintergrund fortgesetzt noch dort neu gestartet. Wer einen langsamen Agenten fragen will, nimmt `api_ai_agent_execute`.
 
-**Idee: synchron mit Zeitbudget, danach im Hintergrund weiter.** Der Aufrufer bekommt die Antwort direkt, wenn der Agent rechtzeitig fertig wird, sonst eine `process_id` zum Abholen.
+| Aktion | `run_async` | `run_queue` | macht |
+|---|---|---|---|
+| `api_ai_agent_ask` | `0` | `0` | synchron im Request, mit Zeitbudget `ai.sync_budget_sec`, liefert `output` direkt |
+| `api_ai_agent_execute` | `-1` | `-1` | Warteschlange wie in 4.9.0, ohne Zeitbudget |
 
-#### 4.9.1 Tabelle `api_ai_agent_state` (Ausbau)
+Beide Zeilen in `api_event_handler` haben dasselbe Modul `api_ai_agent`. Ob ein Plugin synchron oder über die Warteschlange läuft, steht an der Zeile, nicht am Modul. Das Modul erkennt den Weg an `plugin_context['publisher']`. Dieselben Prüfungen wie bei `api_ai_agent_execute`: Starten darf nur der Besitzer oder ein Administrator, `is_action=0` nur über einen Zeitplan.
 
-Nur für den Ausbau mit `api_ai_agent_ask` nötig, weil ein Lauf dort unterbrochen und fortgesetzt wird. Status, Aufrufer, Ergebnis, Fehler und Zeiten stehen schon im Core (`api_process_log` mit `user_id` und `output_msg`, siehe [process-result.md](process-result.md)). Hier steht nur, was der Agent zum Fortsetzen braucht:
+Antwort an den Aufrufer, dasselbe `output` wie bei `api_ai_agent_execute`:
 
-| Spalte | Inhalt |
-|---|---|
-| `process_id` | Primärschlüssel, Job-ID des Laufs (`api_process_log.id`), über die Fortsetzung hinweg dieselbe |
-| `agent_id` | → `api_ai_agent` |
-| `messages` | Gesprächsstand als JSON nach dem letzten **abgeschlossenen** Schritt |
-| `steps` | Anzahl Runden bisher |
-| `tokens_in`, `tokens_out` | Verbrauch bisher |
-
-- **Gleiche Job-ID beim Fortsetzen:** Die Fortsetzung über die Warteschlange bekommt eine neue `process_id` in `api_process_log`. Der Aufrufer kennt aber nur die erste. `api_ai_agent_ask` und die Fortsetzung müssen deshalb das Ergebnis unter der ersten ID ablegen, z. B. indem die Fortsetzung `output` zusätzlich als `output_msg` in den Eintrag der ersten `process_id` schreibt. Ob der Core dafür etwas anbieten soll („Folgelauf eines Jobs“), ist offen.
-- **Aufräumen:** zusammen mit `api_process_log` (gleiche Aufbewahrungsdauer).
-
-#### 4.9.2 Aktionen (Ausbau mit `api_ai_agent_ask`)
-
-| Aktion | Registrierung | Inhalt |
-|---|---|---|
-| `api_ai_agent_ask` | `before`, `run_async=0`, `run_queue=0` | Startet den Agenten synchron mit Zeitbudget. `input`: `{"agent": "<name>", "question": "..."}` |
-| `api_ai_agent_execute` | `before`, `run_async=-1`, `run_queue=-1` | Arbeitet einen Lauf ab bzw. setzt ihn aus `messages` fort. Nur intern, von `start` und `ask` aufgerufen |
-| `api_process_get_result` | Core, siehe [process-result.md](process-result.md) | `input`: `{"process_id": ...}`. Liefert Status und `output` |
-
-Alle mit `raise_exception: True`. Jede Aktion ist damit auch als MCP-Tool, über einen eigenen Endpunkt und über `api.action.call` erreichbar.
-
-**Synchron und Warteschlange mit demselben Modul:** Ob ein Plugin synchron oder über die Warteschlange läuft, steht nicht am Modul, sondern an der **Zeile** in `api_event_handler`. Es gibt keinen Schalter, eine Aktion mit `run_queue=-1` im Einzelfall synchron zu starten. Deshalb hat jeder Weg seine eigene Aktion und damit seine eigene Zeile, alle mit demselben Modul `api_ai_agent`:
-
-| `publisher` (Aktion) | `plugin_module_name` | `type` | `run_async` | `run_queue` | läuft |
-|---|---|---|---|---|---|
-| `api_ai_agent_ask` | `api_ai_agent` | `before` | `0` | `0` | synchron im Request, mit Zeitbudget |
-| `api_ai_agent_execute` | `api_ai_agent` | `before` | `-1` | `-1` | Warteschlange |
-
-Das Modul unterscheidet nach `plugin_context['publisher']`:
-
-```python
-def execute(context, plugin_context, params, api):
-    action=plugin_context['publisher']
-    if action=="api_ai_agent_ask":
-        _ask(api, params)                     # synchron, Budget, ggf. continue einstellen
-    elif action=="api_ai_agent_execute":
-        _continue(api, params)                # Warteschlange, ohne Budget
-    else:
-        raise api.errors.BadRequest(f"unknown action {action}")
-```
-
-- **Von synchron nach Warteschlange:** `_ask` ruft `api.action.call("api_ai_agent_execute", ...)`. Die Zeile von `api_ai_agent_execute` hat `run_async=-1`/`run_queue=-1`, also legt der Aufruf nur den Eintrag in `api_process_log` an.
-- **Alternative mit getrennten Modulen** (`api_ai_agent_ask.py`, `api_ai_agent_execute.py`, ...): Die gemeinsame Tool-Schleife gehört dann in ein Hilfsmodul ohne `execute()`, z. B. `api_lib_ai_agent.py`. Ein Plugin darf ein anderes Plugin nicht importieren (R6, [architecture-test.md](architecture-test.md)).
-
-**Warteschlange heute** (Stand restapi, `core/plugin.py` und `timerservice.py`):
-
-- **Beide Schalter nötig:** In die Warteschlange kommt ein Plugin nur mit `run_async=-1` **und** `run_queue=-1`. Mit `run_async=0` läuft es synchron im Request, `run_queue` wird dann nicht beachtet.
-- **Einstellen = Eintrag in `api_process_log`:** `Plugin.execute()` legt den Eintrag an (`create_process`, `status_id=0`, `request_msg`=`params` als JSON) und startet nichts.
-- **Abarbeiten:** Der Timer-Dienst sucht **alle 30 Sekunden** (`TaskQueueWorker`, `Wait(30, ...)`) Einträge mit `status_id=0`, setzt sie auf `5` und führt sie mit `params` aus `request_msg` aus.
-- **Benutzer:** Der Timer-Dienst arbeitet die Warteschlange als `system` ab (`Session(name="queue")`). Ein Lauf als `owner_id` braucht `run_as_caller` (siehe 4.8.3).
-
-#### 4.9.3 Ablauf von `api_ai_agent_ask` (Ausbau)
-
-1. Datensatz in `api_ai_agent_state` mit `status=running` anlegen.
-2. Tool-Schleife wie in 4.4, mit **Zeitbudget** `api_setting` `ai.sync_budget_sec` (Vorgabe 40, deutlich unter `harakiri`).
-3. **Vor jedem Modellaufruf** prüfen, wie viel Budget übrig ist. Der Timeout des Modellaufrufs ist höchstens das Restbudget.
-4. **Fertig im Budget:** `status=done`, `answer` speichern, Antwort sofort zurück:
-
-   ```json
-   {"status": "done", "process_id": 4711, "answer": "Im Bad meldet der Sensor seit 3 Stunden nichts ..."}
-   ```
-
-5. **Budget aufgebraucht:** `messages` nach dem letzten abgeschlossenen Schritt in `api_ai_agent_state` speichern, `status=waiting`, `api.db.commit()`, dann `api.action.call("api_ai_agent_execute", {"process_id": 4711})`. Weil die Aktion mit `run_async=-1`/`run_queue=-1` registriert ist, legt der Aufruf nur einen Eintrag in `api_process_log` an und kehrt sofort zurück. Antwort an den Aufrufer:
-
-   ```json
-   {"status": "running", "process_id": 4711}
-   ```
-
-   Der Aufrufer holt das Ergebnis später mit `api_process_get_result` ab. Vorgabe (04.12.2026): Abholen reicht, der Lauf meldet sich nicht selbst (kein ntfy, kein Alarm). Wer eine Meldung will, schreibt das in den Auftrag des Agenten und gibt ihm ein passendes Tool.
-
-6. **Fortsetzen im Timer-Dienst:** Spätestens nach 30 Sekunden holt der Timer-Dienst den Eintrag ab und führt `api_ai_agent_execute` aus. Das Plugin lädt den Lauf über `process_id`, setzt `status=running`, stellt `messages` wieder her und macht mit der Tool-Schleife weiter, jetzt ohne Zeitbudget (nur `max_steps` und ein Gesamtlimit `ai.max_run_sec`). Am Ende `status=done` und `answer`, bei einem Fehler `status=error` und `error_text`.
-7. **Abholen:** `api_process_get_result` mit `process_id` liefert `{"status": "waiting" | "running" | "done" | "error", "answer": ...}`.
-
-```python
-def _loop(api, run, messages, budget_sec=None):
-    started=time.monotonic()
-    while run['steps']<run['max_steps']:
-        remaining=None if budget_sec==None else budget_sec-(time.monotonic()-started)
-        if remaining!=None and remaining<MIN_STEP_SEC:
-            return "budget"                                 # in den Hintergrund
-        reply=api.ai.chat(messages, system=run['system'], tools=run['tools'], timeout=remaining)
-        if reply.stop_reason!="tool_use":
-            return reply.text                               # fertig
-        results=[_run_tool(api, run, call) for call in reply.tool_calls]
-        messages+=[reply.as_message(), {"role": "user", "content": results}]
-        run['steps']+=1
-        _save_messages(api, run, messages)                  # Stand nach abgeschlossenem Schritt
-    raise api.errors.BadRequest("Agent: zu viele Schritte")
+```json
+{"answer": "Im Bad meldet der Sensor seit 3 Stunden nichts ...", "steps": 2, "tokens_in": 250, "tokens_out": 50}
 ```
 
 Festlegungen:
 
-- **Python bricht nicht nach 40 Sekunden ab:** Das Zeitbudget wird nur **zwischen** den Schritten geprüft. Läuft ein Modellaufruf in seinen Timeout (Restbudget), gilt der Schritt als nicht passiert: Er wird verworfen und im Hintergrund wiederholt. Das ist ungefährlich, denn ein Modellaufruf ändert nichts. Ein begonnener Tool-Aufruf läuft dagegen immer zu Ende.
-- **Reserve bis `harakiri`:** 40 s Budget plus ein langsamer letzter Tool-Aufruf plus Speichern müssen unter 60 s bleiben. Tools hinter Agenten sollen deshalb schnell sein. `MIN_STEP_SEC` (z. B. 5 s): Ist weniger Restbudget übrig, wird kein neuer Modellaufruf mehr begonnen.
-- **Verzögerung:** Zwischen „running“ und dem Weiterlaufen liegen bis zu 30 Sekunden, weil die Warteschlange nur alle 30 Sekunden abgefragt wird.
-- **Gesprächsstand nicht in `params`:** `params` landet als `request_msg` in `api_process_log`. Die Fortsetzung bekommt deshalb nur die `process_id`, `messages` steht in `api_ai_agent_state`.
-- **Nie mitten in einem Schritt abbrechen:** Ein begonnener Tool-Aufruf läuft zu Ende, bevor gespeichert wird. Gespeichert wird nur der Stand nach abgeschlossenen Schritten. So wird beim Fortsetzen kein Tool-Aufruf doppelt ausgeführt, was bei schreibenden Tools wichtig ist.
-- **Commit vor dem Einstellen in die Warteschlange:** Der Datensatz mit `messages` muss für den Timer-Dienst sichtbar sein. `api_ai_agent_ask` ruft deshalb vor dem Einstellen `api.db.commit()` auf. Damit committet die synchrone Aktion auch alles, was der Request vorher geschrieben hat (siehe [plugins.md](plugins.md), „Commit“). Das steht in der Beschreibung des MCP-Tools.
-- **Gleicher Benutzer beim Fortsetzen:** `api_ai_agent_execute` läuft als `owner_id` des Laufs, nicht als `system` (`run_as_caller`, siehe 4.8.3).
-- **`max_steps` gilt über beide Teile:** Synchroner Teil und Fortsetzung zusammen.
-- **Tool-Ergebnisse gekürzt speichern:** `messages` kann groß werden. Ergebnisse über einer Grenze (`ai.max_tool_result_bytes`) werden gekürzt, bevor sie ans Modell gehen und gespeichert werden.
+- **Zeitbudget** `api_setting` `ai.sync_budget_sec` (Vorgabe 40), deutlich unter `harakiri` (Vorgabe 60). Es gilt zusätzlich zu `ai.max_run_sec`, das kleinere Limit zählt.
+- **Geprüft wird nur vor einem Modellaufruf:** Sind weniger als 5 Sekunden Budget übrig (`MIN_STEP_SEC`), beginnt kein neuer Modellaufruf, der Lauf endet mit `BadRequest` („Agent nicht im Zeitbudget fertig …“). Der Timeout eines Modellaufrufs ist höchstens das Restbudget. Läuft ein Modellaufruf in den Timeout und ist danach zu wenig Budget übrig, wird er nicht wiederholt. Ein begonnener Tool-Aufruf läuft immer zu Ende.
+- **`BadRequest`, kein `AiTimeout`:** Der Aufrufer und ein Modell über MCP sehen den Grund und können auf `api_ai_agent_execute` ausweichen. `AiTimeout` käme nur als allgemeiner Fehler (500) an.
+- **Tokens sind verloren:** Ein Lauf, der das Budget überschreitet, kostet die verbrauchten Tokens ohne Antwort. Sein Verlauf steht trotzdem in `ai_transcript` (Status `error`), das Ergebnis am Agenten ist `last_status=error`.
+- **Schreibende Tools:** Wie bei jedem fehlgeschlagenen Lauf wird der Stand vor dem Weiterreichen des Fehlers committet (9, „Letztes Ergebnis am Agenten“). Was schreibende Tools bis dahin geändert haben, bleibt also stehen. Nichts wird wiederholt, deshalb wird auch nichts doppelt geschrieben.
+- **Reserve bis `harakiri`:** Budget plus ein langsamer letzter Tool-Aufruf plus Speichern müssen unter `harakiri` bleiben. Tools hinter Agenten, die man mit `api_ai_agent_ask` fragt, sollen deshalb schnell sein.
+- **Über MCP:** Tool `api_ai_agent_ask` (`is_read_only=0`, weil der Agent schreibende Tools haben kann). Die Beschreibung sagt, dass es nur für schnelle Agenten gedacht ist und bei Überschreitung `api_ai_agent_execute` zu nehmen ist. MCP-Tasks nutzt `mcpservice.py` vorerst nicht (Entscheidung 14 in 7).
 
-#### 4.9.4 Über MCP
-
-Fragt Claude über MCP (`api_ai_agent_ask` als Tool), bekommt es entweder die Antwort oder `{"status": "running", "process_id": ...}` und kann `api_process_get_result` als zweites Tool später aufrufen. MCP kennt inzwischen auch eigene Abläufe für lang laufende Tool-Aufrufe (Tasks). `mcpservice.py` nutzt sie vorerst nicht (Entscheidung 14 in 7, 16.12.2026). Der Weg über `process_id` funktioniert mit jedem Client.
+Verworfen (18.12.2026): Fortsetzen im Hintergrund mit gespeichertem Gesprächsstand (eigene Tabelle `api_ai_agent_state` oder Neuaufbau aus `ai_transcript`) und automatischer Neustart über `api_ai_agent_execute`. Beides wäre deutlich aufwendiger, und ein Neustart würde Tool-Aufrufe, auch schreibende, ein zweites Mal ausführen.
 
 ### 4.10 Protokoll eines Laufs (`api_process_log.ai_transcript`)
 
@@ -666,7 +579,7 @@ Stand 16.12.2026. Alle Punkte sind entschieden und im Text eingearbeitet.
 | 10 | Kosten | **Entschieden (15.12.2026):** vorerst kein Budget und kein Limit. `max_steps` bleibt die Notbremse. |
 | 11 | Agenten-Tabelle oder `api_event_handler` | **Entschieden (16.12.2026, umgesetzt):** nur die Tabelle `api_ai_agent` (4.8). Der Weg über `api_event_handler` (4.1, 4.2) entfällt, ebenso Vorgemerkt 8.1. |
 | 12 | Auslöser Tabellenänderung, MQTT | **Entschieden (16.12.2026):** erste Stufe nur Zeitplan und Aktion. Tabellen und MQTT später über gespiegelte Zeilen in `api_event_handler` (4.8.2), mit Positivliste der Tabellen bzw. Mindestabstand, weil häufig geschriebene Tabellen sonst sehr viele Läufe erzeugen. |
-| 13 | Benachrichtigung bei fertigem Lauf | **Entschieden (04.12.2026):** Abholen reicht (4.9.3). |
+| 13 | Benachrichtigung bei fertigem Lauf | **Entschieden (04.12.2026):** Abholen reicht (4.9.0). |
 | 14 | MCP-Tasks | **Entschieden (16.12.2026):** vorerst nicht, weil Tasks im MCP-Protokoll noch experimentell sind. Der Weg über `process_id` und `api_process_get_result` funktioniert mit jedem Client. Später prüfen, ob claude.ai und Claude Code Tasks unterstützen. |
 
 ## 8. Vorgemerkt
@@ -707,6 +620,7 @@ Umgesetzt ist die erste Stufe aus 4.9.0: jeder Lauf im Hintergrund, gestartet ü
 - **Tokens mit Prompt-Cache (17.12.2026):** Der System-Prompt geht mit `cache_control` an die API, die Tokens aus dem Cache zählt sie getrennt und nicht in `input_tokens`. `tokens_in` (Ergebnis und Verlauf) ist deshalb die Summe aus `input_tokens`, `cache_creation_input_tokens` und `cache_read_input_tokens`. Der Verlauf nennt die Cache-Tokens je Runde und für den Lauf zusätzlich als `cache_write` und `cache_read`, nur wenn der Cache benutzt wurde.
 - **Beispiel (17.12.2026):** `basedata.sql` enthält den inaktiven Agenten `example_process_errors` und einen inaktiven Zeitplan dazu (siehe [plugins.md](plugins.md), „KI-Agenten“). Ein Zeitplan, der eingeschaltet wird, bekommt seitdem `last_run_on`/`next_run_on` wie beim Anlegen und läuft nicht sofort.
 - **Letztes Ergebnis am Agenten (18.12.2026):** `api_process_log` wird aufgeräumt, das Ergebnis soll aber bis zum nächsten Lauf lesbar bleiben. Der Agent schreibt deshalb `last_status` (`done`/`error`), `last_answer` (Antwort oder Fehlertext, ohne Verlauf), `last_answer_on` und `last_process_id` in seine Zeile in `api_ai_agent`, als `system`, weil der Besitzer keine Rechte auf die Tabelle haben muss. Bei einem Fehler wird dieser Stand vor dem Weiterreichen der Exception committet.
-- **Nicht umgesetzt:** Unterliste der Zeitpläne und Tools am Agenten im UI (Tools pflegt man in „KI-Agenten Tools“), Ausbau mit `api_ai_agent_ask` (4.9.1 bis 4.9.4), Tabellen und MQTT als Auslöser (Frage 12).
+- **Nicht umgesetzt:** Unterliste der Zeitpläne und Tools am Agenten im UI (Tools pflegt man in „KI-Agenten Tools“), Tabellen und MQTT als Auslöser (Frage 12).
+- **`api_ai_agent_ask` (18.12.2026, 4.9.1):** zweite Zeile in `api_event_handler` für das Modul `api_ai_agent` (`run_async=0`), Zeitbudget in `Run` (`budget_sec`, `check_budget`, `plugins/api_lib_ai_agent.py`), Einstellung `ai.sync_budget_sec` (40), MCP-Tool `api_ai_agent_ask` in `basedata.sql`. Tests `test_ask_*` und `test_execute_has_no_budget` in `test/test_ai_agent.py` (Uhr ersetzt durch `FakeTime`).
 
 **Tests:** `test/test_ai_agent.py` (DB, Modell als Skript ohne Netz), `test/test_ai_transcript.py`, `test/test_solution_key.py`, `test_process_set_transcript` in `test/test_plugin_api_unit.py`. Mit echtem Modell braucht ein Lauf `ai.api_key`.
