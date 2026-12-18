@@ -1293,6 +1293,12 @@ CREATE TABLE IF NOT EXISTS api_ai_agent(
     FOREIGN KEY(solution_id) REFERENCES api_solution(id)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8;
 ALTER TABLE api_ai_agent AUTO_INCREMENT=900000000;
+-- result of the latest run, kept until the next run (api_process_log is cleaned up)
+ALTER TABLE api_ai_agent
+    ADD COLUMN IF NOT EXISTS last_status varchar(20) NULL COMMENT 'done or error of the latest run' AFTER is_enabled,
+    ADD COLUMN IF NOT EXISTS last_answer longtext NULL COMMENT 'answer of the latest run, error text if it failed' AFTER last_status,
+    ADD COLUMN IF NOT EXISTS last_answer_on datetime NULL COMMENT 'end of the latest run (local time)' AFTER last_answer,
+    ADD COLUMN IF NOT EXISTS last_process_id varchar(250) NULL COMMENT 'api_process_log.id of the latest run' AFTER last_answer_on;
 
 -- additional tools of an agent, independent of allow_write (4.3)
 CREATE TABLE IF NOT EXISTS api_ai_agent_tool(

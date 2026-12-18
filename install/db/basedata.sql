@@ -614,6 +614,10 @@ call api_proc_create_table_field_instance(61,900, 'owner_id','Besitzer','int',2,
 UPDATE api_table_field SET referenced_table_name='api_user', referenced_table_id=2, referenced_field_name='id', is_lookup=-1 WHERE id=@out_value;
 call api_proc_create_table_field_instance(61,1000, 'is_enabled','Aktiv','int',19,'{"disabled": false, "default": -1}', @out_value);
 call api_proc_create_table_field_instance(61,1100, 'solution_id','Lösung','int',2,'{"disabled": false}', @out_value);
+call api_proc_create_table_field_instance(61,1200, 'last_status','Letzter Lauf: Status','string',1,'{"disabled": true}', @out_value);
+call api_proc_create_table_field_instance(61,1300, 'last_answer_on','Letzter Lauf: Ende','datetime',9,'{"disabled": true}', @out_value);
+call api_proc_create_table_field_instance(61,1400, 'last_answer','Letzter Lauf: Antwort','multiline',18,'{"disabled": true}', @out_value);
+call api_proc_create_table_field_instance(61,1500, 'last_process_id','Letzter Lauf: Prozess-ID','string',1,'{"disabled": true}', @out_value);
 UPDATE api_table_field SET referenced_table_name='api_solution', referenced_table_id=25, referenced_field_name='id', is_lookup=-1 WHERE id=@out_value;
 
 call api_proc_create_table_field_instance(62,100, 'id','ID','int',14,'{"disabled": true}', @out_value);

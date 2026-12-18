@@ -8,6 +8,7 @@
 # input matches input_schema) and runs them with api.action.call in the context
 # of the run, i.e. with the rights of the caller, never with run_as_system.
 #
+import datetime
 import json
 import time
 import xml.etree.ElementTree as ET
@@ -448,3 +449,28 @@ def run_steps(api, run):
     except Exception as err:
         run.save(api, status="error", error=str(err))
         raise
+
+
+# ------------------------------------------------------------------ result
+
+#
+# Result of the latest run in api_ai_agent (last_status, last_answer, last_answer_on,
+# last_process_id), kept until the next run: api_process_log is cleaned up. Written
+# as system, because the owner need not have rights on api_ai_agent.
+#
+def save_result(api, agent, process_id, status, answer):
+    root=ET.Element('restapi', {'type': 'update'})
+    ET.SubElement(root, 'table', {'name': 'api_ai_agent'})
+    flt=ET.SubElement(root, 'filter', {'type': 'and'})
+    ET.SubElement(flt, 'condition', {'field': 'id', 'value': str(agent['id']), 'operator': 'eq'})
+    fields=ET.SubElement(root, 'fields')
+    values={
+        "last_status": status,
+        "last_answer": "" if answer==None else str(answer),
+        "last_answer_on": datetime.datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
+        "last_process_id": "" if process_id==None else str(process_id),
+    }
+    for name, value in values.items():
+        ET.SubElement(fields, 'field', {'name': name, 'value': value})
+    rs=api.db.fetchxml(ET.tostring(root, encoding='unicode'), run_as_system=True)
+    rs.close()
