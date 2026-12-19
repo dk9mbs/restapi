@@ -60,6 +60,10 @@ class DatabaseServices:
         if command_builder.get_sql_type().upper() in ('UPDATE','DELETE') and handler.has_plugins():
             DatabaseServices._set_affected_record_ids(command_builder, context, id_field_name, params)
 
+            # old values without audit log: only if the update changes exactly one record
+            if command_builder.get_sql_type().upper()=='UPDATE' and meta['enable_audit_log']==0:
+                DatabaseServices._set_old_values(command_builder, context, id_field_name, params)
+
         cancelled=handler.execute('before', params)
 
         # a sync before plugin can drop insert, update and delete silently
@@ -174,6 +178,27 @@ class DatabaseServices:
             params['affected_record_ids_truncated']=True
         else:
             params['affected_record_ids']=[row[id_field_name] for row in rows]
+
+    #
+    # Set params['data'][<field>]['old_value'] for update plugins when the update
+    # changes exactly one record (params['affected_record_ids'] with one id). With
+    # several records there is no old_value: one value per field would be ambiguous.
+    # With audit log the old values come from the audit log as before.
+    #
+    @staticmethod
+    def _set_old_values(command_builder, context, id_field_name, params):
+        ids=params.get('affected_record_ids')
+        if not isinstance(ids, list) or len(ids)!=1:
+            return
+
+        sql=command_builder.get_select_record(id_field_name)
+        row=exec_raw_sql(context, sql, [ids[0]], 1, False)
+        if row==None:
+            return
+
+        for name, field in params['data'].items():
+            if name in row and isinstance(field, dict):
+                field['old_value']=row[name]
 
     @staticmethod
     def recordset_to_list(context, rs, fields, reverse=False, default_value=0):

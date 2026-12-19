@@ -111,11 +111,30 @@ def execute(context, plugin_context, params):
 
 - **Mit `params.get()` lesen:** Die Schlüssel gibt es nur bei `update` und `delete`, nicht bei `insert` und `select`.
 - **Leere Liste:** Der Filter trifft keinen Datensatz.
-- **Nur Primärschlüssel**, keine alten Werte. Was das Plugin braucht, liest es selbst (siehe [Daten lesen und schreiben](#daten-lesen-und-schreiben)).
+- **Nur Primärschlüssel.** Alte Werte stehen bei einem `update` genau eines Datensatzes in `old_value` (siehe [Alte Werte bei `update`](#alte-werte-bei-update)). Was das Plugin sonst braucht, liest es selbst (siehe [Daten lesen und schreiben](#daten-lesen-und-schreiben)).
 - **Stand vor der Anweisung:** Im `after`-Lauf ist es dieselbe Liste. Nach einem `delete` gibt es die Datensätze nicht mehr.
 - **Datensatzrechte:** Die Liste berücksichtigt dieselben Datensatzrechte wie die Anweisung.
 - **Nicht `params['data'][<id_field_name>]` verwenden:** Im `after`-Lauf steht dort bei `update` und `delete` meist `0`, gemeint ist die ID eines `insert`.
 - **Gleichzeitige Änderungen:** Zwischen dem Ermitteln der Liste und der Anweisung kann ein anderer Request Datensätze ändern. Für Plausibilitätsprüfungen reicht das. Was immer gelten muss, sichert ein Constraint in der Datenbank ab.
+
+### Alte Werte bei `update`
+
+Ändert ein `update` genau einen Datensatz, steht in `params['data'][<feld>]['old_value']` der Wert vor der Änderung, für jedes Feld, das die Anweisung setzt. Das gilt in `before` und `after`, für FetchXML, FetchSQL und das ORM, auch ohne Audit-Log.
+
+```python
+def execute(context, plugin_context, params, api):
+    field=params['data'].get('target_value')
+    if field==None:
+        return
+    if field['old_value']!=field['value']:
+        api.log.info(f"Sollwert {field['old_value']} -> {field['value']}")
+```
+
+- **Nur bei genau einem Datensatz.** Trifft der Filter mehrere oder keinen Datensatz, ist `old_value` `None`. Ein Wert je Feld wäre bei mehreren Datensätzen nicht eindeutig. Das Plugin liest dann selbst über `affected_record_ids`.
+- **Nur bei `update` mit registrierten Plugins.** Die Werte werden mit einem zusätzlichen `SELECT` über den Primärschlüssel aus `affected_record_ids` gelesen. Ohne Plugins entfällt es. Ist `affected_record_ids` `None` (Obergrenze überschritten), gibt es keine alten Werte.
+- **Mit Audit-Log** (`api_table.enable_audit_log`) kommen die alten Werte wie bisher aus dem Lesen für das Audit-Log.
+- **`None` heißt nicht immer „kein alter Wert“:** Das Feld kann auch vorher leer gewesen sein. Wer das unterscheiden muss, prüft `len(params.get('affected_record_ids') or [])==1`.
+- **Gleichzeitige Änderungen:** Wie bei `affected_record_ids` ist es der Stand kurz vor der Anweisung.
 
 ### Änderungen verwerfen
 

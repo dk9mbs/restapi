@@ -104,6 +104,19 @@ class BaseParser:
 
         return (sql, list(params))
 
+    #
+    # SELECT of one whole record of the main table by its primary key, for the old
+    # values of an update plugin (services/database.py). The key value is the only
+    # parameter (%s).
+    #
+    def get_select_record(self, id_field_name: str):
+        table=self.get_main_table()
+        for value in (table, id_field_name):
+            if value==None or not _IDENTIFIER.match(value):
+                raise NameError(f"identifier not allowed in get_select_record: {value}")
+
+        return f"SELECT * FROM {table} WHERE {id_field_name}=%s LIMIT 1"
+
     def get_tables(self):
         if not self._main_table in self._tables:
             self._tables.append(self._main_table)

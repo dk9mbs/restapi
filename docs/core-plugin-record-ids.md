@@ -38,7 +38,7 @@ Bei `update` und `delete` bekommen `before`- und `after`-Plugins die Primärschl
 
 - Bei `insert` und `select` ändert sich nichts.
 - Der Inhalt von `params['data']` bleibt unverändert, denn daraus wird das SQL gebaut.
-- Es werden keine alten Feldwerte mitgeliefert, nur die IDs. Was ein Plugin braucht, liest es selbst über `DatabaseServices.exec()`. Dazu gehört auch, dass `old_value` heute nur bei aktivem Audit-Log befüllt wird. Das ist ein eigenes Thema (siehe 9).
+- Es werden keine alten Feldwerte mitgeliefert, nur die IDs. Was ein Plugin braucht, liest es selbst über `DatabaseServices.exec()`. `old_value` wurde damals nur bei aktivem Audit-Log befüllt. Das ist inzwischen umgesetzt (siehe 9).
 - Das bestehende Verhalten von `cancel` bleibt unverändert.
 
 ## 4. Vorschlag
@@ -154,7 +154,7 @@ def execute(context, plugin_context, params):
 
 ## 9. Folgethemen
 
-- `old_value` in `params['data']` unabhängig vom Audit-Log befüllen.
+- `old_value` in `params['data']` unabhängig vom Audit-Log befüllen. **Umgesetzt (19.12.2026)** für `update` genau eines Datensatzes: `DatabaseServices._set_old_values()` liest ihn über `BaseParser.get_select_record()` anhand von `affected_record_ids`. Bei mehreren Datensätzen bleibt `old_value` `None`. Beschreibung in `plugins.md`, „Alte Werte bei `update`“.
 - Das `SELECT` des Audit-Logs läuft über `get_select()`. Es trifft deshalb nicht genau die Datensätze des `UPDATE` (Filter `_only_unreaded`, Paging, Reihenfolge zu den Datensatzrechten, siehe 4.3).
 - `params['data'][<id_field_name>]` im `after`-Lauf nur bei `insert` setzen (4.6).
 - `api_fn_rec_permission` auch mit `record_id_str` vergleichen, damit Freigaben für String-PKs wirken (4.5).
