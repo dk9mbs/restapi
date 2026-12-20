@@ -8,7 +8,7 @@ Ein Modul (Lösung) wie IoTSensorNet, tuxlog oder restapi.bank liegt in einem ei
 
 1. Repository auf den Server klonen bzw. mit `git pull` aktualisieren.
 2. `python solution.py -p <ordner>` im Verzeichnis `tools/` der restapi.
-3. Bei Bedarf `tools/metadata.py`, dann `services.sh restart`.
+3. Bei Bedarf `tools/metadata.py`, dann `tools/services.sh restart`.
 
 Dabei fehlt einiges:
 
@@ -177,7 +177,7 @@ python tools/solution.py add <github-link> [--ref <ref>] [--sub-path <pfad>]
 
 **Rückfrage:** `install <modul>` und `upgrade` zeigen vor dem Installieren Modul, Quelle und Commit und fragen nach, wie `apt`. `--yes` überspringt das, z. B. in Skripten. `install -p` (und die Kurzform `-p`) installiert ohne Rückfrage, wie der Aufruf vor dem Store (entschieden am 06.12.2026).
 
-**Danach** wie bisher: wenn sich Tabellen oder Felder geändert haben `tools/metadata.py`, dann `services.sh restart`. `solution.py` gibt diese Schritte am Ende als Hinweis aus, führt sie aber nicht selbst aus.
+**Danach** wie bisher: wenn sich Tabellen oder Felder geändert haben `tools/metadata.py`, dann `tools/services.sh restart`. `solution.py` gibt diese Schritte am Ende als Hinweis aus, führt sie aber nicht selbst aus.
 
 **Rückgabewert:** `0` OK, `1` Fehler beim Installieren oder Abfragen, `2` falscher Aufruf. Warnungen der Architektur-Prüfung ändern den Rückgabewert nicht.
 
@@ -256,7 +256,7 @@ cmd_install
   ├─ install_folder(tmp, root)                prüfen, install.sql, kopieren
   ├─ catalog.set_installed(id, SHA, 'github')
   ├─ catalog.save(id, latest_commit=SHA, status_id='INSTALLED', ...)
-  └─ tmp/ löschen, Hinweis auf metadata.py und services.sh restart
+  └─ tmp/ löschen, Hinweis auf metadata.py und tools/services.sh restart
 ```
 
 `install -p <ordner>` lässt `resolve_commit` und `download` weg und nimmt den Stand aus `module_store.local_commit(ordner)` (7.3).

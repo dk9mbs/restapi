@@ -17,6 +17,8 @@
 | Dokument | Inhalt |
 |---|---|
 | [installation.md](installation.md) | Installation Schritt für Schritt: restapi mit `install.sh` neu installieren und aktualisieren, Module aus dem Modul-Store (`list`, `update`, `install`, `upgrade`, `add`) und aus dem Dateisystem (`-p`), Status der Module, Umstieg von Git-Klonen auf den Store, Skripte, Fehlerbehebung |
+| [spec_services_hooks.md](spec_services_hooks.md) | Spezifikation und Umsetzung: Hooks für `tools/services.sh` je Unit und Aktion aus `tools/services.d/`, Aufruf, Umgebungsvariablen, Ausgabe nur bei Fehlern, `*.local.sh` je Instanz, Betrieb ohne Terminal (13.11.2026) |
+| [spec_services_standalone.md](spec_services_standalone.md) | Spezifikation und Umsetzung: Schalter `instance.standalone` in `config.py`, `tools/services.sh` steuert auf Entwicklungssystemen `restapi-dev` statt `restapi` (13.11.2026) |
 | [uwsgi-threads.md](uwsgi-threads.md) | uWSGI mit Threads, `lazy-apps`, `harakiri` und `post-buffering`: Konfiguration über den Abschnitt `uwsgi` in `config.py`, Tests, Deployment und Rollback |
 
 ## Änderungen

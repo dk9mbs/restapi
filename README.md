@@ -79,7 +79,7 @@ The generated ini also sets `enable-threads`, `thunder-lock`, `lazy-apps` and `p
 python restapi.py    # development server, uses CONFIG['default']
 ```
 
-In production the app runs under uwsgi/systemd. `install.sh` writes the uwsgi ini and the units and can be run again, e.g. after changing the `uwsgi` section. Restart the units afterwards with `./services.sh restart`. Apache examples are in `examples/apache2/`.
+In production the app runs under uwsgi/systemd. `install.sh` writes the uwsgi ini and the units and can be run again, e.g. after changing the `uwsgi` section. Restart the units afterwards with `tools/services.sh restart`. Apache examples are in `examples/apache2/`.
 
 ## API overview
 

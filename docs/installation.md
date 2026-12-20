@@ -77,10 +77,10 @@ Die beiden Argumente sind Benutzer und Passwort der restapi (nicht der Datenbank
 
 ```bash
 sudo systemctl enable restapi.<id>.service restapi-timer.<id>.service restapi-msg.<id>.service restapi-mcp.<id>.service
-./services.sh start
+tools/services.sh start
 ```
 
-`services.sh start|stop|restart` steuert alle Dienste der Instanz auf einmal. Die Instanz-ID liest es aus `config.py`. uwsgi hört laut `uwsgi.<id>.ini` auf Port 8881. Davor gehört ein Reverse-Proxy, z. B. Apache mit den Beispielen aus `examples/apache2/`.
+`tools/services.sh start|stop|restart` steuert alle Dienste der Instanz auf einmal. Die Instanz-ID liest es aus `config.py`. Mit `"standalone": 1` im Abschnitt `instance` (Entwicklungssystem) steuert es `restapi-dev` (Flask-Entwicklungsserver) statt `restapi` (uwsgi), siehe [spec_services_standalone.md](spec_services_standalone.md). Eigene Schritte nach dem Start oder Stopp gehören als Hook nach `tools/services.d/`, siehe [spec_services_hooks.md](spec_services_hooks.md). uwsgi hört laut `uwsgi.<id>.ini` auf Port 8881. Davor gehört ein Reverse-Proxy, z. B. Apache mit den Beispielen aus `examples/apache2/`.
 
 ### 3.5 Prüfen
 
@@ -97,7 +97,7 @@ python tools/solution.py list
 cd /usr/local/restapi
 git pull
 ./install.sh root <passwort>
-./services.sh restart
+tools/services.sh restart
 ```
 
 `install.sh` lässt sich beliebig oft ausführen. Die SQL-Skripte legen nur an, was fehlt (`CREATE TABLE IF NOT EXISTS`, `ADD COLUMN IF NOT EXISTS`, `INSERT IGNORE`), und ändern keine Daten der Module. Eine selbst geänderte Adresse im Katalog des Modul-Stores bleibt erhalten. `/etc/restapi/mcp.<id>.env` wird nicht überschrieben.
@@ -110,7 +110,7 @@ mysql -u<db_user> -p -h<db_host> <datenbank> < install/db/install.sql
 mysql -u<db_user> -p -h<db_host> <datenbank> < install/db/basedata.sql
 python tools/metadata.py -u root -p <passwort>
 mysql -u<db_user> -p -h<db_host> <datenbank> < install/db/post_metacache.sql
-./services.sh restart
+tools/services.sh restart
 ```
 
 **Instanz vor dem Modul-Store:** Eine Instanz, die vor dem Modul-Store installiert wurde, hat die Tabellen `api_solution_store` und `api_solution_store_status` und die Spalten `installed_*` in `api_solution` noch nicht. Erst die Aktualisierung oben legt sie an. Bis dahin funktioniert nur `solution.py -p <ordner>`, und zwar ohne Eintrag des installierten Stands. Alle anderen Befehle brechen mit einem Hinweis auf `install.sh` ab.
@@ -217,7 +217,7 @@ Schlägt Schritt 2 bis 6 fehl, steht das Modul auf `ERROR` mit dem Text in `stat
 
 ```bash
 python tools/metadata.py -u root -p <passwort>    # wenn das Modul Tabellen oder Felder anlegt oder ändert
-./services.sh restart                              # immer
+tools/services.sh restart                              # immer
 ```
 
 `solution.py` gibt diese beiden Schritte am Ende als Hinweis aus, führt sie aber nicht selbst aus. Ohne Neustart laufen weiter die alten Plugins, denn jeder Worker lädt ein Plugin-Modul nur einmal. Bei einem neuen Modul ist `metadata.py` praktisch immer nötig.
@@ -252,7 +252,7 @@ Katalog und Stand sind auch über die normale Datenansicht und `/v1.0/data` lesb
 python tools/solution.py update       # neueste Stände abfragen
 python tools/solution.py upgrade      # alle Module mit Status UPDATE neu installieren
 python tools/metadata.py -u root -p <passwort>    # bei geänderten Tabellen
-./services.sh restart
+tools/services.sh restart
 ```
 
 `update` zählt am Ende die Module mit Update. `upgrade` installiert sie wie `install` (gleiche Schritte, gleiche Rückfrage). Ohne Angabe nimmt `upgrade` nur aktive Module mit Status `UPDATE`. Module mit `LOCAL` lässt es aus, damit ein Stand aus der Entwicklung nicht ungefragt überschrieben wird. Mit Namen (`upgrade tuxlog`) nimmt es nur diese und sagt bei den anderen, warum nichts zu tun ist.
@@ -316,7 +316,7 @@ python tools/solution.py list                      # Module mit LOCAL
 python tools/solution.py install IoTSensorNet tuxlog Kassenbuch --dry-run
 python tools/solution.py install IoTSensorNet tuxlog Kassenbuch
 python tools/metadata.py -u root -p <passwort>
-./services.sh restart
+tools/services.sh restart
 ```
 
 Danach stehen die Module auf `INSTALLED` mit `installed_from=github`, und künftige Updates laufen über `update` und `upgrade`. Die Git-Klone auf dem Server werden nicht mehr gebraucht. Sie dürfen bleiben, der Store nutzt sie nicht.
@@ -355,7 +355,7 @@ cd /usr/local/restapi && . ./init.sh >/dev/null && python tools/solution.py upda
 | `solution_id ... differs from the id ... in the catalog` | Die Adresse im Katalog zeigt auf ein anderes Modul. Adresse prüfen |
 | `'solition_id' is misspelled` | Altes `solution.json` mit Tippfehler. Im Modul auf `solution_id` korrigieren |
 | Status `ERROR` | `show <modul>` zeigt den Fehler in `Info`. Nach der Behebung `update` oder `install <modul>` |
-| neue Plugins wirken nicht | `./services.sh restart` fehlt |
+| neue Plugins wirken nicht | `tools/services.sh restart` fehlt |
 | neue Tabellen oder Felder fehlen in der Oberfläche | `tools/metadata.py` fehlt |
 | alte Plugin-Datei liegt noch in `plugins/` | `install` und `upgrade` kopieren nur und löschen nichts. Umbenannte oder entfernte Plugins von Hand in `<restapi>/plugins/` löschen und die Zeilen in `api_event_handler` prüfen |
 

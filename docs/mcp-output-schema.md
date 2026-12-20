@@ -41,7 +41,7 @@ ALTER TABLE api_mcp_tool
 ### 4.2 Install und Update
 
 - Das `ALTER TABLE` kommt in das Install- bzw. Update-Skript unter `install/db/`, an die Stelle, an der `api_mcp_tool` angelegt wird.
-- Danach `tools/metadata.py` (legt das Feld in `api_table_field` an und baut `shared/model.py` neu) und `./services.sh restart`.
+- Danach `tools/metadata.py` (legt das Feld in `api_table_field` an und baut `shared/model.py` neu) und `tools/services.sh restart`.
 - Im UI erscheint das Feld wie `input_schema` als mehrzeiliges Feld (`multiline`).
 
 ### 4.3 Lösungen

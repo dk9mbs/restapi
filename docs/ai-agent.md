@@ -243,7 +243,7 @@ Vorgabe (04.12.2026): Eine Kontextdatei kann aus `api_file` oder aus dem Dateisy
 - **Präfix ist Pflicht.** Ein Eintrag ohne Präfix ist ein Konfigurationsfehler. So ist nie unklar, woher eine Datei kommt.
 - **Fester Basisordner für `fs:`:** `<restapi>/ai/`. Der Pfad ist relativ, ohne `..`, ohne absoluten Pfad und ohne Symlink nach außen. Nach dem Auflösen (`os.path.realpath`) muss er im Basisordner liegen, sonst Fehler.
 - **Nur Textdateien:** `.md` und `.txt`, mit Größenlimit je Datei (z. B. `api_setting` `ai.context_max_bytes`).
-- **Ohne Neustart wirksam:** Kontextdateien werden bei jedem Lauf gelesen. Anders als Plugin-Code braucht eine Änderung keinen `./services.sh restart`.
+- **Ohne Neustart wirksam:** Kontextdateien werden bei jedem Lauf gelesen. Anders als Plugin-Code braucht eine Änderung keinen `tools/services.sh restart`.
 - **Lesen über die Fassade:** Der Zugriff auf das Dateisystem gehört nicht ins Plugin, sondern in einen Bereich der Fassade, z. B. `api.ai.context(path)`. Dort liegen Präfix-Auswertung und Pfadprüfung an einer Stelle.
 - **`api_file` ersetzt das Dateisystem** (Entscheidung zu Frage 7): Gibt es zu `fs:<pfad>` eine gleichnamige Datei in `api_file`, wird diese gelesen. So passt eine Instanz den Kontext einer Lösung an, ohne Git zu ändern. Pfad in `api_file`: `ai/<pfad>`, z. B. `ai/iotsensornet/CLAUDE.md` für `fs:iotsensornet/CLAUDE.md` (Entscheidung zu Frage 7, 16.12.2026). Gelesen wird mit den Rechten des Laufs. Umgesetzt im Agenten (`api_lib_ai_agent.read_context`), nicht in `api.ai.context`: `fs:` liest dort weiter genau die Datei unter `ai/`.
 

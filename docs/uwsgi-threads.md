@@ -104,7 +104,7 @@ Bewertung:
    ```
 5. Dienste neu starten (`install.sh` lädt nur `systemctl daemon-reload`):
    ```bash
-   ./services.sh restart
+   tools/services.sh restart
    ```
 6. Prüfen:
    - `journalctl -u restapi.<instance>.service` meldet `python threads support enabled` und `cores: 4` pro Worker.
@@ -117,7 +117,7 @@ Der `timeout=` im Apache-`ProxyPass` sollte etwas größer als `harakiri` sein, 
 
 ```bash
 sudo cp /etc/restapi/uwsgi.<instance>.ini.bak /etc/restapi/uwsgi.<instance>.ini
-./services.sh restart
+tools/services.sh restart
 ```
 
 Am Python-Code der restapi ändert sich nichts. Es bleibt deshalb egal, ob dabei `master` oder dieser Branch ausgecheckt ist. Ein späterer Lauf von `install.sh` auf `master` erzeugt allerdings wieder die alte `.ini`.

@@ -62,11 +62,11 @@ Danach:
 ```bash
 cd /pfad/zur/restapi
 python tools/metadata.py -u <restapi_user> -p <restapi_password>   # wenn sich Tabellen oder Felder geändert haben
-./services.sh restart
+tools/services.sh restart
 ```
 
 - **`tools/metadata.py`** baut den Metadaten-Cache (`api_table_field`) und `shared/model.py` neu auf. Das ist nötig, wenn die Lösung Tabellen oder Felder hinzufügt oder ändert.
-- **`./services.sh restart`** ist immer nötig. Jeder Worker lädt ein Plugin-Modul nur einmal, neuer Plugin-Code wird erst nach einem Neustart aktiv. Das gilt auch für den Timer- und den Msg-Dienst.
+- **`tools/services.sh restart`** ist immer nötig. Jeder Worker lädt ein Plugin-Modul nur einmal, neuer Plugin-Code wird erst nach einem Neustart aktiv. Das gilt auch für den Timer- und den Msg-Dienst.
 
 ## Regeln für `database/install.sql`
 
@@ -126,4 +126,4 @@ Zwischen dem Löschen und dem Neuanlegen der eigenen Zeilen in `install.sql` feh
 - [ ] Neue Tabellen in `api_table` mit Rechten in `api_group_permission`, nur so weit wie nötig
 - [ ] Plugin-Dateien mit dem Präfix der Lösung, keine Unterordner
 - [ ] Plugins erfüllen die Checkliste in [plugins.md](plugins.md), neue Plugins in der Form mit vier Argumenten (`execute(context, plugin_context, params, api)`, siehe [plugin-api.md](plugin-api.md))
-- [ ] Nach dem Import: `tools/metadata.py` (bei geänderten Tabellen) und `./services.sh restart`
+- [ ] Nach dem Import: `tools/metadata.py` (bei geänderten Tabellen) und `tools/services.sh restart`

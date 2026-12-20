@@ -76,7 +76,7 @@ ALTER TABLE api_process_log
 - **`user_id` beim Anlegen:** Der Timer-Dienst arbeitet als `system`, ein Thread (`AsyncWrapper`) meldet sich mit einem eigenen System-Context an. Wer die Aktion aufgerufen hat, ist nur beim Anlegen des Eintrags bekannt.
 - **Keine Geheimnisse in `output`:** Für `output_msg` gilt dieselbe Regel wie für `request_msg` (siehe [plugins.md](plugins.md), „Zugangsdaten und Konfiguration“).
 - **Status, Fehler, Zeiten** stehen schon in `api_process_log` (`status_id`, `error_text` und die vorhandenen Zeitspalten).
-- **Install:** `ALTER TABLE` ins Install- bzw. Update-Skript unter `install/db/`, danach `tools/metadata.py` und `./services.sh restart`.
+- **Install:** `ALTER TABLE` ins Install- bzw. Update-Skript unter `install/db/`, danach `tools/metadata.py` und `tools/services.sh restart`.
 
 ### 5.1 Wann geschrieben wird
 
