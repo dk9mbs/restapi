@@ -108,19 +108,28 @@ def _datacombo_by_view(context, fetch_xml):
     return rs.get_result()
 
 #
-# Option of a dropdown: id, text and group (<optgroup>, column group_name
-# of the view, empty without). The text is made of all columns except id
-# and group_name, joined with " · ",
+# Option of a dropdown: id, text and group (<optgroup>, empty without).
+# The group is made of the column group_name and all columns starting with
+# group_ (e.g. group_device), the text of all other columns except id,
+# both joined with " · " and without empty values,
 # so a view with only id and name shows the name as before.
 # Columns with "@" (e.g. category_id@name, __x@formatted_value) are added
-# by the restapi for references and formats, they are not part of the text.
+# by the restapi for references and formats, they are part of neither.
 #
 def _datacombo_options(rows):
     options=[]
     for row in rows or []:
-        text=[str(value) for key, value in row.items()
-            if key not in ('id', 'group_name') and "@" not in str(key) and str(value)!=""]
-        options.append({"id": row.get('id'), "name": " · ".join(text), "group": row.get('group_name', "")})
+        text=[]
+        group=[]
+        for key, value in row.items():
+            key=str(key)
+            if key=='id' or "@" in key or value==None or str(value)=="":
+                continue
+            if key=='group_name' or key.startswith('group_'):
+                group.append(str(value))
+            else:
+                text.append(str(value))
+        options.append({"id": row.get('id'), "name": " · ".join(text), "group": " · ".join(group)})
     return options
 
 

@@ -33,6 +33,15 @@ class TestDatacomboOptions(unittest.TestCase):
         self.assertEqual(jinjainit._datacombo_options(rows),
             [{"id": 5, "name": "Kanal 2 · Treppe", "group": "Flur EG II"}])
 
+    def test_group_from_all_group_columns(self):
+        rows=[{"id": 5, "group_name": "Bad OG", "channel": "Kanal 0", "group_device": "shellyplusi4-d48a", "name": "Licht"}]
+        self.assertEqual(jinjainit._datacombo_options(rows),
+            [{"id": 5, "name": "Kanal 0 · Licht", "group": "Bad OG · shellyplusi4-d48a"}])
+
+    def test_empty_group_column_is_skipped(self):
+        rows=[{"id": 5, "group_name": "Bad OG", "group_device": None, "name": "Licht"}]
+        self.assertEqual(jinjainit._datacombo_options(rows)[0]['group'], "Bad OG")
+
     def test_generated_and_empty_columns_are_skipped(self):
         rows=[{"id": 1, "name": "UPDATE", "category_id@name": "Tanke", "category_id@url": "/x",
             "__name@formatted_value": "UPDATE", "remark": ""}]
