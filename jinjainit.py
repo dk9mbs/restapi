@@ -12,6 +12,7 @@ from core import log
 from core.jsontools import merge
 from core.setting import Setting
 from core.context import Context
+from core.exceptions import DataViewNotFound
 
 logger=log.create_logger(__name__)
 #
@@ -72,6 +73,18 @@ def _build_query_string(context, append_args={}, **kwargs):
 def _datacomboview(table_alias, viewname, query):
     context=g.context
     table_meta=read_table_meta(context,alias=table_alias)
+
+    try:
+        view_meta=read_table_view_meta(context, table_meta['id'], viewname, 'SELECTVIEW')
+    except DataViewNotFound:
+        view_meta=None
+
+    if view_meta!=None:
+        try:
+            return _datacombo_options(_datacombo_by_view(context, view_meta['fetch_xml']))
+        except Exception as err:
+            logger.warning(f"SELECTVIEW {viewname} of {table_alias} failed, using {table_meta['desc_field_name']}: {err}")
+
     fetch_xml=f"""
     <restapi type="select">
         <table name="{ table_meta['alias'] }" alias="a"/>
@@ -83,7 +96,32 @@ def _datacomboview(table_alias, viewname, query):
     """
     fetchparser=FetchXmlParser(fetch_xml, context)
     rs=DatabaseServices.exec(fetchparser,context, fetch_mode=0)
+    return _datacombo_options(rs.get_result())
+
+#
+# SELECTVIEW of a dropdown: filter placeholders match everything,
+# the user's rights apply as in every other view
+#
+def _datacombo_by_view(context, fetch_xml):
+    fetch_xml=fetch_xml.replace("$$query$$", "%").replace("$$operator$$", "like")
+    rs=DatabaseServices.exec(FetchXmlParser(fetch_xml, context), context, fetch_mode=0)
     return rs.get_result()
+
+#
+# Option of a dropdown: id, text and group (<optgroup>, column group_name
+# of the view, empty without). The text is made of all columns except id
+# and group_name, joined with " · ",
+# so a view with only id and name shows the name as before.
+# Columns with "@" (e.g. category_id@name, __x@formatted_value) are added
+# by the restapi for references and formats, they are not part of the text.
+#
+def _datacombo_options(rows):
+    options=[]
+    for row in rows or []:
+        text=[str(value) for key, value in row.items()
+            if key not in ('id', 'group_name') and "@" not in str(key) and str(value)!=""]
+        options.append({"id": row.get('id'), "name": " · ".join(text), "group": row.get('group_name', "")})
+    return options
 
 
 def _image_by_path(context, path, **kwargs):

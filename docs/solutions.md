@@ -97,6 +97,29 @@ Das Standardformular (`$default_ui`) richtet sich nach `api_table_field.control_
 
 Die Feldzeile `sys_row_id` in `api_table_field` legt erst `tools/metadata.py` an. Ein `UPDATE api_table_field SET control_config=... WHERE name='sys_row_id'` in `install.sql` wirkt deshalb erst beim nächsten Import. `tools/metadata.py` überschreibt `control_config` nicht.
 
+### Auswahllisten (`SELECTVIEW`)
+
+Ein Verweisfeld mit Steuerelement 2 (Dropdown) zeigt die Datensätze der verwiesenen Tabelle. Gibt es für diese Tabelle eine Ansicht `default` vom Typ `SELECTVIEW` in `api_table_view`, füllt sie die Liste. Ihr Filter und ihre Sortierung gelten, Platzhalter `$$query$$` passen auf alles. Sonst zeigt die Liste `desc_field_name` aus `api_table`.
+
+| Spalte der Ansicht | Wirkung |
+|---|---|
+| `id` | Wert, der im Feld gespeichert wird |
+| `group_name` | optional: Zwischenüberschrift (`<optgroup>`), aufeinanderfolgende Zeilen mit gleichem Wert bilden eine Gruppe. Nach ihr sortieren |
+| alle anderen | Text des Eintrags, nicht leere Werte mit „ · “ verbunden. Von der restapi ergänzte Spalten mit `@` (z. B. `<feld>@name`) zählen nicht |
+
+Eine Ansicht nur mit `id` und `name` zeigt also den Namen. Beispiel mit Gruppe je Gerät:
+
+```xml
+<select>
+    <field name="id" table_alias="c" alias="id"/>
+    <field name="name" table_alias="d" alias="group_name"/>
+    <field name="channel" table_alias="c" alias="channel" func="concat" string_before="Kanal "/>
+    <field name="name" table_alias="c" alias="name"/>
+</select>
+```
+
+Läuft die Ansicht nicht (z. B. unbekanntes Feld), protokolliert die restapi eine Warnung und zeigt die Liste wie ohne Ansicht.
+
 ## Regeln für `plugins/`
 
 - **Eindeutige Dateinamen:** Alle Lösungen landen im selben Verzeichnis `<restapi>/plugins/`, und eine Datei mit gleichem Namen wird überschrieben. Verwende deshalb ein Präfix der Lösung (`iot_`, `tuxlog_`, ...).

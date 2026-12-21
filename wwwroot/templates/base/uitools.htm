@@ -151,10 +151,17 @@
         <select {{ show }} id="{{ name }}" name="{{ name }}" class="form-select form-select-sm" aria-label=".form-select-sm example" onchange="setDataStatus(true, '');">
         <option value=""></option>
         {% for option in datacomboview(table_alias,view_name,query) -%}
+            {# group_name of the SELECTVIEW: one optgroup per run of equal groups #}
+            {% if option['group'] and (loop.first or loop.previtem['group']!=option['group']) -%}
+                <optgroup label="{{ option['group'] | e }}">
+            {% endif -%}
             {% if option['id']==value -%}
-                <option selected value="{{ option['id'] }}">{{ option['name'] }}</option>
+                <option selected value="{{ option['id'] }}">{{ option['name'] | e }}</option>
             {% else -%}
-                <option value="{{ option['id'] }}">{{ option['name'] }}</option>
+                <option value="{{ option['id'] }}">{{ option['name'] | e }}</option>
+            {% endif -%}
+            {% if option['group'] and (loop.last or loop.nextitem['group']!=option['group']) -%}
+                </optgroup>
             {% endif -%}
         {% endfor -%}
         {{ caller() }}
