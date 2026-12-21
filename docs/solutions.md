@@ -104,15 +104,19 @@ Ein Verweisfeld mit Steuerelement 2 (Dropdown) zeigt die Datensätze der verwies
 | Spalte der Ansicht | Wirkung |
 |---|---|
 | `id` | Wert, der im Feld gespeichert wird |
-| `group_name` | optional: Zwischenüberschrift (`<optgroup>`), aufeinanderfolgende Zeilen mit gleichem Wert bilden eine Gruppe. Nach ihr sortieren |
-| alle anderen | Text des Eintrags, nicht leere Werte mit „ · “ verbunden. Von der restapi ergänzte Spalten mit `@` (z. B. `<feld>@name`) zählen nicht |
+| `group_name` | optional: Zwischenüberschrift (`<optgroup>`), aufeinanderfolgende Zeilen mit gleicher Überschrift bilden eine Gruppe. Nach ihr sortieren |
+| `group_…` | optional: weitere Teile der Überschrift (z. B. `group_device`), in Spaltenreihenfolge an `group_name` angehängt |
+| alle anderen | Text des Eintrags |
 
-Eine Ansicht nur mit `id` und `name` zeigt also den Namen. Beispiel mit Gruppe je Gerät:
+Überschrift und Text verbinden die nicht leeren Werte mit „ · “. Von der restapi ergänzte Spalten mit `@` (z. B. `<feld>@name`) zählen bei keinem von beiden.
+
+Eine Ansicht nur mit `id` und `name` zeigt also den Namen. Beispiel mit Gruppe je Gerät, Überschrift „Gerätename · Geräte-ID“:
 
 ```xml
 <select>
     <field name="id" table_alias="c" alias="id"/>
     <field name="name" table_alias="d" alias="group_name"/>
+    <field name="id" table_alias="d" alias="group_device"/>
     <field name="channel" table_alias="c" alias="channel" func="concat" string_before="Kanal "/>
     <field name="name" table_alias="c" alias="name"/>
 </select>
