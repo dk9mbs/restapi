@@ -40,7 +40,6 @@ class Login(Resource):
             username=request.form.get("restapi_username")
             password=request.form.get("restapi_password")
 
-        log.create_logger(__name__).info(f"{username} {password}")
         connection=AppInfo.create_connection()
         try:
             session_id=AppInfo.login(username, password, connection=connection)
