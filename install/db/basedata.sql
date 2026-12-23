@@ -46,6 +46,7 @@ INSERT IGNORE INTO api_table_field_control(id,name,control,control_config) VALUE
 INSERT IGNORE INTO api_table_field_control(id,name,control,control_config) VALUES (18,'Multiline','TEXTAREA','{}');
 INSERT IGNORE INTO api_table_field_control(id,name,control,control_config) VALUES (19,'Yes No','BOOLEAN','{}');
 INSERT IGNORE INTO api_table_field_control(id,name,control,control_config) VALUES (20,'Dropdown (Feste Liste)','SELECTLIST','{}');
+INSERT IGNORE INTO api_table_field_control(id,name,control,control_config) VALUES (21,'Dropdown (Suche)','SELECTSEARCH','{}');
 INSERT IGNORE INTO api_table_field_control(id,name,control,control_config) VALUES (100,'nicEdit','NIC-EDIT','{}');
 INSERT IGNORE INTO api_table_field_control(id,name,control,control_config) VALUES (101,'ace Edit','ACE-EDIT','{}');
 INSERT IGNORE INTO api_table_field_control(id,name,control,control_config) VALUES (200,'SubTable','SUB-TABLE','{}');
@@ -71,6 +72,7 @@ UPDATE api_table_field_control SET control_config='{"type": "week"}' WHERE id=17
 UPDATE api_table_field_control SET control_config='{}' WHERE id=18;
 UPDATE api_table_field_control SET control_config='{"true_value": -1}' WHERE id=19;
 UPDATE api_table_field_control SET control_config='{}' WHERE id=20;
+UPDATE api_table_field_control SET control_config='{}' WHERE id=21;
 
 UPDATE api_table_field_control SET control_config='{}' WHERE id=100;
 UPDATE api_table_field_control SET control_config='{}' WHERE id=101;
@@ -2431,6 +2433,328 @@ UPDATE api_file SET text='
         ajax.send(formdata);
     }
 ' WHERE path='wwwroot/js/restapi_form.js';
+
+
+/* searchable dropdown (control 21, SELECTSEARCH) */
+INSERT IGNORE INTO api_file (name,path,text,mode,mime_type) VALUES 
+    ('restapi_combobox.js','wwwroot/js/restapi_combobox.js','','text','text/js');
+
+INSERT IGNORE INTO api_group_rec_permission(type_id, group_id, table_id, record_id_int, mode_read) VALUES(
+   1, 100,20, (SELECT id FROM api_file WHERE path='wwwroot/js/restapi_combobox.js'), -1);
+
+UPDATE api_file SET text='
+    // do not change this code!
+    // see basedata.sql
+    //
+    // Searchable dropdown (control SELECTSEARCH) for every
+    // <select data-restapi-combobox="1">. The select stays in the form and
+    // holds the value, this script only puts a search on top of it.
+    // Without this script the normal dropdown is shown.
+    //
+    // ASCII only, no backslash and no single quote: this code is a string in basedata.sql
+    var restapiCombobox=(function() {
+        var css=[
+            ".restapi-combo {position: relative;}",
+            ".restapi-combo-button {display: block; text-align: left; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-height: calc(1.5em + .5rem + 2px);}",
+            ".restapi-combo-button.restapi-combo-clearable {padding-right: 4rem;}",
+            ".restapi-combo-clear {position: absolute; right: 2rem; top: 0; bottom: 0; padding: 0 .5rem; border: 0; background: transparent; color: #6c757d; font-size: 1.1rem; line-height: 1;}",
+            ".restapi-combo-clear:hover {color: #212529;}",
+            ".restapi-combo-panel {position: absolute; left: 0; right: 0; z-index: 1000; padding: .25rem; background: #fff; border: 1px solid #ced4da; border-radius: .25rem; box-shadow: 0 .5rem 1rem rgba(0,0,0,.15);}",
+            ".restapi-combo-list {overflow-y: auto; margin-top: .25rem; font-size: .875rem;}",
+            ".restapi-combo-group {padding: .35rem .5rem .1rem; font-weight: bold; color: #6c757d;}",
+            ".restapi-combo-option {padding: .25rem .5rem; border-radius: .2rem; cursor: pointer; overflow-wrap: anywhere;}",
+            ".restapi-combo-group ~ .restapi-combo-option.restapi-combo-grouped {padding-left: 1.25rem;}",
+            ".restapi-combo-option[aria-selected=true] {font-weight: bold;}",
+            ".restapi-combo-option.restapi-combo-active {background: #0d6efd; color: #fff;}",
+            ".restapi-combo-empty {padding: .25rem .5rem; color: #6c757d;}"
+        ].join(" ");
+
+        function element(tag, className, parent) {
+            var el=document.createElement(tag);
+            el.className=className;
+            if (parent) parent.appendChild(el);
+            return el;
+        }
+
+        function groupOf(option) {
+            return option.parentNode.tagName=="OPTGROUP" ? option.parentNode.label : "";
+        }
+
+        // every word must be in group, text or id, in any order.
+        // Numeric ids only match as a whole, otherwise "kanal 1" finds id 12, 31, ...
+        function matches(option, query) {
+            if (query=="") return true;
+            var id=option.value.toLowerCase();
+            if (id==query) return true;
+            var text=(groupOf(option)+" "+option.text+(/^[0-9]+$/.test(id) ? "" : " "+id)).toLowerCase();
+            return query.split(" ").every(function(word) { return text.indexOf(word)>=0; });
+        }
+
+        function enhance(select) {
+            if (select.restapiCombo) return;
+
+            var options=[];     // visible options: {option, el}
+            var active=-1;
+            var listId=select.id+"_combo_list";
+
+            var root=element("div", "restapi-combo");
+            select.parentNode.insertBefore(root, select);
+            root.appendChild(select);
+            select.style.display="none";
+
+            var button=element("button", "form-select form-select-sm restapi-combo-button", root);
+            button.type="button";
+            button.id=select.id+"_combo";
+            button.setAttribute("aria-haspopup", "listbox");
+            button.setAttribute("aria-expanded", "false");
+
+            var clear=element("button", "restapi-combo-clear", root);
+            clear.type="button";
+            clear.tabIndex=-1;
+            clear.textContent=String.fromCharCode(215);
+            clear.title="Auswahl leeren";
+            clear.setAttribute("aria-label", "Auswahl leeren");
+
+            var panel=element("div", "restapi-combo-panel", root);
+            panel.hidden=true;
+
+            // no name: the search text is not part of the form data
+            var input=element("input", "form-control form-control-sm", panel);
+            input.type="text";
+            input.placeholder="Suchen ...";
+            input.autocomplete="off";
+            input.spellcheck=false;
+            input.setAttribute("role", "combobox");
+            input.setAttribute("aria-label", "Suchen");
+            input.setAttribute("aria-autocomplete", "list");
+            input.setAttribute("aria-expanded", "true");
+            input.setAttribute("aria-controls", listId);
+
+            var list=element("div", "restapi-combo-list", panel);
+            list.id=listId;
+            list.setAttribute("role", "listbox");
+
+            // the label belongs to the visible button now
+            Array.prototype.forEach.call(select.labels || [], function(label) {
+                label.id=label.id || select.id+"_combo_label";
+                button.setAttribute("aria-labelledby", label.id+" "+button.id);
+                label.htmlFor=button.id;
+                // like a normal select: a click on the label sets the focus, but does not open the list
+                label.addEventListener("click", function(event) {
+                    event.preventDefault();
+                    button.focus();
+                });
+            });
+
+            function hasEmptyOption() {
+                return Array.prototype.some.call(select.options, function(o) { return o.value==""; });
+            }
+
+            function sync() {
+                var option=select.options[select.selectedIndex];
+                var text="";
+                if (option && option.value!="") {
+                    text=(groupOf(option)!="" ? groupOf(option)+" "+String.fromCharCode(183)+" " : "")+option.text;
+                }
+                button.textContent=text;
+                button.title=text;
+                button.disabled=select.disabled;
+                clear.hidden=select.disabled || select.value=="" || !hasEmptyOption();
+                button.classList.toggle("restapi-combo-clearable", !clear.hidden);
+            }
+
+            function setValue(option) {
+                if (option.selected) return;
+                option.selected=true;
+                // runs the onchange of the select (setDataStatus) and sync()
+                select.dispatchEvent(new Event("change", {bubbles: true}));
+            }
+
+            function clearValue() {
+                if (clear.hidden) return;
+                setValue(Array.prototype.find.call(select.options, function(o) { return o.value==""; }));
+            }
+
+            function setActive(index) {
+                if (options[active]) options[active].el.classList.remove("restapi-combo-active");
+                active=index;
+                if (!options[active]) {
+                    input.removeAttribute("aria-activedescendant");
+                    return;
+                }
+                var el=options[active].el;
+                el.classList.add("restapi-combo-active");
+                input.setAttribute("aria-activedescendant", el.id);
+                // scroll only the list, not the page
+                if (active==0) {
+                    list.scrollTop=0;
+                } else if (el.offsetTop-list.offsetTop<list.scrollTop) {
+                    list.scrollTop=el.offsetTop-list.offsetTop;
+                } else if (el.offsetTop-list.offsetTop+el.offsetHeight>list.scrollTop+list.clientHeight) {
+                    list.scrollTop=el.offsetTop-list.offsetTop+el.offsetHeight-list.clientHeight;
+                }
+            }
+
+            function render() {
+                var query=input.value.toLowerCase().split(" ").filter(Boolean).join(" ");
+                var lastGroup=null;
+                var selected=0;
+                options=[];
+                list.textContent="";
+
+                Array.prototype.forEach.call(select.options, function(option) {
+                    if (option.value=="" || !matches(option, query)) return;
+                    var group=groupOf(option);
+                    if (group!="" && option.parentNode!=lastGroup) {
+                        element("div", "restapi-combo-group", list).textContent=group;
+                    }
+                    lastGroup=option.parentNode;
+
+                    var el=element("div", "restapi-combo-option"+(group!="" ? " restapi-combo-grouped" : ""), list);
+                    el.id=listId+"_"+options.length;
+                    el.textContent=option.text;
+                    el.title="ID: "+option.value;
+                    el.setAttribute("role", "option");
+                    el.setAttribute("aria-selected", option.selected ? "true" : "false");
+                    if (option.selected) selected=options.length;
+                    options.push({option: option, el: el});
+                });
+
+                if (options.length==0) {
+                    element("div", "restapi-combo-empty", list).textContent="Keine Treffer";
+                }
+                active=-1;
+                setActive(query=="" ? selected : 0);
+            }
+
+            // opens upwards if there is more space between the fixed navbar and the button
+            function place() {
+                var nav=document.querySelector(".fixed-top");
+                var footer=document.querySelector(".fixed-bottom");
+                var rect=button.getBoundingClientRect();
+                var above=rect.top-(nav ? nav.getBoundingClientRect().bottom : 0);
+                var below=(footer ? footer.getBoundingClientRect().top : window.innerHeight)-rect.bottom;
+                var up=below<300 && above>below;
+                panel.style.top=up ? "auto" : "calc(100% + 2px)";
+                panel.style.bottom=up ? "calc(100% + 2px)" : "auto";
+                list.style.maxHeight=Math.max(100, Math.min(320, (up ? above : below)-60))+"px";
+            }
+
+            function open(text) {
+                if (select.disabled || !panel.hidden) return;
+                input.value=text;
+                panel.hidden=false;
+                button.setAttribute("aria-expanded", "true");
+                place();
+                render();
+                input.focus({preventScroll: true});
+            }
+
+            function close(focusButton) {
+                if (panel.hidden) return;
+                if (focusButton) button.focus({preventScroll: true});
+                panel.hidden=true;
+                button.setAttribute("aria-expanded", "false");
+            }
+
+            function choose(index) {
+                if (!options[index]) return;
+                var option=options[index].option;
+                close(true);
+                setValue(option);
+            }
+
+            button.addEventListener("click", function() {
+                if (panel.hidden) open(""); else close(true);
+            });
+
+            button.addEventListener("keydown", function(event) {
+                if (event.ctrlKey || event.metaKey || event.altKey) return;
+                if (event.key=="ArrowDown" || event.key=="ArrowUp") {
+                    event.preventDefault();
+                    open("");
+                } else if (event.key=="Delete" || event.key=="Backspace") {
+                    event.preventDefault();
+                    clearValue();
+                } else if (event.key.length==1 && event.key!=" ") {
+                    event.preventDefault();
+                    open(event.key);
+                }
+            });
+
+            clear.addEventListener("click", function() {
+                close(false);
+                clearValue();
+                button.focus({preventScroll: true});
+            });
+
+            input.addEventListener("input", render);
+
+            // typing in the search is no change of the record
+            input.addEventListener("change", function(event) { event.stopPropagation(); });
+
+            input.addEventListener("keydown", function(event) {
+                if (event.isComposing) return;
+                if (event.key=="ArrowDown") {
+                    event.preventDefault();
+                    setActive(Math.min(active+1, options.length-1));
+                } else if (event.key=="ArrowUp") {
+                    event.preventDefault();
+                    setActive(Math.max(active-1, 0));
+                } else if (event.key=="Enter") {
+                    // never submits the form
+                    event.preventDefault();
+                    choose(active);
+                } else if (event.key=="Escape") {
+                    event.preventDefault();
+                    close(true);
+                } else if (event.key=="Tab") {
+                    // focus back to the button, the browser goes on from there
+                    close(true);
+                }
+            });
+
+            // keeps the focus in the search while clicking or scrolling in the list
+            list.addEventListener("mousedown", function(event) { event.preventDefault(); });
+
+            list.addEventListener("click", function(event) {
+                choose(options.findIndex(function(o) { return o.el==event.target; }));
+            });
+
+            root.addEventListener("focusout", function(event) {
+                if (!root.contains(event.relatedTarget)) close(false);
+            });
+
+            document.addEventListener("mousedown", function(event) {
+                if (!root.contains(event.target)) close(false);
+            });
+
+            select.addEventListener("change", sync);
+            select.restapiCombo={sync: sync};
+            sync();
+        }
+
+        function init(parent) {
+            Array.prototype.forEach.call((parent || document).querySelectorAll("select[data-restapi-combobox]"), enhance);
+        }
+
+        document.addEventListener("DOMContentLoaded", function() {
+            var style=document.createElement("style");
+            style.textContent=css;
+            document.head.appendChild(style);
+            init();
+        });
+
+        // the browser may restore form values after DOMContentLoaded (back button)
+        window.addEventListener("pageshow", function() {
+            Array.prototype.forEach.call(document.querySelectorAll("select[data-restapi-combobox]"), function(select) {
+                if (select.restapiCombo) select.restapiCombo.sync();
+            });
+        });
+
+        return {init: init};
+    })();
+' WHERE path='wwwroot/js/restapi_combobox.js';
 
 
 

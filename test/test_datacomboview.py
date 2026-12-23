@@ -118,7 +118,7 @@ class TestDatacomboview(unittest.TestCase):
 
 
 class TestDataSelectTemplate(unittest.TestCase):
-    def _render(self, options, value):
+    def _render(self, options, value, args=""):
         env=jinja2.Environment(loader=jinja2.FileSystemLoader(WWWROOT), autoescape=False)
         env.filters['value_from_json']=jinjainit._filter_value_from_json
         env.globals['datacomboview']=lambda table_alias, view_name, query: options
@@ -126,7 +126,7 @@ class TestDataSelectTemplate(unittest.TestCase):
         # debug output of the macro off
         env.globals['get_debug_level']=lambda *args, **kwargs: 99
         template=env.from_string("""{% import "templates/base/uitools.htm" as forms -%}
-            {% call forms.data_select("f", "", value, "dummy", "default", "%") %}{% endcall %}""")
+            {% call forms.data_select("f", "", value, "dummy", "default", "%"ARGS) %}{% endcall %}""".replace("ARGS", args))
         return " ".join(template.render(value=value).split())
 
     def test_optgroups(self):
@@ -142,6 +142,14 @@ class TestDataSelectTemplate(unittest.TestCase):
         html=self._render([{"id": 1, "name": "a & b", "group": ""}], 0)
         self.assertNotIn("optgroup", html)
         self.assertIn('<option value="1">a &amp; b</option>', html)
+
+    def test_search_only_adds_the_attribute(self):
+        options=[{"id": 1, "name": "a", "group": "G1"}, {"id": 2, "name": "b", "group": ""}]
+        plain=self._render(options, 2)
+        search=self._render(options, 2, ", search=true")
+        self.assertNotIn("data-restapi-combobox", plain)
+        self.assertEqual(search.count('data-restapi-combobox="1" '), 1)
+        self.assertEqual(search.replace('data-restapi-combobox="1" ', ''), plain)
 
 
 if __name__=='__main__':
