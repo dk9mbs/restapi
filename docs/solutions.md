@@ -122,6 +122,8 @@ Eine Ansicht nur mit `id` und `name` zeigt also den Namen. Beispiel mit Gruppe j
 </select>
 ```
 
+Steht der gespeicherte Wert nicht in der Liste (Datensatz gelöscht oder durch die Ansicht gefiltert), zeigt das Dropdown ihn mit dem Zusatz „(nicht in der Liste)“ und behält ihn beim Speichern.
+
 Läuft die Ansicht nicht (z. B. unbekanntes Feld), protokolliert die restapi eine Warnung und zeigt die Liste wie ohne Ansicht.
 
 ### Dropdown mit Suche (Steuerelement 21)
