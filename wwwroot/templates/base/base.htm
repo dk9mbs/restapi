@@ -13,6 +13,8 @@
         var appId="{{ context.get_arg('app_id',1) }}";
         var pagemode="{{ pagemode }}";
         var dirtyData=false;
+        // inside the shell (/ui/home) the tree is the navigator
+        if (window.top!==window.self) { document.documentElement.classList.add('in-shell'); }
     </script>
 
     <script src="/api/v1.0/file/wwwroot/js/restapi_form.js" lang="javascript"></script>
@@ -69,6 +71,7 @@
     body {
         padding-top: 70px;padding-bottom: 50px;
     }
+    html.in-shell .shell-hide { display: none !important; }
     </style>
     <!-- End add on styles -->
 
@@ -142,7 +145,7 @@
         {% endif %}
     </ul>
 
-    <span class="navbar-text">|</span>
+    <span class="navbar-text shell-hide">|</span>
 
     <ul class="navbar-nav me-auto mb-2 mb-lg-0">
         <!--
@@ -159,7 +162,7 @@
           </ul>
         </li>
         -->
-        <li class="nav-item active">
+        <li class="nav-item active shell-hide">
             <a class="nav-link" href="#" onclick="window.location='/ui/home';return false;"> Navigator <span class="sr-only"></span></a>
         </li>
       </ul>
