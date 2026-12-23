@@ -7,6 +7,10 @@
 
 {% block head %}
     {{ super() }}
+    <script>
+    // session expired inside the shell: log in in the whole window
+    if (window.top!==window.self) { window.top.location.href='/ui/login?redirect=/ui/home'; }
+    </script>
 {% endblock %}
 
 {% block content %}

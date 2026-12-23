@@ -1,0 +1,81 @@
+<!DOCTYPE html>
+<html lang="de">
+<head>
+    <title>Start</title>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1, shrink-to-fit=no">
+
+    <script src="/api/v1.0/file/wwwroot/js/restapi_form.js" lang="javascript"></script>
+
+    <!-- Bootstrap CSS (same look as lists and forms in the content area) -->
+    <link href="https://cdn.jsdelivr.net/npm/bootstrap@5.0.2/dist/css/bootstrap.min.css" rel="stylesheet" integrity="sha384-EVSTQN3/azprG1Anm3QDgpJLIm9Nao0Yz1ztcQTwFspd3yD65VohhpuuCOmLASjC" crossorigin="anonymous">
+
+    <!-- axios (used by uploadFile in restapi_form.js) -->
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/axios/0.24.0/axios.min.js" integrity="sha512-u9akINsQsAkG9xjc1cnGF4zw5TFDwkxuc9vUp5dltDWYCSmyd0meygbvgXrlc/z7/o4a19Fb5V0OUE58J7dcyw==" crossorigin="anonymous" referrerpolicy="no-referrer"></script>
+
+    <style>
+    body { padding: 16px; }
+    .card { height: 100%; }
+    </style>
+</head>
+<body>
+
+<h4 class="mb-3">Start</h4>
+
+<div class="row g-3 mb-4">
+    <div class="col-12 col-md-6 col-xl-4">
+        <div class="card">
+            <div class="card-body">
+                <h5 class="card-title">Datei Upload</h5>
+                <form method="POST" name="formfileupload" id="formfileupload" action="/api/v1.0/file?redirect=/ui/start" enctype="multipart/form-data">
+                    <input class="form-control form-control-sm mb-2" id="file" name="file" type="file" multiple/>
+                    <progress id="progressBar" value="0" max="100" style="width:100%;"></progress>
+                    <p id="status"></p>
+                    <p id="loaded_n_total"></p>
+                </form>
+                <button class="btn btn-sm btn-primary" onclick="uploadFile();return false;">Upload</button>
+            </div>
+        </div>
+    </div>
+
+    <div class="col-12 col-md-6 col-xl-4">
+        <div class="card">
+            <div class="card-body">
+                <h5 class="card-title">Daten Import</h5>
+                <form method="POST" name="formfileimport" id="formfileimport" action="/api/v1.0/import?redirect=/ui/start" enctype="multipart/form-data">
+                    <select id="type_id" name="type_id" class="form-select form-select-sm mb-2">
+                        <option selected value=""></option>
+                        <option value="cty">CTY.DAT (HAM)</option>
+                        <option value="adif">ADIF Datei (HAM)</option>
+                        <option value="csvmt940">CSVMT940 Bank Datei</option>
+                        <option value="desadv">Export IDOC DESADV (DELVRY)</option>
+                    </select>
+                    <input class="form-control form-control-sm mb-2" id="file_import" name="file" type="file"/>
+                    <input class="btn btn-sm btn-primary" type="submit" value="Import">
+                </form>
+            </div>
+        </div>
+    </div>
+</div>
+
+<h5>Anwendungen</h5>
+<div class="row g-3">
+{% for app in tree -%}
+    <div class="col-12 col-md-6 col-xl-4">
+        <div class="card">
+            <div class="card-body">
+                <h6 class="card-title">{{ escape_html(app['name']) }}</h6>
+                {% if app['description'] %}<p class="card-text text-muted small">{{ escape_html(app['description']) }}</p>{% endif %}
+                <ul class="list-unstyled mb-0 small">
+                {% for item in app['children'] -%}
+                    <li><a href="{{ escape_html(item['url']) }}">{{ escape_html(item['name']) }}</a></li>
+                {% endfor -%}
+                </ul>
+            </div>
+        </div>
+    </div>
+{% endfor -%}
+</div>
+
+</body>
+</html>

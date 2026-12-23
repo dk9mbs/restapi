@@ -198,6 +198,7 @@ AppInfo.get_api("ui").add_resource(ui.data.dataformlist.get_endpoint(), "/v1.0/d
 #
 AppInfo.get_api("ui").add_resource(ui.login.get_endpoint(), "/login", methods=['GET'])
 AppInfo.get_api("ui").add_resource(ui.uihome.get_endpoint(), "/home", methods=['GET'])
+AppInfo.get_api("ui").add_resource(ui.uihome.get_start_endpoint(), "/start", methods=['GET'])
 #
 # endpoint for static and dynamic portal content
 #

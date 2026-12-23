@@ -1,0 +1,379 @@
+<!DOCTYPE html>
+<html lang="de">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>restAPI</title>
+<script>
+// The shell never runs inside its own content frame (e.g. after a redirect to /ui/home).
+if (window.top!==window.self) { window.location.replace('/ui/start'); }
+</script>
+<style>
+:root {
+    --shell-bg: #f3f5f7;
+    --bar-bg: #2b3440;
+    --bar-fg: #e8ecf0;
+    --tree-bg: #ffffff;
+    --tree-fg: #1f2933;
+    --tree-hover: #e8eef5;
+    --tree-active: #d3e3f8;
+    --tree-active-bar: #0a6ed1;
+    --border: #d5dbe1;
+    --muted: #6b7783;
+    --tree-width: 280px;
+}
+* { box-sizing: border-box; }
+html, body { height: 100%; margin: 0; }
+body {
+    display: grid;
+    grid-template-rows: 40px 1fr;
+    grid-template-columns: var(--tree-width) 5px 1fr;
+    grid-template-areas: "bar bar bar" "tree split main";
+    font: 14px/1.4 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+    color: var(--tree-fg);
+    background: var(--shell-bg);
+}
+body.tree-hidden { grid-template-columns: 0 0 1fr; }
+body.tree-hidden #tree-pane, body.tree-hidden #splitter { display: none; }
+
+/* top bar */
+#bar {
+    grid-area: bar;
+    display: flex; align-items: center; gap: 12px;
+    padding: 0 12px;
+    background: var(--bar-bg); color: var(--bar-fg);
+}
+#bar button, #bar a {
+    background: none; border: 1px solid transparent; border-radius: 4px;
+    color: inherit; font: inherit; padding: 4px 8px; cursor: pointer; text-decoration: none;
+}
+#bar button:hover, #bar a:hover { border-color: rgba(255,255,255,.35); }
+#bar .title { font-weight: 600; }
+#bar .crumb { color: #b8c2cc; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; flex: 1; }
+#bar .user { color: #b8c2cc; }
+
+/* tree */
+#tree-pane {
+    grid-area: tree;
+    display: flex; flex-direction: column;
+    min-width: 0;
+    background: var(--tree-bg);
+    border-right: 1px solid var(--border);
+}
+#tree-tools { display: flex; gap: 4px; padding: 8px; border-bottom: 1px solid var(--border); }
+#tree-filter {
+    flex: 1; min-width: 0; padding: 4px 8px;
+    border: 1px solid var(--border); border-radius: 4px; font: inherit;
+}
+#tree-tools button {
+    border: 1px solid var(--border); background: #fff; border-radius: 4px;
+    cursor: pointer; padding: 0 6px; font: inherit;
+}
+#tree { flex: 1; overflow: auto; padding: 4px 0; margin: 0; list-style: none; }
+#tree ul { list-style: none; margin: 0; padding: 0; }
+#tree .node {
+    display: flex; align-items: center; gap: 4px; width: 100%;
+    padding: 3px 8px; border: 0; background: none;
+    font: inherit; color: inherit; text-align: left; text-decoration: none;
+    cursor: pointer; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+    border-left: 3px solid transparent;
+}
+#tree .node:hover { background: var(--tree-hover); }
+#tree .node:focus-visible { outline: 2px solid var(--tree-active-bar); outline-offset: -2px; }
+#tree .leaf { padding-left: 30px; }
+#tree .leaf.active { background: var(--tree-active); border-left-color: var(--tree-active-bar); font-weight: 600; }
+#tree .caret { display: inline-block; width: 14px; transition: transform .12s; color: var(--muted); font-size: 10px; }
+#tree li[aria-expanded="true"] > .node .caret { transform: rotate(90deg); }
+#tree li[aria-expanded="false"] > ul { display: none; }
+#tree .hidden { display: none; }
+#tree mark { background: #fff2a8; padding: 0; }
+#tree-empty { padding: 8px 12px; color: var(--muted); display: none; }
+
+/* splitter */
+#splitter { grid-area: split; cursor: col-resize; background: transparent; }
+#splitter:hover, #splitter.dragging { background: var(--tree-active); }
+
+/* content */
+#main { grid-area: main; position: relative; min-width: 0; }
+#content { position: absolute; inset: 0; width: 100%; height: 100%; border: 0; background: #fff; }
+body.resizing #content { pointer-events: none; }   /* keeps mouse events while dragging */
+</style>
+</head>
+<body>
+
+<header id="bar">
+    <button type="button" id="toggle-tree" title="Navigation ein-/ausblenden (Strg+B)" aria-controls="tree-pane">&#9776;</button>
+    <span class="title">restAPI</span>
+    <span class="crumb" id="crumb"></span>
+    <span class="user">{{ username }}</span>
+    <a href="/ui/start" target="content" title="Startseite">Start</a>
+    <form method="post" action="/api/v1.0/core/logoff?redirect=/ui/login" style="margin:0">
+        <button type="submit">Abmelden</button>
+    </form>
+</header>
+
+<nav id="tree-pane" aria-label="Navigation">
+    <div id="tree-tools">
+        <input id="tree-filter" type="search" placeholder="Suchen (Strg+K)" autocomplete="off">
+        <button type="button" id="expand-all" title="Alles aufklappen">+</button>
+        <button type="button" id="collapse-all" title="Alles zuklappen">&minus;</button>
+    </div>
+    <ul id="tree" role="tree"></ul>
+    <div id="tree-empty">Keine Treffer</div>
+</nav>
+
+<div id="splitter" role="separator" aria-orientation="vertical" title="Breite ziehen, Doppelklick: Standard"></div>
+
+<main id="main">
+    <iframe id="content" name="content" title="Inhalt"></iframe>
+</main>
+
+<script>
+(function () {
+    'use strict';
+
+    const TREE = {{ tree | tojson }};
+    const START_URL = '/ui/start';
+    const KEY_OPEN = 'restapi.shell.open';
+    const KEY_WIDTH = 'restapi.shell.width';
+    const KEY_HIDDEN = 'restapi.shell.hidden';
+    const KEY_LAST = 'restapi.shell.last';
+
+    const treeEl = document.getElementById('tree');
+    const frame = document.getElementById('content');
+    const filterEl = document.getElementById('tree-filter');
+    const crumbEl = document.getElementById('crumb');
+    const leaves = [];          // {el, li, url, path, name, appName}
+
+    // ---- persisted state -------------------------------------------------
+    function load(key, def) {
+        try { const v = localStorage.getItem(key); return v === null ? def : JSON.parse(v); }
+        catch (e) { return def; }
+    }
+    function save(key, val) {
+        try { localStorage.setItem(key, JSON.stringify(val)); } catch (e) { /* private mode */ }
+    }
+    const openNodes = new Set(load(KEY_OPEN, []));
+
+    // ---- build the tree --------------------------------------------------
+    function el(tag, attrs, text) {
+        const e = document.createElement(tag);
+        for (const k in attrs || {}) e.setAttribute(k, attrs[k]);
+        if (text !== undefined) e.textContent = text;
+        return e;
+    }
+
+    for (const app of TREE) {
+        const li = el('li', {'role': 'treeitem', 'data-id': app.id,
+                             'aria-expanded': openNodes.has(app.id) ? 'true' : 'false'});
+        const btn = el('button', {'type': 'button', 'class': 'node folder'});
+        btn.append(el('span', {'class': 'caret', 'aria-hidden': 'true'}, '\u25B6'), el('span', {'class': 'label'}, app.name));
+        btn.addEventListener('click', () => toggle(li));
+        const ul = el('ul', {'role': 'group'});
+        for (const item of app.children) {
+            const ili = el('li', {'role': 'none'});
+            const a = el('a', {'class': 'node leaf', 'role': 'treeitem', 'href': item.url,
+                               'target': 'content', 'title': item.name});
+            a.append(el('span', {'class': 'label'}, item.name));
+            a.addEventListener('click', (ev) => {
+                if (ev.ctrlKey || ev.metaKey || ev.shiftKey || ev.button !== 0) return; // new tab etc.
+                ev.preventDefault();
+                navigate(item.url);
+            });
+            ili.append(a);
+            ul.append(ili);
+            leaves.push({el: a, li: ili, url: item.url, path: pathOf(item.url),
+                         name: item.name, appName: app.name, appLi: li});
+        }
+        li.append(btn, ul);
+        treeEl.append(li);
+    }
+
+    function toggle(li, force) {
+        const open = force !== undefined ? force : li.getAttribute('aria-expanded') !== 'true';
+        li.setAttribute('aria-expanded', open ? 'true' : 'false');
+        if (open) openNodes.add(li.dataset.id); else openNodes.delete(li.dataset.id);
+        save(KEY_OPEN, [...openNodes]);
+    }
+
+    document.getElementById('expand-all').addEventListener('click', () =>
+        treeEl.querySelectorAll(':scope > li').forEach(li => toggle(li, true)));
+    document.getElementById('collapse-all').addEventListener('click', () =>
+        treeEl.querySelectorAll(':scope > li').forEach(li => toggle(li, false)));
+
+    // ---- content frame & URL sync ----------------------------------------
+    function pathOf(url) {
+        try { return new URL(url, location.origin).pathname; } catch (e) { return url; }
+    }
+
+    // Only same-origin relative paths go into the frame.
+    function safeUrl(url) {
+        if (!url || url[0] !== '/' || url.startsWith('//')) return START_URL;
+        return url;
+    }
+
+    function navigate(url) {
+        frame.src = safeUrl(url);
+    }
+
+    // Best match: navigation item with the longest path that prefixes the frame's path.
+    // A form (/api/v1.0/data/<table>/<id>) is mapped to the list of its table.
+    function matchLeaf(path) {
+        let best = null, bestLen = -1;
+        let table = null;
+        const m = path.match(/^\/api\/v1\.0\/(?:data|view)\/([^/]+)/) || path.match(/^\/ui\/v1\.0\/data\/view\/([^/]+)/);
+        if (m) table = m[1];
+        for (const lf of leaves) {
+            if (path.startsWith(lf.path) && lf.path.length > bestLen) { best = lf; bestLen = lf.path.length; }
+        }
+        if (!best && table) {
+            best = leaves.find(lf => lf.path.startsWith('/ui/v1.0/data/view/' + table + '/')) || null;
+        }
+        return best;
+    }
+
+    function markActive(leaf) {
+        leaves.forEach(lf => { lf.el.classList.remove('active'); lf.el.removeAttribute('aria-current'); });
+        if (!leaf) return;
+        leaf.el.classList.add('active');
+        leaf.el.setAttribute('aria-current', 'page');
+        if (leaf.appLi.getAttribute('aria-expanded') !== 'true') toggle(leaf.appLi, true);
+        leaf.el.scrollIntoView({block: 'nearest'});
+    }
+
+    frame.addEventListener('load', () => {
+        let loc, title = '';
+        try {
+            loc = frame.contentWindow.location;
+            title = frame.contentDocument.title || '';
+        } catch (e) { return; }  // foreign origin: nothing to sync
+        const url = loc.pathname + loc.search;
+        if (loc.pathname === '/ui/login') {   // session expired inside the frame
+            window.location.href = '/ui/login?redirect=/ui/home';
+            return;
+        }
+        save(KEY_LAST, url);
+        history.replaceState(null, '', '#' + url);
+        const leaf = matchLeaf(loc.pathname);
+        markActive(leaf);
+        crumbEl.textContent = leaf ? leaf.appName + ' \u203A ' + leaf.name : title;
+        document.title = (leaf ? leaf.name : title || 'restAPI') + ' - restAPI';
+    });
+
+    window.addEventListener('hashchange', () => {
+        const target = location.hash.slice(1);
+        const loc = frame.contentWindow && frame.contentWindow.location;
+        if (target && (!loc || loc.pathname + loc.search !== target)) navigate(target);
+    });
+
+    // start: hash (bookmark/reload) > last page > start page
+    navigate(location.hash.slice(1) || load(KEY_LAST, START_URL));
+
+    // ---- filter ------------------------------------------------------------
+    function highlight(span, text, q) {
+        span.textContent = '';
+        const i = q ? text.toLowerCase().indexOf(q) : -1;
+        if (i < 0) { span.textContent = text; return; }
+        span.append(text.slice(0, i), el('mark', {}, text.slice(i, i + q.length)), text.slice(i + q.length));
+    }
+
+    filterEl.addEventListener('input', () => {
+        const q = filterEl.value.trim().toLowerCase();
+        let any = false;
+        for (const li of treeEl.querySelectorAll(':scope > li')) {
+            const appName = li.querySelector('.folder .label').textContent;
+            const appHit = q && appName.toLowerCase().includes(q);
+            let childHit = false;
+            for (const lf of leaves.filter(l => l.appLi === li)) {
+                const hit = !q || appHit || lf.name.toLowerCase().includes(q);
+                lf.li.classList.toggle('hidden', !hit);
+                highlight(lf.el.querySelector('.label'), lf.name, appHit ? '' : q);
+                childHit = childHit || (q && hit);
+            }
+            highlight(li.querySelector('.folder .label'), appName, q);
+            li.classList.toggle('hidden', !!q && !appHit && !childHit);
+            if (q) li.setAttribute('aria-expanded', (appHit || childHit) ? 'true' : 'false');
+            else li.setAttribute('aria-expanded', openNodes.has(li.dataset.id) ? 'true' : 'false');
+            any = any || !q || appHit || childHit;
+        }
+        document.getElementById('tree-empty').style.display = any ? 'none' : 'block';
+    });
+
+    filterEl.addEventListener('keydown', (ev) => {
+        if (ev.key === 'Enter') {      // open the first hit
+            const first = leaves.find(lf => !lf.li.classList.contains('hidden') && !lf.appLi.classList.contains('hidden'));
+            if (first) navigate(first.url);
+        } else if (ev.key === 'Escape') {
+            filterEl.value = ''; filterEl.dispatchEvent(new Event('input'));
+        }
+    });
+
+    // ---- keyboard in the tree --------------------------------------------
+    function visibleNodes() {
+        return [...treeEl.querySelectorAll('.node')].filter(n => n.offsetParent !== null);
+    }
+    treeEl.addEventListener('keydown', (ev) => {
+        const nodes = visibleNodes();
+        const i = nodes.indexOf(document.activeElement);
+        if (i < 0) return;
+        const node = nodes[i];
+        const li = node.classList.contains('folder') ? node.parentElement : null;
+        if (ev.key === 'ArrowDown' && i < nodes.length - 1) { nodes[i + 1].focus(); ev.preventDefault(); }
+        else if (ev.key === 'ArrowUp' && i > 0) { nodes[i - 1].focus(); ev.preventDefault(); }
+        else if (ev.key === 'ArrowRight' && li) { toggle(li, true); ev.preventDefault(); }
+        else if (ev.key === 'ArrowLeft') {
+            if (li) toggle(li, false);
+            else node.closest('li[data-id]').querySelector('.folder').focus();
+            ev.preventDefault();
+        }
+    });
+
+    // ---- splitter & hide tree ---------------------------------------------
+    const root = document.documentElement;
+    function setWidth(px) {
+        px = Math.max(160, Math.min(px, window.innerWidth - 300));
+        root.style.setProperty('--tree-width', px + 'px');
+        return px;
+    }
+    setWidth(load(KEY_WIDTH, 280));
+
+    const splitter = document.getElementById('splitter');
+    splitter.addEventListener('pointerdown', (ev) => {
+        splitter.setPointerCapture(ev.pointerId);
+        splitter.classList.add('dragging');
+        document.body.classList.add('resizing');
+    });
+    splitter.addEventListener('pointermove', (ev) => {
+        if (splitter.hasPointerCapture(ev.pointerId)) setWidth(ev.clientX);
+    });
+    splitter.addEventListener('pointerup', (ev) => {
+        splitter.releasePointerCapture(ev.pointerId);
+        splitter.classList.remove('dragging');
+        document.body.classList.remove('resizing');
+        save(KEY_WIDTH, parseInt(getComputedStyle(root).getPropertyValue('--tree-width'), 10));
+    });
+    splitter.addEventListener('dblclick', () => save(KEY_WIDTH, setWidth(280)));
+
+    function setHidden(h) {
+        document.body.classList.toggle('tree-hidden', h);
+        save(KEY_HIDDEN, h);
+    }
+    setHidden(load(KEY_HIDDEN, false));
+    document.getElementById('toggle-tree').addEventListener('click', () =>
+        setHidden(!document.body.classList.contains('tree-hidden')));
+
+    // ---- shortcuts (also while the focus is inside the frame) -------------
+    function shortcuts(ev) {
+        if (!(ev.ctrlKey || ev.metaKey)) return;
+        const k = ev.key.toLowerCase();
+        if (k === 'k') { ev.preventDefault(); setHidden(false); filterEl.focus(); filterEl.select(); }
+        else if (k === 'b') { ev.preventDefault(); setHidden(!document.body.classList.contains('tree-hidden')); }
+    }
+    document.addEventListener('keydown', shortcuts);
+    frame.addEventListener('load', () => {
+        try { frame.contentDocument.addEventListener('keydown', shortcuts); } catch (e) { /* foreign origin */ }
+    });
+})();
+</script>
+</body>
+</html>
