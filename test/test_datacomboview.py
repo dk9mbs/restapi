@@ -143,6 +143,17 @@ class TestDataSelectTemplate(unittest.TestCase):
         self.assertNotIn("optgroup", html)
         self.assertIn('<option value="1">a &amp; b</option>', html)
 
+    def test_stored_value_missing_in_list_is_kept(self):
+        options=[{"id": "A", "name": "a", "group": ""}]
+        html=self._render(options, 'X"<1')
+        self.assertIn('<option selected value="X&#34;&lt;1">X&#34;&lt;1 (nicht in der Liste)</option>', html)
+        self.assertEqual(html.count("<option selected"), 1)
+
+    def test_no_extra_option_without_value_or_with_known_value(self):
+        options=[{"id": "A", "name": "a", "group": ""}]
+        for value in (None, "", 0, "A"):
+            self.assertNotIn("nicht in der Liste", self._render(options, value))
+
     def test_search_only_adds_the_attribute(self):
         options=[{"id": 1, "name": "a", "group": "G1"}, {"id": 2, "name": "b", "group": ""}]
         plain=self._render(options, 2)
