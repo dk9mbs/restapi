@@ -43,6 +43,19 @@ Der aktive Eintrag im Baum wird aus der Adresse im Inhaltsbereich bestimmt. Eine
 (`/api/v1.0/data/<tabelle>/<id>`) oder Liste (`/api/v1.0/view/<tabelle>/...`) markiert den
 Eintrag, dessen Liste auf dieselbe Tabelle zeigt.
 
+## Handy und kleine Bildschirme
+
+Unter 768 px Breite (CSS-Media-Query, im Script `matchMedia` mit demselben Wert):
+
+- Der Inhalt nutzt die ganze Breite. Der Baum ist eine Schublade über dem Inhalt
+  (85 % der Breite, höchstens 360 px), beim Start zu.
+- ☰ öffnet und schließt sie. Ein Tipp auf einen Eintrag, auf die abgedunkelte Fläche daneben
+  oder Escape schließt sie ebenfalls.
+- Trenner und gespeicherte Breite gelten nicht. Benutzer, Start und Abmelden stehen im Fuß des Baums.
+- Größere Tippflächen. Das Suchfeld hat 16 px Schrift, damit iOS beim Antippen nicht zoomt.
+- Wird das Fenster breiter (z. B. Tablet gedreht), gilt wieder die Desktop-Ansicht mit der
+  gespeicherten Breite.
+
 ## Tastatur
 
 | Taste | Wirkung |
@@ -69,6 +82,8 @@ Strg+K und Strg+B wirken auch, wenn der Fokus im Inhaltsbereich liegt.
 
 - Masken und Listen nutzen weiter Bootstrap. Sie könnten in einem zweiten Schritt auf eigenes CSS
   umgestellt werden, damit Shell und Inhalt gleich aussehen.
+- Auf dem Handy haben Listen und Masken ihre eigene Bootstrap-Leiste mit eigenem ☰ (Save, New, List).
+  Damit gibt es zwei Menüknöpfe übereinander.
 - Mehrere Inhalte nebeneinander (Tabs wie „neuer Modus“ im SAP-Client) sind nicht enthalten.
 - Der Zustand liegt im Browser. Soll er je Benutzer gespeichert werden, bräuchte es eine Tabelle
   oder Benutzereinstellung.

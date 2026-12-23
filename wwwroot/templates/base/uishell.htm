@@ -90,13 +90,59 @@ body.tree-hidden #tree-pane, body.tree-hidden #splitter { display: none; }
 #tree-empty { padding: 8px 12px; color: var(--muted); display: none; }
 
 /* splitter */
-#splitter { grid-area: split; cursor: col-resize; background: transparent; }
+#splitter { grid-area: split; cursor: col-resize; background: transparent; touch-action: none; }
 #splitter:hover, #splitter.dragging { background: var(--tree-active); }
 
 /* content */
 #main { grid-area: main; position: relative; min-width: 0; }
 #content { position: absolute; inset: 0; width: 100%; height: 100%; border: 0; background: #fff; }
 body.resizing #content { pointer-events: none; }   /* keeps mouse events while dragging */
+
+/* tree footer (user, start, logoff): only on small screens */
+#tree-foot { display: none; }
+#backdrop { display: none; }
+
+/* ---- small screens: tree as a drawer over the content ---- */
+@media (max-width: 767.98px) {
+    body, body.tree-hidden {
+        grid-template-columns: 1fr;
+        grid-template-areas: "bar" "main";
+    }
+    #splitter, #bar .user, #bar .bar-start, #bar .bar-logoff { display: none; }
+    #bar { gap: 6px; padding: 0 6px; }
+    #bar button { font-size: 18px; padding: 4px 10px; }
+    #bar .title { display: none; }
+
+    #tree-pane, body.tree-hidden #tree-pane {
+        display: flex;
+        position: fixed; top: 40px; left: 0; bottom: 0; z-index: 20;
+        width: 85vw; max-width: 360px;
+        transform: translateX(-100%);
+        transition: transform .2s ease-out;
+        box-shadow: 2px 0 12px rgba(0,0,0,.25);
+    }
+    body.drawer-open #tree-pane { transform: none; }
+    body.drawer-open #backdrop {
+        display: block; position: fixed; inset: 40px 0 0 0; z-index: 10;
+        background: rgba(0,0,0,.35);
+    }
+
+    #tree-filter { font-size: 16px; }           /* no zoom on focus in iOS */
+    #tree-tools button { min-width: 40px; font-size: 18px; }
+    #tree .node { padding: 10px 12px; }
+    #tree .leaf { padding-left: 34px; }
+
+    #tree-foot {
+        display: flex; align-items: center; gap: 8px;
+        padding: 8px 12px; border-top: 1px solid var(--border); color: var(--muted);
+    }
+    #tree-foot .user { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    #tree-foot a, #tree-foot button {
+        border: 1px solid var(--border); border-radius: 4px; background: #fff;
+        color: var(--tree-fg); font: inherit; padding: 8px 12px; text-decoration: none; cursor: pointer;
+    }
+}
+@media (prefers-reduced-motion: reduce) { #tree-pane { transition: none; } }
 </style>
 </head>
 <body>
@@ -106,8 +152,8 @@ body.resizing #content { pointer-events: none; }   /* keeps mouse events while d
     <span class="title">restAPI</span>
     <span class="crumb" id="crumb"></span>
     <span class="user">{{ username }}</span>
-    <a href="/ui/start" target="content" title="Startseite">Start</a>
-    <form method="post" action="/api/v1.0/core/logoff?redirect=/ui/login" style="margin:0">
+    <a class="bar-start start-link" href="/ui/start" target="content" title="Startseite">Start</a>
+    <form class="bar-logoff" method="post" action="/api/v1.0/core/logoff?redirect=/ui/login" style="margin:0">
         <button type="submit">Abmelden</button>
     </form>
 </header>
@@ -120,7 +166,15 @@ body.resizing #content { pointer-events: none; }   /* keeps mouse events while d
     </div>
     <ul id="tree" role="tree"></ul>
     <div id="tree-empty">Keine Treffer</div>
+    <div id="tree-foot">
+        <span class="user">{{ username }}</span>
+        <a class="start-link" href="/ui/start" target="content">Start</a>
+        <form method="post" action="/api/v1.0/core/logoff?redirect=/ui/login" style="margin:0">
+            <button type="submit">Abmelden</button>
+        </form>
+    </div>
 </nav>
+<div id="backdrop"></div>
 
 <div id="splitter" role="separator" aria-orientation="vertical" title="Breite ziehen, Doppelklick: Standard"></div>
 
@@ -144,6 +198,8 @@ body.resizing #content { pointer-events: none; }   /* keeps mouse events while d
     const filterEl = document.getElementById('tree-filter');
     const crumbEl = document.getElementById('crumb');
     const leaves = [];          // {el, li, url, path, name, appName}
+    const mobileQuery = window.matchMedia('(max-width: 767.98px)');
+    function isMobile() { return mobileQuery.matches; }
 
     // ---- persisted state -------------------------------------------------
     function load(key, def) {
@@ -214,6 +270,7 @@ body.resizing #content { pointer-events: none; }   /* keeps mouse events while d
 
     function navigate(url) {
         frame.src = safeUrl(url);
+        if (document.body.classList.contains('drawer-open')) setDrawer(false);
     }
 
     // Best match: navigation item with the longest path that prefixes the frame's path.
@@ -335,7 +392,9 @@ body.resizing #content { pointer-events: none; }   /* keeps mouse events while d
         root.style.setProperty('--tree-width', px + 'px');
         return px;
     }
-    setWidth(load(KEY_WIDTH, 280));
+    // stored width; on small screens the drawer has its own width
+    function applyWidth() { if (!isMobile()) setWidth(load(KEY_WIDTH, 280)); }
+    applyWidth();
 
     const splitter = document.getElementById('splitter');
     splitter.addEventListener('pointerdown', (ev) => {
@@ -354,22 +413,52 @@ body.resizing #content { pointer-events: none; }   /* keeps mouse events while d
     });
     splitter.addEventListener('dblclick', () => save(KEY_WIDTH, setWidth(280)));
 
+    // Desktop: show/hide the tree column (remembered).
+    // Small screens: open/close the drawer (always closed at start).
+    const toggleBtn = document.getElementById('toggle-tree');
     function setHidden(h) {
         document.body.classList.toggle('tree-hidden', h);
         save(KEY_HIDDEN, h);
+        if (!isMobile()) toggleBtn.setAttribute('aria-expanded', h ? 'false' : 'true');
+    }
+    function setDrawer(open) {
+        document.body.classList.toggle('drawer-open', open);
+        if (isMobile()) toggleBtn.setAttribute('aria-expanded', open ? 'true' : 'false');
+    }
+    function treeVisible() {
+        return isMobile() ? document.body.classList.contains('drawer-open')
+                          : !document.body.classList.contains('tree-hidden');
+    }
+    function showTree(show) {
+        if (isMobile()) setDrawer(show); else setHidden(!show);
     }
     setHidden(load(KEY_HIDDEN, false));
-    document.getElementById('toggle-tree').addEventListener('click', () =>
-        setHidden(!document.body.classList.contains('tree-hidden')));
+    toggleBtn.addEventListener('click', () => showTree(!treeVisible()));
+    document.getElementById('backdrop').addEventListener('click', () => setDrawer(false));
+    document.querySelectorAll('.start-link').forEach(a => a.addEventListener('click', (ev) => {
+        ev.preventDefault();
+        navigate(START_URL);
+    }));
+    function applyPlaceholder() { filterEl.placeholder = isMobile() ? 'Suchen' : 'Suchen (Strg+K)'; }
+    applyPlaceholder();
+    mobileQuery.addEventListener('change', () => {
+        setDrawer(false);
+        applyWidth();
+        applyPlaceholder();
+        toggleBtn.setAttribute('aria-expanded', treeVisible() ? 'true' : 'false');
+    });
 
     // ---- shortcuts (also while the focus is inside the frame) -------------
     function shortcuts(ev) {
         if (!(ev.ctrlKey || ev.metaKey)) return;
         const k = ev.key.toLowerCase();
-        if (k === 'k') { ev.preventDefault(); setHidden(false); filterEl.focus(); filterEl.select(); }
-        else if (k === 'b') { ev.preventDefault(); setHidden(!document.body.classList.contains('tree-hidden')); }
+        if (k === 'k') { ev.preventDefault(); showTree(true); filterEl.focus(); filterEl.select(); }
+        else if (k === 'b') { ev.preventDefault(); showTree(!treeVisible()); }
     }
     document.addEventListener('keydown', shortcuts);
+    document.addEventListener('keydown', (ev) => {
+        if (ev.key === 'Escape' && isMobile() && treeVisible() && document.activeElement !== filterEl) setDrawer(false);
+    });
     frame.addEventListener('load', () => {
         try { frame.contentDocument.addEventListener('keydown', shortcuts); } catch (e) { /* foreign origin */ }
     });
