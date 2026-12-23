@@ -39,12 +39,12 @@
                     {% endcall -%}
                 {% endif -%}
 
-                {% if field['control']=="SELECT" -%}
+                {% if field['control'] in ("SELECT", "SELECTSEARCH") -%}
                     {% set value=data | value_from_json(field['name'], "") -%}
 
                     {% call forms.data_select(field['name'],field['label'], value,
                                     field['referenced_table_name'] , 'default','%' ,
-                                    config=config ) -%}
+                                    config=config, search=(field['control']=="SELECTSEARCH") ) -%}
                     {% endcall -%}
                 {% endif -%}
                 {% if field['control']=="SELECTLIST" -%}

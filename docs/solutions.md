@@ -99,7 +99,7 @@ Die Feldzeile `sys_row_id` in `api_table_field` legt erst `tools/metadata.py` an
 
 ### Auswahllisten (`SELECTVIEW`)
 
-Ein Verweisfeld mit Steuerelement 2 (Dropdown) zeigt die Datensätze der verwiesenen Tabelle. Gibt es für diese Tabelle eine Ansicht `default` vom Typ `SELECTVIEW` in `api_table_view`, füllt sie die Liste. Ihr Filter und ihre Sortierung gelten, Platzhalter `$$query$$` passen auf alles. Sonst zeigt die Liste `desc_field_name` aus `api_table`.
+Ein Verweisfeld mit Steuerelement 2 (Dropdown) oder 21 (Dropdown mit Suche) zeigt die Datensätze der verwiesenen Tabelle. Gibt es für diese Tabelle eine Ansicht `default` vom Typ `SELECTVIEW` in `api_table_view`, füllt sie die Liste. Ihr Filter und ihre Sortierung gelten, Platzhalter `$$query$$` passen auf alles. Sonst zeigt die Liste `desc_field_name` aus `api_table`.
 
 | Spalte der Ansicht | Wirkung |
 |---|---|
@@ -123,6 +123,15 @@ Eine Ansicht nur mit `id` und `name` zeigt also den Namen. Beispiel mit Gruppe j
 ```
 
 Läuft die Ansicht nicht (z. B. unbekanntes Feld), protokolliert die restapi eine Warnung und zeigt die Liste wie ohne Ansicht.
+
+### Dropdown mit Suche (Steuerelement 21)
+
+Steuerelement 21 (`SELECTSEARCH`) ist gegen 2 (`SELECT`) austauschbar: gleiche Daten, gleiche Ansicht, gleicher gespeicherter Wert, gleiches `control_config`. Es ergänzt nur ein Suchfeld. Umschalten über `control_id` in `api_table_field`, in einer Lösung über den Parameter `picontrol_id` von `api_proc_create_table_field_instance`. Von Hand geänderte Felder überschreibt das nächste Update, außer `provider_id` ist `SELF`. Dann überspringt das Update das Feld ganz.
+
+- **Suche:** ohne Groß- und Kleinschreibung in Überschrift, Text und ID. Mehrere Wörter müssen alle vorkommen, die Reihenfolge ist egal. Eine rein numerische ID wird nur gefunden, wenn sie allein und vollständig eingegeben ist.
+- **Tastatur:** Pfeiltasten oder Lostippen öffnen die Liste, Enter wählt, Esc schließt, Entf leert das Feld.
+- **Eigene Templates:** `forms.data_select(..., search=true)`. Für nachträglich geladenes HTML `restapiCombobox.init(<element>)` aufrufen.
+- **Technik:** `restapi_combobox.js` (in `basedata.sql`, Tabelle `api_file`) legt die Suche über das `<select>`, das den Wert behält. Ohne das Skript erscheint das normale Dropdown.
 
 ## Regeln für `plugins/`
 
