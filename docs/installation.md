@@ -25,7 +25,7 @@ Alle Befehle laufen auf der Kommandozeile des Servers, im Verzeichnis der restap
 - `git`, um die restapi zu holen. Für Module aus dem Store ist `git` nicht nötig.
 - `sudo`-Rechte für `install.sh`: Es schreibt nach `/etc/restapi/`, `/etc/systemd/system/` und `/var/restapi/`.
 - Für den Modul-Store: ausgehende HTTPS-Verbindungen zu `api.github.com` und `codeload.github.com`.
-- Optional für den Betrieb: Apache 2 als Reverse-Proxy (Beispiele in `examples/apache2/`).
+- Optional für den Betrieb: Apache 2 als Reverse-Proxy (Beispiele in `examples/apache2/`). Bei HTTPS muss Apache `RequestHeader set X-Forwarded-Proto "https"` setzen (Modul `headers`), sonst leiten Suche und Formulare auf http um.
 
 ## 3. restapi neu installieren
 
@@ -50,7 +50,7 @@ nano config.py
 |---|---|
 | `mysql` | Benutzer, Passwort, Host und Name der Datenbank. Die Datenbank legt `install.sh` an, wenn es sie noch nicht gibt |
 | `instance` | `id` der Instanz, z. B. `dev`, `test` oder `prod`. Sie steckt in den Namen der Dienste (`restapi.<id>.service`) und Dateien unter `/etc/restapi/` |
-| `server` | Host und Port des Entwicklungsservers (`python restapi.py`) |
+| `server` | Host und Port des Entwicklungsservers (`python restapi.py`). Optional `secret_key`: Schlüssel für die Session-Cookies, z. B. aus `openssl rand -hex 32`. Ohne Angabe wird er aus `jwt.secret` abgeleitet. Ein neuer Schlüssel meldet alle Browser-Sitzungen ab |
 | `plugin` | `root`: weiteres Verzeichnis im `PYTHONPATH` für Plugins, die nicht nach `plugins/` kopiert werden |
 | `ui` | `wwwroot`: Verzeichnis der Templates und statischen Dateien |
 | `jwt` | Pflicht. `secret` mit mindestens 32 Byte, z. B. aus `openssl rand -hex 32` |

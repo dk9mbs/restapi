@@ -59,6 +59,10 @@ CONFIG={
 
 The `jwt` section is required. Use a random secret with at least 32 bytes for HS256, e.g. from `openssl rand -hex 32`.
 
+`server.secret_key` is optional: the key for signing the session cookies, e.g. from `openssl rand -hex 32`. Without it the key is derived from `jwt.secret`. Changing the key logs out all browser sessions.
+
+Behind an HTTPS reverse proxy set `RequestHeader set X-Forwarded-Proto "https"` (see `examples/apache2/restapi-ssl.conf`), otherwise redirects point to http.
+
 The `uwsgi` section is optional. `install.sh` reads it when it writes `/etc/restapi/uwsgi.<instance>.ini`. A missing section or key uses the default shown above.
 
 | Key | uwsgi option | Meaning |
