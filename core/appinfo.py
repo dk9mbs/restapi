@@ -4,12 +4,14 @@ from flask import Flask, Blueprint
 from flask_restx import Resource, Api, reqparse
 from flaskext.mysql import MySQL
 from pymysql.cursors import DictCursor
+from werkzeug.middleware.proxy_fix import ProxyFix
 import uuid
 
 from core.context import Context
 from config import CONFIG
 from core.log import create_logger
 from core.exceptions import ConfigNotValid
+from core.session_key import read_session_key
 
 logger=create_logger(__name__)
 
@@ -36,6 +38,8 @@ class AppInfo:
     def init(cls,name,config):
         cls._current_config=config
         cls._app=CustomFlask(name)
+        # behind apache: use X-Forwarded-Proto for absolute urls (redirects stay on https)
+        cls._app.wsgi_app=ProxyFix(cls._app.wsgi_app, x_for=0, x_proto=1, x_host=0)
         cls._app.config['MYSQL_DATABASE_USER'] = config['mysql']['user']
         cls._app.config['MYSQL_DATABASE_PASSWORD'] = config['mysql']['password']
         cls._app.config['MYSQL_DATABASE_DB'] = config['mysql']['database']
@@ -50,7 +54,7 @@ class AppInfo:
             if 'host' in config['server']:
                 cls._app.config['RESTAPI_HOST'] = config['server']['host']
 
-        cls._app.secret_key = "MySecretKey1234"
+        cls._app.secret_key=read_session_key(config)
         # 404 answers without the list of similar urls (flask-restx default)
         cls._app.config['ERROR_404_HELP']=False
 
