@@ -64,6 +64,9 @@ class FakePaho:
     def loop_start(self):
         self.loop_running=True
 
+    def disconnect(self):
+        pass
+
     def loop_stop(self):
         self.loop_running=False
 

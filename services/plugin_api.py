@@ -12,6 +12,7 @@ import hashlib
 import importlib
 import json
 import os
+import threading
 
 import jsonschema
 
@@ -271,11 +272,19 @@ class _Mqtt:
             qos=mqtt_client.qos
 
         with mqtt_client as client:
+            connected=threading.Event()
+            client.on_connect=lambda *args: connected.set()
             client.loop_start()
             try:
+                # publish only after the answer of the broker, a message sent
+                # right before the disconnect could get lost otherwise
+                connected.wait(timeout=10)
                 info=client.publish(topic, payload, qos=qos, retain=retain)
                 info.wait_for_publish(timeout=10)
             finally:
+                # disconnect before loop_stop: it wakes up the network thread,
+                # otherwise loop_stop waits up to 1 s for its select()
+                client.disconnect()
                 client.loop_stop()
 
 
