@@ -136,4 +136,6 @@ def execute(context, plugin_context, params, api):
                 api.log.warning(f"remote action {id} ({target}/{action}): no answer within {wait} s")
                 params['output']=_result(id, "pending")
         finally:
+            # first disconnect: loop_stop alone waits up to 1 s (api.mqtt.publish)
+            client.disconnect()
             client.loop_stop()

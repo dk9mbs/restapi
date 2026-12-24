@@ -477,11 +477,16 @@ class TestPluginApiUnit(unittest.TestCase):
                 mock.patch.object(plugin_api.AppInfo, 'get_current_config', return_value="inst1"):
             client.return_value.qos=1
             paho=client.return_value.__enter__.return_value
+            # like paho: the network thread calls on_connect
+            paho.loop_start.side_effect=lambda: paho.on_connect(paho, None, {}, 0)
             self.api.mqtt.publish("restapi/$instance/x", "payload", retain=True)
             client.assert_called_with(self.context, broker="default")
             paho.publish.assert_called_with("restapi/inst1/x", "payload", qos=1, retain=True)
             paho.publish.return_value.wait_for_publish.assert_called_with(timeout=10)
-            paho.loop_stop.assert_called()
+            # disconnect before loop_stop, otherwise every message takes up to 1 s
+            names=[call[0] for call in paho.method_calls]
+            self.assertLess(names.index('loop_start'), names.index('publish'))
+            self.assertLess(names.index('disconnect'), names.index('loop_stop'))
             client.return_value.__exit__.assert_called()
 
             self.api.mqtt.publish("a/b", "p", broker="relay", qos=0)
