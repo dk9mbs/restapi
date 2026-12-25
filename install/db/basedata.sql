@@ -834,6 +834,7 @@ call api_proc_create_table_field_instance(32,500, 'is_enabled','Aktiv','int',19,
 call api_proc_create_table_field_instance(32,600, 'solution_id','Lösung','int',2,'{"disabled": false}', @out_value);
 call api_proc_create_table_field_instance(32,450, 'broker_id','Broker','string',2,'{"disabled": false}', @out_value);
 UPDATE api_table_field SET referenced_table_name='api_mqtt_broker', referenced_table_id=58, referenced_field_name='id', is_lookup=-1 WHERE id=@out_value;
+call api_proc_create_table_field_instance(32,460, 'payload_regex','Inhalt (Regex, leer: alle)','string',1,'{"disabled": false}', @out_value);
 
 
 /* api_user_group */
