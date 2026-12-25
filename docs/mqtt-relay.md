@@ -160,6 +160,24 @@ Bricht die Verbindung ohne sauberes Trennen ab (Stromausfall, DSL), verschickt d
 
 Wie heute liest msgservice `api_mqtt_broker` und `api_mqtt_message_bus` nur beim Start. Nach Änderungen: msgservice neu starten.
 
+### 6.4 Nach Inhalt auswählen: `payload_regex`
+
+Ein Worker arbeitet seine Nachrichten streng nacheinander ab. Eilige Nachrichten warten deshalb hinter allen, die vorher auf demselben Broker-Profil ankamen. Zwei Mittel dagegen:
+
+- **Eigene Spur:** ein zweites Profil in `api_mqtt_broker` auf denselben Broker, mit eigener `client_id`. Es bekommt einen eigenen Worker. Welche Einträge dort laufen, bestimmt ihre `broker_id`.
+- **Auswahl nach Inhalt:** `api_mqtt_message_bus.payload_regex` prüft den Text der Nachricht (`re.search`, `.` passt auch auf Zeilenumbrüche). Leer: alle Nachrichten. Die Prüfung läuft vor dem ersten Datenbankzugriff und vor dem Start eines Plugins, eine aussortierte Nachricht kostet fast nichts.
+
+Zusammen teilen sie ein Topic auf. Beispiel Shelly, zwei Einträge mit Topic `+/events/rpc` und gleichem `alias`:
+
+```
+smarthome          "method":\s*"Notify\w*".*"(output|events)":            Schalten und Tastendrücke
+smarthome_sensor   ^(?!.*"method":\s*"Notify\w*".*"(output|events)":)     alles andere (Zählerstände, Antworten)
+```
+
+Der zweite Ausdruck ist das genaue Gegenteil des ersten, jede Nachricht läuft genau einmal.
+
+Ein Eintrag mit ungültigem Ausdruck (`regex` oder `payload_regex`) wird beim Start mit einem Fehler im Log übergangen, die anderen laufen weiter. Die Reihenfolge gilt nur innerhalb eines Profils: Aufgeteilte Nachrichten eines Geräts können sich überholen.
+
 ## 7. Fassade `api.mqtt`
 
 ```python
@@ -482,6 +500,7 @@ VALUES ('home_device_switch',
 | 13.12.2026 | Passwortfeld im UI nicht gesondert gesteuert: Administratoren sehen `password` im Klartext in Listen und im Formular. Schutz allein über die Tabellenrechte (nur Administratoren), kein Audit-Log, keine Plugins auf der Tabelle (5.3). |
 | 13.12.2026 | Asynchrone Zielaktionen in der ersten Stufe: Antwort `accepted` mit `process_id`, Ergebnis über eine Remote-Aktion auf `api_process_get_result` (9.3). Fire-and-forget nur über asynchrone Zielaktionen, kein Senden ohne Antwort. |
 | 13.12.2026 | Gegenrichtung `home` → `prod` erst bei einem konkreten Anwendungsfall. |
+| 25.12.2026 | Auswahl nach Inhalt (`payload_regex`) am Eintrag im Message-Bus, nicht am Broker. Getrennte Spuren über mehrere Profile auf denselben Broker, keine Prioritäten innerhalb eines Workers (6.4). |
 
 ## 19. Stand der Umsetzung
 

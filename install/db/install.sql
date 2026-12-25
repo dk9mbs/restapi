@@ -987,6 +987,7 @@ UPDATE api_mqtt_broker SET
 ALTER TABLE api_mqtt_message_bus ADD COLUMN IF NOT EXISTS broker_id varchar(20) NOT NULL DEFAULT 'default' AFTER alias;
 ALTER TABLE api_mqtt_message_bus ADD CONSTRAINT fk_api_mqtt_message_bus_broker
     FOREIGN KEY IF NOT EXISTS (broker_id) REFERENCES api_mqtt_broker(id);
+ALTER TABLE api_mqtt_message_bus ADD COLUMN IF NOT EXISTS payload_regex varchar(500) NULL COMMENT 'Only messages whose payload matches, empty: all' AFTER regex;
 
 -- Permission carrier for remote actions without a matching table (docs/mqtt-relay.md, 12)
 CREATE TABLE IF NOT EXISTS remote_action_permission(

@@ -51,13 +51,34 @@ class Session:
 # The topic of every entry that matches, with the prefix (alias) of that
 # entry. Each entry builds its own topic from the original one, so two
 # matching entries do not stack their prefixes (6.2).
+# payload_regex (6.4) looks at the text of the payload, empty: every payload.
 #
-def match_topics(topics, msg_topic):
+def match_topics(topics, msg_topic, payload=""):
     result=[]
     for t in topics:
-        if t['regex']!="" and t['regex']!=None:
-            if re.search(t['regex'], msg_topic):
-                result.append(f"{t['prefix'] or ''}{msg_topic}")
+        if t['regex']=="" or t['regex']==None:
+            continue
+        if not re.search(t['regex'], msg_topic):
+            continue
+        if t.get('payload_regex') and not re.search(t['payload_regex'], payload, re.DOTALL):
+            continue
+        result.append(f"{t['prefix'] or ''}{msg_topic}")
+    return result
+
+
+#
+# Entries without an invalid regular expression. One wrong entry must not
+# stop the others, it is reported once at the start and not on every message.
+#
+def valid_topics(topics, logger):
+    result=[]
+    for t in topics:
+        try:
+            re.compile(t['regex'] or "")
+            re.compile(t.get('payload_regex') or "")
+            result.append(t)
+        except re.error as err:
+            logger.error(f"api_mqtt_message_bus: entry {t['topic']} is ignored, invalid regex: {err}")
     return result
 
 
@@ -68,7 +89,7 @@ def read_message_bus(context):
     root=ET.Element('restapi', {'type': 'select'})
     ET.SubElement(root, 'table', {'name': 'api_mqtt_message_bus', 'alias': 'b'})
     select=ET.SubElement(root, 'select')
-    for field in ('topic', 'regex', 'alias', 'broker_id'):
+    for field in ('topic', 'regex', 'alias', 'broker_id', 'payload_regex'):
         ET.SubElement(select, 'field', {'name': field, 'table_alias': 'b'})
     flt=ET.SubElement(root, 'filter', {'type': 'and'})
     ET.SubElement(flt, 'condition', {'field': 'is_enabled', 'value': '-1', 'operator': 'eq'})
@@ -83,7 +104,8 @@ def read_message_bus(context):
     result={}
     for row in rows:
         broker_id=row['broker_id'] or 'default'
-        result.setdefault(broker_id, []).append({"topic": row['topic'], "regex": row['regex'], "prefix": row['alias'] or ""})
+        result.setdefault(broker_id, []).append({"topic": row['topic'], "regex": row['regex'], "prefix": row['alias'] or "",
+            "payload_regex": row['payload_regex'] or ""})
     return result
 
 
@@ -98,10 +120,10 @@ class MqttWorker():
         self._run=True
         self._session_id=session_id
         self._profile=profile
-        self._topics=topics
         self._status_topic=status_topic(profile)
         self._client=None
         self._logger=create_logger(f"{__name__}.{profile['id']}")
+        self._topics=valid_topics(topics, self._logger)
 
     def kill(self):
         self._run=False
@@ -142,11 +164,17 @@ class MqttWorker():
 
         def on_message(client, userdata, msg):
             try:
+                # before the context: an unwanted message costs no database access
+                payload=msg.payload.decode('utf-8')
+                topics=match_topics(self._topics, msg.topic, payload)
+                if topics==[]:
+                    return
+
                 context=AppInfo.create_context(self._session_id)
                 try:
-                    params={"data": json.loads(msg.payload.decode('utf-8')), "topic": msg.topic}
+                    params={"data": json.loads(payload), "topic": msg.topic}
 
-                    for topic in match_topics(self._topics, msg.topic):
+                    for topic in topics:
                         if int(Setting.get_value(context, "core.debug.level", 0))==0:
                             self._logger.info(f"Match: {topic}")
                             self._logger.info(f"{params}")

@@ -2,6 +2,7 @@ import json
 import logging
 import time
 import unittest
+import unittest.mock
 
 from core import exceptions
 import remote_action_send
@@ -295,6 +296,52 @@ class TestMsgserviceTopics(unittest.TestCase):
         self.assertEqual(msgservice.match_topics(topics, "a/b"), ["x/a/b", "y/a/b"])
         self.assertEqual(msgservice.match_topics(topics, "c"), ["c"])
         self.assertEqual(msgservice.match_topics(topics, "d"), [])
+
+    # one topic, two entries: the payload decides (docs/mqtt-relay.md, 6.4)
+    def test_payload_regex(self):
+        import msgservice
+        fast=r'"method":\s*"Notify\w*".*"(output|events)":'
+        topics=[{"topic": "+/events/rpc", "regex": "/events/rpc$", "prefix": "fast/", "payload_regex": fast},
+            {"topic": "+/events/rpc", "regex": "/events/rpc$", "prefix": "slow/", "payload_regex": f"^(?!.*{fast})"},
+            {"topic": "+/events/rpc", "regex": "/events/rpc$", "prefix": "all/", "payload_regex": ""}]
+        head='{"src":"shellypro4pm-1","dst":"shellypro4pm-1/events",'
+        messages={
+            head+'"method":"NotifyStatus","params":{"ts":1.2,"switch:3":{"output":true,"source":"MQTT"}}}': "fast",
+            head+'"method":"NotifyEvent","params":{"ts":1.2,"events":[{"component":"input:0","event":"single_push"}]}}': "fast",
+            head+'"method": "NotifyFullStatus",\n"params":{"switch:0":{"id":0,\n"output":false}}}': "fast",
+            head+'"method":"NotifyStatus","params":{"ts":1.2,"switch:0":{"aenergy":{"total":5.1}}}}': "slow",
+            '{"id":"Shelly.GetStatus","src":"s","dst":"s/events","result":{"switch:0":{"output":false}}}': "slow",
+        }
+        for payload, lane in messages.items():
+            self.assertEqual(msgservice.match_topics(topics, "s/events/rpc", payload),
+                [f"{lane}/s/events/rpc", "all/s/events/rpc"], payload)
+
+    def test_invalid_regex_only_drops_the_entry(self):
+        import msgservice
+        good={"topic": "a", "regex": "^a$", "prefix": "", "payload_regex": ""}
+        with self.assertLogs("msgservice_test", "ERROR") as log:
+            result=msgservice.valid_topics([good, {**good, "topic": "b", "payload_regex": "(x"},
+                {**good, "topic": "c", "regex": "*"}], logging.getLogger("msgservice_test"))
+        self.assertEqual(result, [good])
+        self.assertEqual(len(log.output), 2)
+
+    # an unwanted message must not open a context (database)
+    def test_no_context_for_unwanted_message(self):
+        import msgservice
+        profile={"id": "t", "qos": 0, "client_id": None, "clean_session": True, "status_topic": None,
+            "host": "h", "port": 1, "keepalive": 60}
+        worker=msgservice.MqttWorker("sid", profile, [{"topic": "a", "regex": "^a$", "prefix": "", "payload_regex": '"x":'}])
+        client=unittest.mock.MagicMock()
+        with unittest.mock.patch.object(msgservice, "create_client", return_value=client), \
+                unittest.mock.patch.object(msgservice, "AppInfo") as app_info, \
+                unittest.mock.patch.object(msgservice.Setting, "get_value", return_value=1), \
+                unittest.mock.patch.object(worker, "_execute_plugin") as execute:
+            worker.start()
+            client.on_message(client, None, FakeMessage("a", '{"y":1}'))
+            app_info.create_context.assert_not_called()
+            client.on_message(client, None, FakeMessage("a", '{"x":1}'))
+            app_info.create_context.assert_called_once()
+            execute.assert_called_with(unittest.mock.ANY, "a", {"data": {"x": 1}, "topic": "a"})
 
 
 if __name__ == '__main__':

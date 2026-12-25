@@ -100,11 +100,14 @@ class TestMsgserviceMessageBus(unittest.TestCase):
         try:
             exec_raw_sql(context, "DELETE FROM api_mqtt_broker WHERE id='tmbrelay'")
             exec_raw_sql(context, "INSERT INTO api_mqtt_broker (id,name,host) VALUES ('tmbrelay','Relay','relay.example')")
-            exec_raw_sql(context, """INSERT INTO api_mqtt_message_bus (topic,regex,alias,broker_id)
-                VALUES ('restapi/relay/home/request','^restapi/relay/home/request$','remote_action/','tmbrelay')""")
+            exec_raw_sql(context, """INSERT INTO api_mqtt_message_bus (topic,regex,alias,broker_id,payload_regex)
+                VALUES ('restapi/relay/home/request','^restapi/relay/home/request$','remote_action/','tmbrelay',NULL),
+                ('tmb/filter','^tmb/filter$','','tmbrelay',%s)""", ['"method":\\s*"Notify\\w*"'])
             bus=msgservice.read_message_bus(context)
             self.assertIn({"topic": "restapi/relay/home/request", "regex": "^restapi/relay/home/request$",
-                "prefix": "remote_action/"}, bus['tmbrelay'])
+                "prefix": "remote_action/", "payload_regex": ""}, bus['tmbrelay'])
+            self.assertIn({"topic": "tmb/filter", "regex": "^tmb/filter$", "prefix": "",
+                "payload_regex": '"method":\\s*"Notify\\w*"'}, bus['tmbrelay'])
             self.assertNotIn("restapi/relay/home/request", [t['topic'] for t in bus.get('default', [])])
         finally:
             context.get_connection().rollback()
