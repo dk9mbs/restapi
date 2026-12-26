@@ -34,6 +34,24 @@ class TestBuildMeta(unittest.TestCase):
         build_table_fields_meta(self.context)
         print("update ok")
 
+    def test_field_name_is_set(self):
+        # without field_name every select on the table fails ("Unknown column 'dummy.None'")
+        cursor=self.context.get_connection().cursor()
+        cursor.execute("SELECT f.id, f.name FROM api_table_field f INNER JOIN api_table t ON t.id=f.table_id WHERE t.alias='dummy' AND f.is_virtual=0")
+        fields=cursor.fetchall()
+        self.assertGreater(len(fields), 1)
+
+        # one field is new, another one was read by an older version
+        cursor.execute("DELETE FROM api_table_field WHERE id=%s", [fields[0]['id']])
+        cursor.execute("UPDATE api_table_field SET field_name=NULL WHERE id=%s", [fields[1]['id']])
+        build_table_fields_meta(self.context)
+
+        cursor.execute("SELECT f.name, f.field_name FROM api_table_field f INNER JOIN api_table t ON t.id=f.table_id WHERE t.alias='dummy' AND f.is_virtual=0")
+        result={row['name']: row['field_name'] for row in cursor.fetchall()}
+        cursor.close()
+        self.assertEqual(result, {field['name']: field['name'] for field in fields})
+        self.context.get_connection().rollback()
+
     def tearDown(self):
         AppInfo.save_context(self.context, True)
         AppInfo.logoff(self.context)

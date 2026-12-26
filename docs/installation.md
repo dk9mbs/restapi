@@ -68,7 +68,7 @@ Die beiden Argumente sind Benutzer und Passwort der restapi (nicht der Datenbank
 
 1. **Python-Umgebung:** `init.sh` legt `venv/restapi` an und installiert die Pakete aus `install/python/debian/<version>/requirements.txt`.
 2. **Datenbank:** Sie wird angelegt, falls nötig. Dann spielt `install.sh` `install/db/install.sql` (Tabellen, Prozeduren) und `install/db/basedata.sql` (Grunddaten, Metadaten, Benutzer, Katalog des Modul-Stores) ein.
-3. **Metadaten-Cache:** `tools/metadata.py` liest die Spalten aller Tabellen aus `api_table` in `api_table_field` ein und schreibt `shared/model.py`. Danach läuft `install/db/post_metacache.sql`.
+3. **Metadaten-Cache:** `tools/metadata.py` liest die Spalten aller Tabellen aus `api_table` in `api_table_field` ein und schreibt `shared/model.py`. Fehlende Feldnamen (`field_name`) setzt es dabei gleich mit, für neue Tabellen eines Moduls genügt deshalb `metadata.py` allein. Danach läuft `install/db/post_metacache.sql`.
 4. **Verzeichnisse:** `plugins/`, `formatter/`, `wwwroot/portal`, `wwwroot/templates/solutions` und das Spool-Verzeichnis unter `/var/restapi/<id>/`.
 5. **Dienste:** Es schreibt `/etc/restapi/uwsgi.<id>.ini` und die systemd-Units `restapi.<id>.service` (uwsgi), `restapi-dev.<id>.service` (Entwicklungsserver), `restapi-timer.<id>.service`, `restapi-msg.<id>.service` und `restapi-mcp.<id>.service`.
 6. **MCP-Server:** Es legt `venv/mcp` an und schreibt einmalig `/etc/restapi/mcp.<id>.env` mit dem API-Key des Benutzers `mcp` (siehe [mcp-docs.md](mcp-docs.md)).
