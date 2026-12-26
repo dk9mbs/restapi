@@ -102,19 +102,20 @@ def build_table_fields_meta(context):
             if rs_meta.get_eof():
 
                 sql="""
-                INSERT INTO api_table_field(table_id, label, name, type_id, size, referenced_table_name,
+                INSERT INTO api_table_field(table_id, label, name, field_name, type_id, size, referenced_table_name,
                 referenced_field_name, is_lookup, allow_null, default_value, referenced_table_id, is_primary_key)
-                VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s);
+                VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s);
                 """
 
-                filter=(table_id, field_name, field_name, type_id, size, referenced_table_name, referenced_field_name, is_lookup,
+                filter=(table_id, field_name, field_name, field_name, type_id, size, referenced_table_name, referenced_field_name, is_lookup,
                         allow_null, default, referenced_table_id, is_primary_key)
             else:
 
                 if is_lookup==-1:
                     sql=f"""
                     UPDATE api_table_field SET type_id=%s,size=%s,referenced_table_name=%s,
-                    referenced_field_name=%s,is_lookup=%s,allow_null=%s,default_value=%s,referenced_table_id=%s, is_primary_key=%s
+                    referenced_field_name=%s,is_lookup=%s,allow_null=%s,default_value=%s,referenced_table_id=%s, is_primary_key=%s,
+                    field_name=COALESCE(field_name, name)
                     WHERE table_id=%s AND name=%s;
                     """
                     filter=(type_id, size, referenced_table_name, referenced_field_name, is_lookup, allow_null, default,
@@ -122,7 +123,8 @@ def build_table_fields_meta(context):
                 else:
                     sql=f"""
                     UPDATE api_table_field SET type_id=%s,size=%s,
-                    allow_null=%s,default_value=%s, is_primary_key=%s
+                    allow_null=%s,default_value=%s, is_primary_key=%s,
+                    field_name=COALESCE(field_name, name)
                     WHERE table_id=%s AND name=%s;
                     """
                     filter=(type_id, size, allow_null, default, is_primary_key,
