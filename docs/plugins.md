@@ -423,7 +423,7 @@ Statt eines Cron-Ausdrucks darf in `cron` ein Sonnenereignis stehen, auf Wunsch 
 | `$sunset-30` | 30 Minuten vor Sonnenuntergang |
 | `$sunrise+15` | 15 Minuten nach Sonnenaufgang |
 
-- **Standort:** `api_setting` `core.location.latitude` und `core.location.longitude`, Dezimalgrad (Nord und Ost positiv). Beide sind nach der Installation leer. Solange sie fehlen, lehnt `api_schedule_validate` Sonnenereignisse mit `BadRequest` ab.
+- **Standort:** `api_setting` `core.location.latitude` und `core.location.longitude`, Dezimalgrad (Nord und Ost positiv). Vorgabe ist Salzgitter (`52.15`, `10.33`), jede Instanz trägt ihren eigenen Standort ein; vorhandene Werte bleiben bei einem Update erhalten. Sind die Werte leer oder ungültig, lehnt `api_schedule_validate` Sonnenereignisse mit `BadRequest` ab.
 - **Berechnung:** lokal mit dem Paket `astral`, gekapselt in `api_lib_sun`, auf die Minute genau (Sekunden abgeschnitten). Fehlt das Paket, weil das venv noch nicht neu gebaut ist, laufen normale Cron-Ausdrücke weiter.
 - **Kein Publisher:** `$sunset` ist nur ein Wert im Zeitplan. Ein Eintrag in `api_event_handler` mit `publisher=$sunset` wird nicht ausgelöst.
 - **Sonst wie Cron:** Ein verpasster Termin wird einmal nachgeholt, ein neuer oder eingeschalteter Zeitplan läuft erst beim nächsten Ereignis, `scheduled_for` ist die berechnete Zeit mit Versatz. Für `min_interval_minutes` zählt ein Sonnenereignis als einmal am Tag (1440).

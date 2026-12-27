@@ -558,11 +558,11 @@ UPDATE api_table_field SET referenced_table_name='api_solution', referenced_tabl
 
 INSERT IGNORE INTO api_setting(setting,value,description,solution_id)
     VALUES ('core.scheduler.timezone','Europe/Berlin','Zeitzone der Cron-Ausdrücke in api_schedule',1);
--- location for $sunrise/$sunset in api_schedule: empty here, each instance sets its own
+-- location for $sunrise/$sunset in api_schedule: default Salzgitter, change it per instance (existing values stay)
 INSERT IGNORE INTO api_setting(setting,value,description,solution_id)
-    VALUES ('core.location.latitude','','Breitengrad der Instanz für $sunrise/$sunset in api_schedule (dezimal, Nord positiv)',1);
+    VALUES ('core.location.latitude','52.15','Breitengrad der Instanz für $sunrise/$sunset in api_schedule (dezimal, Nord positiv)',1);
 INSERT IGNORE INTO api_setting(setting,value,description,solution_id)
-    VALUES ('core.location.longitude','','Längengrad der Instanz für $sunrise/$sunset in api_schedule (dezimal, Ost positiv)',1);
+    VALUES ('core.location.longitude','10.33','Längengrad der Instanz für $sunrise/$sunset in api_schedule (dezimal, Ost positiv)',1);
 INSERT IGNORE INTO api_setting(setting,value,description,solution_id)
     VALUES ('core.process_log.keep_hours','1','Aufbewahrung der Einträge in api_process_log in Stunden (api_clear_log, ganze Zahl ab 1)',1);
 UPDATE api_setting SET description='Aufbewahrung der Einträge in api_process_log in Stunden (api_clear_log, ganze Zahl ab 1)'
