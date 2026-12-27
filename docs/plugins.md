@@ -329,7 +329,7 @@ if 'call' in params['data'] and params['data']['call']['value']:
     params['data']['call']['value']=params['data']['call']['value'].strip().upper()
 ```
 
-- **Funktionen:** Eine im Inline-Code definierte Funktion sieht `context`, `plugin_context` und `api` nicht. Übergib sie als Parameter, z. B. `def check(api, data): ...` und `check(api, params['data'])`.
+- **Funktionen:** Eine im Inline-Code definierte Funktion sieht `params`, `context`, `plugin_context`, `api`, Importe und andere Funktionen des Codes, wie in einem normalen Python-Modul. Bis 27.12.2026 sah sie nur `params`; Code, der `api` als Parameter übergibt, läuft unverändert weiter.
 - **Fehler:** `api_exec_inline_code` hat `raise_exception: True`. Ein Fehler im Code bricht den auslösenden Vorgang ab, z. B. das Speichern des Datensatzes.
 - **Ausgaben:** `print()` schreibt in das Log des Dienstes (`journalctl -u restapi.<instance>.service`).
 - **Gleiche Regeln:** Für Inline-Code gilt alles aus diesem Leitfaden, auch kein direktes SQL und das Escapen von Werten in FetchXML.
