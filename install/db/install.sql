@@ -1001,7 +1001,7 @@ CREATE TABLE IF NOT EXISTS remote_action_permission(
 CREATE TABLE IF NOT EXISTS api_schedule(
     id int NOT NULL AUTO_INCREMENT,
     name varchar(100) NOT NULL,
-    cron varchar(100) NOT NULL COMMENT 'cron expression (5 fields) in the time zone core.scheduler.timezone',
+    cron varchar(100) NOT NULL COMMENT 'cron expression (5 fields) in the time zone core.scheduler.timezone, or $sunrise/$sunset[+-minutes]',
     action varchar(250) NOT NULL COMMENT 'action (publisher in api_event_handler)',
     input text NULL COMMENT 'json object for params[input] of the action',
     min_interval_minutes int NULL COMMENT 'smallest allowed distance of two dates, NULL: no limit',

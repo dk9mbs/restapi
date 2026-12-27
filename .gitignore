@@ -24,6 +24,7 @@ plugins/*
 !plugins/remote_action_send.py
 !plugins/remote_action_receive.py
 !plugins/api_lib_cron.py
+!plugins/api_lib_sun.py
 !plugins/api_schedule_validate.py
 !plugins/api_scheduler.py
 !plugins/api_lib_data_tools.py

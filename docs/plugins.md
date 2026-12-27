@@ -402,7 +402,7 @@ Wie Plugins zusammen mit Tabellen, Metadaten und Templates als eigene Lösung (z
 
 ## Zeitplan mit Cron
 
-Die Tabelle `api_schedule` (UI: „Zeitpläne“, nur Administratoren) startet eine **Aktion** zu festen Terminen. Ein Eintrag hat `name`, `cron` (fünf Felder, z. B. `0 7 * * 1-5`), `action`, `input` (JSON-Objekt) und optional `min_interval_minutes`.
+Die Tabelle `api_schedule` (UI: „Zeitpläne“, nur Administratoren) startet eine **Aktion** zu festen Terminen. Ein Eintrag hat `name`, `cron` (fünf Felder, z. B. `0 7 * * 1-5`, oder `$sunrise`/`$sunset`, siehe [Sonnenaufgang und Sonnenuntergang](#sonnenaufgang-und-sonnenuntergang)), `action`, `input` (JSON-Objekt) und optional `min_interval_minutes`.
 
 - **Scheduler:** Das Core-Plugin `api_scheduler` läuft im Minuten-Timer. Ein Eintrag ist fällig, wenn `last_run_on` leer oder älter als der letzte Termin des Ausdrucks ist. Verpasste Termine ergeben **einen** Lauf, kein Nachholen in Serie. `last_run_on` wird vor dem Start geschrieben, eine fehlerhafte Aktion wird also nicht wiederholt.
 - **Eingabe:** Die Aktion bekommt `input` des Eintrags und zusätzlich `scheduled_for` (Termin als ISO-Text, Ortszeit).
@@ -411,6 +411,24 @@ Die Tabelle `api_schedule` (UI: „Zeitpläne“, nur Administratoren) startet e
 - **Benutzer:** Die Aktion läuft als `owner_id` (beim Anlegen der angemeldete Benutzer), mit dessen Rechten (`api.action.call_on_behalf`, seit 16.12.2026). Asynchrone Läufe speichern ihn als Aufrufer, er holt das Ergebnis mit `api_process_get_result` ab. Als `owner_id` läuft auch ein asynchroner Lauf nur, wenn sein Handler `run_as_caller=-1` hat, sonst arbeitet die Warteschlange als `system`. Ist der Besitzer gesperrt, schlägt der Lauf fehl. Einträge ohne `owner_id` (z. B. per SQL aus einer Lösung) laufen wie bisher als `system`.
 - **KI-Agenten:** Für `action=api_ai_agent_execute` gilt ein Mindestabstand von `ai.min_schedule_minutes` (Vorgabe 5), auch wenn `min_interval_minutes` kleiner oder leer ist.
 - **Lange Aktionen** asynchron registrieren (`run_queue=-1`), sonst hält eine Aktion den Minuten-Timer auf.
+
+### Sonnenaufgang und Sonnenuntergang
+
+Statt eines Cron-Ausdrucks darf in `cron` ein Sonnenereignis stehen, auf Wunsch mit einem Versatz in Minuten (höchstens 720, ohne Leerzeichen):
+
+| Wert in `cron` | Bedeutung |
+|---|---|
+| `$sunrise` | bei Sonnenaufgang |
+| `$sunset` | bei Sonnenuntergang |
+| `$sunset-30` | 30 Minuten vor Sonnenuntergang |
+| `$sunrise+15` | 15 Minuten nach Sonnenaufgang |
+
+- **Standort:** `api_setting` `core.location.latitude` und `core.location.longitude`, Dezimalgrad (Nord und Ost positiv). Vorgabe ist Salzgitter (`52.15`, `10.33`), jede Instanz trägt ihren eigenen Standort ein; vorhandene Werte bleiben bei einem Update erhalten. Sind die Werte leer oder ungültig, lehnt `api_schedule_validate` Sonnenereignisse mit `BadRequest` ab.
+- **Berechnung:** lokal mit dem Paket `astral`, gekapselt in `api_lib_sun`, auf die Minute genau (Sekunden abgeschnitten). Fehlt das Paket, weil das venv noch nicht neu gebaut ist, laufen normale Cron-Ausdrücke weiter.
+- **Kein Publisher:** `$sunset` ist nur ein Wert im Zeitplan. Ein Eintrag in `api_event_handler` mit `publisher=$sunset` wird nicht ausgelöst.
+- **Sonst wie Cron:** Ein verpasster Termin wird einmal nachgeholt, ein neuer oder eingeschalteter Zeitplan läuft erst beim nächsten Ereignis, `scheduled_for` ist die berechnete Zeit mit Versatz. Für `min_interval_minutes` zählt ein Sonnenereignis als einmal am Tag (1440).
+- **Geänderter Standort:** gilt ab dem nächsten Minuten-Timer. `next_run_on` wird erst beim nächsten Lauf neu berechnet. Verschiebt sich dadurch das letzte Ereignis nach hinten, kann die Aktion einmal zusätzlich laufen.
+- **Polargebiete:** Tage ohne Auf- oder Untergang werden übersprungen.
 
 ## Sprachmodell (`api.ai`)
 

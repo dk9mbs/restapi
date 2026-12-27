@@ -25,4 +25,5 @@ zipp
 sqlglot==30.16.0
 pyjwt
 croniter
+astral
 anthropic

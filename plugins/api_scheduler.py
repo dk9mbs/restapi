@@ -4,7 +4,7 @@
 # run_async=0, is_single_instance=-1
 #
 # An entry is due if last_run_on is empty or older than the latest date of its
-# cron expression. Several missed dates give one run. last_run_on/next_run_on
+# cron expression or sun event ($sunrise, $sunset). Several missed dates give one run. last_run_on/next_run_on
 # are written before the action runs, so a failing action is not repeated.
 #
 import json
@@ -42,12 +42,13 @@ def _mark_scheduled(api, id, due, next_run):
 
 
 def _run(api, entry, now):
-    due=api_lib_cron.to_db(api_lib_cron.prev(entry['cron'], now))
+    location=api_lib_cron.location(api, entry['cron'])
+    due=api_lib_cron.to_db(api_lib_cron.prev(entry['cron'], now, location))
     last=api_lib_cron.from_db(entry['last_run_on'])
     if last!=None and last>=due:
         return False
 
-    _mark_scheduled(api, entry['id'], due, api_lib_cron.to_db(api_lib_cron.next(entry['cron'], now)))
+    _mark_scheduled(api, entry['id'], due, api_lib_cron.to_db(api_lib_cron.next(entry['cron'], now, location)))
 
     input=json.loads(entry['input']) if entry['input'] not in (None, '') else {}
     input['scheduled_for']=due.isoformat()

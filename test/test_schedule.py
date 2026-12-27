@@ -16,6 +16,7 @@ from core.sql import exec_raw_sql
 from services.database import DatabaseServices
 from services.plugin_api import PluginApi
 import api_lib_cron
+import api_lib_sun
 import api_scheduler
 
 #
@@ -244,6 +245,36 @@ class TestSchedule(unittest.TestCase):
         entry=self._update("tsc_daily", "cron", "0 19 * * *", local(2027, 1, 13, 20, 0))
         self.assertEqual(entry['last_run_on'], datetime.datetime(2027, 1, 13, 19, 0))
         self.assertEqual(entry['next_run_on'], datetime.datetime(2027, 1, 14, 19, 0))
+
+    # sunset at 51.0 N, 10.0 E: 13.01.2027 16:38, 14.01.2027 16:40
+    def test_sun_event(self):
+        with mock.patch.object(api_lib_sun, 'location', return_value=(51.0, 10.0)):
+            entry=self._insert("tsc_sun", "$sunset-30", input='{"a": 1}')
+            due=entry['next_run_on']
+            self.assertEqual(entry['last_run_on'].date(), datetime.date(2027, 1, 13))
+            self.assertEqual(due.date(), datetime.date(2027, 1, 14))
+            self.assertEqual(due.hour, 16)
+
+            now=due.replace(tzinfo=TZ)
+            self._run_scheduler(now-datetime.timedelta(seconds=1))
+            self.assertEqual(self.calls, [])
+            self._run_scheduler(now+datetime.timedelta(seconds=3))
+            self._run_scheduler(now+datetime.timedelta(seconds=63))
+            self._run_scheduler(now+datetime.timedelta(hours=12))
+        self.assertEqual(self.calls, [{"a": 1, "scheduled_for": due.isoformat()}])
+        entry=self._entry("tsc_sun")
+        self.assertEqual(entry['last_run_on'], due)
+        self.assertEqual(entry['next_run_on'].date(), datetime.date(2027, 1, 15))
+
+    def test_sun_event_without_location(self):
+        with mock.patch.object(api_lib_sun, 'location', side_effect=ValueError("no location")):
+            with self.assertRaises(RestApiBadRequest):
+                self._insert("tsc_bad", "$sunset")
+            self.context.get_connection().rollback()
+            # other schedules still run
+            self._insert("tsc_daily", "0 7 * * *")
+            self._run_scheduler(local(2027, 1, 14, 7, 0, 3))
+        self.assertEqual(len(self.calls), 1)
 
     def test_call_on_behalf_only_for_admins(self):
         mcp=exec_raw_sql(self.context, "SELECT password FROM api_user WHERE id=%s", [MCP_USER_ID], 1, False)

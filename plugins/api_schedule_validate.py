@@ -109,8 +109,15 @@ def _validate(api, entry):
 def _set_times(api, data, cron):
     tz=api_lib_cron.instance_timezone(api)
     now=api_lib_cron.now(tz)
-    _set(data, 'last_run_on', api_lib_cron.to_db(api_lib_cron.prev(cron, now)))
-    _set(data, 'next_run_on', api_lib_cron.to_db(api_lib_cron.next(cron, now)))
+    try:
+        location=api_lib_cron.location(api, cron)
+        last_run=api_lib_cron.prev(cron, now, location)
+        next_run=api_lib_cron.next(cron, now, location)
+    except ValueError as err:
+        # sun event: location not set or without sunrise/sunset
+        raise api.errors.BadRequest(f"Termin für {cron} nicht berechenbar: {err}")
+    _set(data, 'last_run_on', api_lib_cron.to_db(last_run))
+    _set(data, 'next_run_on', api_lib_cron.to_db(next_run))
 
 
 def _switched_on(data):
