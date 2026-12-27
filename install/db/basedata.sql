@@ -538,8 +538,8 @@ INSERT IGNORE INTO remote_action_permission(id,name) VALUES (1,'Remote-Aktionen'
 -- write access for administrators only (no group permissions)
 INSERT IGNORE INTO api_table(id,name,alias,table_name,id_field_name,id_field_type,desc_field_name,enable_audit_log)
     VALUES (60,'Zeitpläne','api_schedule','api_schedule','id','int','name',-1);
-UPDATE api_table SET description='Zeitpläne mit Cron-Ausdruck: startet eine Aktion zu festen Terminen (Scheduler api_scheduler im Minuten-Timer)'
-    WHERE id=60 AND (description IS NULL OR description='');
+UPDATE api_table SET description='Zeitpläne mit Cron-Ausdruck oder Sonnenereignis (cron: z. B. 0 7 * * 1-5, $sunrise, $sunset-30): startet eine Aktion zu festen Terminen (Scheduler api_scheduler im Minuten-Timer)'
+    WHERE id=60 AND (description IS NULL OR description='' OR description='Zeitpläne mit Cron-Ausdruck: startet eine Aktion zu festen Terminen (Scheduler api_scheduler im Minuten-Timer)');
 
 call api_proc_create_table_field_instance(60,100, 'id','ID','int',14,'{"disabled": true}', @out_value);
 call api_proc_create_table_field_instance(60,200, 'name','Name','string',1,'{"disabled": false}', @out_value);
@@ -558,6 +558,11 @@ UPDATE api_table_field SET referenced_table_name='api_solution', referenced_tabl
 
 INSERT IGNORE INTO api_setting(setting,value,description,solution_id)
     VALUES ('core.scheduler.timezone','Europe/Berlin','Zeitzone der Cron-Ausdrücke in api_schedule',1);
+-- location for $sunrise/$sunset in api_schedule: empty here, each instance sets its own
+INSERT IGNORE INTO api_setting(setting,value,description,solution_id)
+    VALUES ('core.location.latitude','','Breitengrad der Instanz für $sunrise/$sunset in api_schedule (dezimal, Nord positiv)',1);
+INSERT IGNORE INTO api_setting(setting,value,description,solution_id)
+    VALUES ('core.location.longitude','','Längengrad der Instanz für $sunrise/$sunset in api_schedule (dezimal, Ost positiv)',1);
 INSERT IGNORE INTO api_setting(setting,value,description,solution_id)
     VALUES ('core.process_log.keep_hours','1','Aufbewahrung der Einträge in api_process_log in Stunden (api_clear_log, ganze Zahl ab 1)',1);
 UPDATE api_setting SET description='Aufbewahrung der Einträge in api_process_log in Stunden (api_clear_log, ganze Zahl ab 1)'
