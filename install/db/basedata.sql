@@ -491,6 +491,8 @@ INSERT IGNORE INTO api_solution_store(id,name,description,repo_url,ref,sub_path,
     VALUES (10001,'tuxlog','Logbuch für den Amateurfunk','https://github.com/dk9mbs/tuxlog','master','restapi','AVAILABLE',1);
 INSERT IGNORE INTO api_solution_store(id,name,description,repo_url,ref,sub_path,status_id,solution_id)
     VALUES (10003,'Kassenbuch','Kassenbuch und Bankimport','https://github.com/dk9mbs/restapi.bank','main','','AVAILABLE',1);
+INSERT IGNORE INTO api_solution_store(id,name,description,repo_url,ref,sub_path,status_id,solution_id)
+    VALUES (10007,'Entsorgungskalender','Abfuhrtermine, täglicher Import und Dashboard-Kachel','https://github.com/dk9mbs/restapi.trashcalendar','main','','AVAILABLE',1);
 -- Schon von Hand installierte Module (Zeile in api_solution ohne Commit) stehen auf LOCAL
 UPDATE api_solution_store s INNER JOIN api_solution a ON a.id=s.id
     SET s.status_id='LOCAL' WHERE s.status_id='AVAILABLE' AND a.installed_commit IS NULL;

@@ -108,13 +108,14 @@ Regeln:
 
 ### 4.5 Vorbelegung
 
-In `install/db/basedata.sql`, mit `INSERT IGNORE` in `api_solution_store`, Status `AVAILABLE`, `solution_id=1`. Jede neue Instanz bekommt diese drei Module damit im Katalog (entschieden am 06.12.2026). Eine selbst geänderte Adresse bleibt bei einem erneuten Einspielen erhalten.
+In `install/db/basedata.sql`, mit `INSERT IGNORE` in `api_solution_store`, Status `AVAILABLE`, `solution_id=1`. Jede neue Instanz bekommt diese Module damit im Katalog (entschieden am 06.12.2026). Eine selbst geänderte Adresse bleibt bei einem erneuten Einspielen erhalten.
 
 | id | name | repo_url | ref | sub_path |
 |---|---|---|---|---|
 | 10000 | IoTSensorNet | `https://github.com/dk9mbs/IoTSensorNet` | `master` | `restapi` |
 | 10001 | tuxlog | `https://github.com/dk9mbs/tuxlog` | `master` | `restapi` |
 | 10003 | Kassenbuch | `https://github.com/dk9mbs/restapi.bank` | `main` | |
+| 10007 | Entsorgungskalender | `https://github.com/dk9mbs/restapi.trashcalendar` | `main` | |
 
 Ein Modul, das auf einer Instanz schon von Hand installiert ist, hat eine Zeile in `api_solution` ohne `installed_commit` und steht deshalb auf `LOCAL`, bis ein `install` den Stand setzt (7.2).
 
