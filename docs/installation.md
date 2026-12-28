@@ -89,7 +89,7 @@ tools/services.sh start
 python tools/solution.py list
 ```
 
-`list` meldet sich mit dem Systembenutzer an der Datenbank an und zeigt den Katalog des Modul-Stores. Nach einer neuen Installation stehen dort IoTSensorNet, tuxlog und Kassenbuch mit dem Status `AVAILABLE`. Damit funktionieren `config.py`, die Datenbank und die Tabellen des Stores.
+`list` meldet sich mit dem Systembenutzer an der Datenbank an und zeigt den Katalog des Modul-Stores. Nach einer neuen Installation stehen dort IoTSensorNet, tuxlog, Kassenbuch und Entsorgungskalender mit dem Status `AVAILABLE`. Damit funktionieren `config.py`, die Datenbank und die Tabellen des Stores.
 
 ## 4. restapi aktualisieren
 
@@ -170,6 +170,7 @@ python tools/solution.py list
  10000  IoTSensorNet         AVAILABLE  -           -           -
  10001  tuxlog               AVAILABLE  -           -           -
  10003  Kassenbuch           AVAILABLE  -           -           -
+ 10007  Entsorgungskalender  AVAILABLE  -           -           -
 ```
 
 `list` zeigt den Katalog und zusätzlich Lösungen, die installiert sind, aber nicht im Katalog stehen (Status `-`). Die Kern-Lösungen 1 bis 3 (restapi, customizing, system) fehlen in der Liste.
