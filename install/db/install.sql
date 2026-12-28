@@ -1005,6 +1005,7 @@ CREATE TABLE IF NOT EXISTS api_schedule(
     action varchar(250) NOT NULL COMMENT 'action (publisher in api_event_handler)',
     input text NULL COMMENT 'json object for params[input] of the action',
     min_interval_minutes int NULL COMMENT 'smallest allowed distance of two dates, NULL: no limit',
+    run_once smallint NOT NULL DEFAULT '0' COMMENT '-1: run at the next date only, then is_enabled=0',
     owner_id int NULL COMMENT 'creator, caller of async runs',
     last_run_on datetime NULL COMMENT 'latest started date (local time), set by api_scheduler',
     next_run_on datetime NULL COMMENT 'next date (local time), display only',
@@ -1016,6 +1017,7 @@ CREATE TABLE IF NOT EXISTS api_schedule(
     FOREIGN KEY(solution_id) REFERENCES api_solution(id)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8;
 ALTER TABLE api_schedule AUTO_INCREMENT=900000000;
+ALTER TABLE api_schedule ADD COLUMN IF NOT EXISTS run_once smallint NOT NULL DEFAULT '0' COMMENT '-1: run at the next date only, then is_enabled=0' AFTER min_interval_minutes;
 /* End schedules */
 
 /* EMail */

@@ -402,7 +402,7 @@ Wie Plugins zusammen mit Tabellen, Metadaten und Templates als eigene Lösung (z
 
 ## Zeitplan mit Cron
 
-Die Tabelle `api_schedule` (UI: „Zeitpläne“, nur Administratoren) startet eine **Aktion** zu festen Terminen. Ein Eintrag hat `name`, `cron` (fünf Felder, z. B. `0 7 * * 1-5`, oder `$sunrise`/`$sunset`, siehe [Sonnenaufgang und Sonnenuntergang](#sonnenaufgang-und-sonnenuntergang)), `action`, `input` (JSON-Objekt) und optional `min_interval_minutes`.
+Die Tabelle `api_schedule` (UI: „Zeitpläne“, nur Administratoren) startet eine **Aktion** zu festen Terminen. Ein Eintrag hat `name`, `cron` (fünf Felder, z. B. `0 7 * * 1-5`, oder `$sunrise`/`$sunset`, siehe [Sonnenaufgang und Sonnenuntergang](#sonnenaufgang-und-sonnenuntergang)), `action`, `input` (JSON-Objekt) und optional `min_interval_minutes` und `run_once` (siehe [Einmal-Zeitplan](#einmal-zeitplan)).
 
 - **Scheduler:** Das Core-Plugin `api_scheduler` läuft im Minuten-Timer. Ein Eintrag ist fällig, wenn `last_run_on` leer oder älter als der letzte Termin des Ausdrucks ist. Verpasste Termine ergeben **einen** Lauf, kein Nachholen in Serie. `last_run_on` wird vor dem Start geschrieben, eine fehlerhafte Aktion wird also nicht wiederholt.
 - **Eingabe:** Die Aktion bekommt `input` des Eintrags und zusätzlich `scheduled_for` (Termin als ISO-Text, Ortszeit).
@@ -411,6 +411,21 @@ Die Tabelle `api_schedule` (UI: „Zeitpläne“, nur Administratoren) startet e
 - **Benutzer:** Die Aktion läuft als `owner_id` (beim Anlegen der angemeldete Benutzer), mit dessen Rechten (`api.action.call_on_behalf`, seit 16.12.2026). Asynchrone Läufe speichern ihn als Aufrufer, er holt das Ergebnis mit `api_process_get_result` ab. Als `owner_id` läuft auch ein asynchroner Lauf nur, wenn sein Handler `run_as_caller=-1` hat, sonst arbeitet die Warteschlange als `system`. Ist der Besitzer gesperrt, schlägt der Lauf fehl. Einträge ohne `owner_id` (z. B. per SQL aus einer Lösung) laufen wie bisher als `system`.
 - **KI-Agenten:** Für `action=api_ai_agent_execute` gilt ein Mindestabstand von `ai.min_schedule_minutes` (Vorgabe 5), auch wenn `min_interval_minutes` kleiner oder leer ist.
 - **Lange Aktionen** asynchron registrieren (`run_queue=-1`), sonst hält eine Aktion den Minuten-Timer auf.
+
+### Einmal-Zeitplan
+
+Mit `run_once=-1` (UI: „Nur einmal“) läuft ein Zeitplan nur zu seinem **nächsten** Termin. Der Termin steht wie sonst in `cron`:
+
+| `cron` | mit `run_once=-1` |
+|---|---|
+| `30 14 29 12 *` | einmal am 29.12. um 14:30 (ohne `run_once` jedes Jahr) |
+| `0 8 * * 1` | einmal am nächsten Montag um 8:00 |
+| `$sunset-30` | einmal 30 Minuten vor dem nächsten Sonnenuntergang |
+
+- **Abschalten statt Löschen:** `api_scheduler` setzt beim Start im selben Update wie `last_run_on` auch `is_enabled=0` und leert `next_run_on`, vor dem Aufruf der Aktion. Eine fehlerhafte Aktion läuft also auch hier nicht noch einmal. Der Eintrag bleibt mit `last_run_on` stehen.
+- **Wiederverwenden:** Einschalten (`is_enabled=-1`) setzt die Zeiten wie beim Anlegen neu, der Zeitplan läuft dann wieder einmal zum nächsten Termin.
+- **Verpasster Termin:** War der Timerdienst zum Termin aus, läuft die Aktion beim nächsten Minuten-Timer einmal nach und der Zeitplan wird abgeschaltet.
+- **Aufräumen:** Erledigte Einmal-Zeitpläne werden nicht automatisch gelöscht.
 
 ### Sonnenaufgang und Sonnenuntergang
 
