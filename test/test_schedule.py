@@ -100,8 +100,10 @@ class TestSchedule(unittest.TestCase):
     def _root_id(self):
         return exec_raw_sql(self.context, "SELECT id FROM api_user WHERE username='root'", [], 1, False)['id']
 
-    def _insert(self, name, cron, action="tsc_action", input=None, min_interval=None, owner_id=None, now=None):
+    def _insert(self, name, cron, action="tsc_action", input=None, min_interval=None, owner_id=None, now=None, run_once=False):
         fields=[("name", name), ("cron", cron), ("action", action)]
+        if run_once:
+            fields.append(("run_once", "-1"))
         if input!=None:
             fields.append(("input", input))
         if min_interval!=None:
@@ -211,6 +213,53 @@ class TestSchedule(unittest.TestCase):
             [HANDLER_BASE+1], 1, False)
         self.assertEqual(row['user_id'], MCP_USER_ID)
         self.assertEqual(row['status_id'], 0)
+
+    def test_run_once(self):
+        entry=self._insert("tsc_once", "30 14 14 1 *", input='{"a": 1}', run_once=True)
+        self.assertEqual(entry['run_once'], -1)
+        self.assertEqual(entry['next_run_on'], datetime.datetime(2027, 1, 14, 14, 30))
+        self._run_scheduler(local(2027, 1, 14, 14, 29, 3))
+        self.assertEqual(self.calls, [])
+        self._run_scheduler(local(2027, 1, 14, 14, 30, 3))
+        self._run_scheduler(local(2027, 1, 14, 14, 31, 3))
+        self.assertEqual(self.calls, [{"a": 1, "scheduled_for": "2027-01-14T14:30:00"}])
+        entry=self._entry("tsc_once")
+        self.assertEqual(entry['is_enabled'], 0)
+        self.assertEqual(entry['last_run_on'], datetime.datetime(2027, 1, 14, 14, 30))
+        self.assertIsNone(entry['next_run_on'])
+        # a recurring expression runs only at its next date as well
+        self._run_scheduler(local(2028, 1, 14, 14, 30, 3))
+        self.assertEqual(len(self.calls), 1)
+
+    def test_run_once_recurring_expression(self):
+        self._insert("tsc_once", "*/5 * * * *", run_once=True)
+        self._insert("tsc_every", "*/5 * * * *")
+        for minute in (5, 10, 15):
+            self._run_scheduler(local(2027, 1, 13, 18, minute, 3))
+        self.assertEqual(len(self.calls), 4)
+        self.assertEqual(self._entry("tsc_once")['is_enabled'], 0)
+        self.assertEqual(self._entry("tsc_every")['is_enabled'], -1)
+
+    def test_run_once_failing_action(self):
+        self._insert("tsc_once", "0 7 * * *", input='{"fail": true}', run_once=True)
+        with self.assertLogs("api_scheduler", level="ERROR"):
+            self._run_scheduler(local(2027, 1, 14, 7, 0, 5))
+        self._run_scheduler(local(2027, 1, 15, 7, 0, 5))
+        self.assertEqual(len(self.calls), 1)
+        self.assertEqual(self._entry("tsc_once")['is_enabled'], 0)
+
+    def test_run_once_switched_on_again(self):
+        self._insert("tsc_once", "0 7 * * *", run_once=True)
+        self._run_scheduler(local(2027, 1, 14, 7, 0, 5))
+        # switched on in the evening: does not run at once, but at the next date
+        entry=self._update("tsc_once", "is_enabled", "-1", local(2027, 1, 16, 20, 0))
+        self.assertEqual(entry['last_run_on'], datetime.datetime(2027, 1, 16, 7, 0))
+        self.assertEqual(entry['next_run_on'], datetime.datetime(2027, 1, 17, 7, 0))
+        self._run_scheduler(local(2027, 1, 16, 20, 1))
+        self.assertEqual(len(self.calls), 1)
+        self._run_scheduler(local(2027, 1, 17, 7, 0, 5))
+        self.assertEqual([c['scheduled_for'] for c in self.calls], ["2027-01-14T07:00:00", "2027-01-17T07:00:00"])
+        self.assertEqual(self._entry("tsc_once")['is_enabled'], 0)
 
     def test_invalid_cron(self):
         for cron in ("61 * * * *", "* * * *", "jeden Tag"):

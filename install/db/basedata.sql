@@ -538,8 +538,9 @@ INSERT IGNORE INTO remote_action_permission(id,name) VALUES (1,'Remote-Aktionen'
 -- write access for administrators only (no group permissions)
 INSERT IGNORE INTO api_table(id,name,alias,table_name,id_field_name,id_field_type,desc_field_name,enable_audit_log)
     VALUES (60,'Zeitpläne','api_schedule','api_schedule','id','int','name',-1);
-UPDATE api_table SET description='Zeitpläne mit Cron-Ausdruck oder Sonnenereignis (cron: z. B. 0 7 * * 1-5, $sunrise, $sunset-30): startet eine Aktion zu festen Terminen (Scheduler api_scheduler im Minuten-Timer)'
-    WHERE id=60 AND (description IS NULL OR description='' OR description='Zeitpläne mit Cron-Ausdruck: startet eine Aktion zu festen Terminen (Scheduler api_scheduler im Minuten-Timer)');
+UPDATE api_table SET description='Zeitpläne mit Cron-Ausdruck oder Sonnenereignis (cron: z. B. 0 7 * * 1-5, $sunrise, $sunset-30): startet eine Aktion zu festen Terminen (Scheduler api_scheduler im Minuten-Timer). run_once=-1: nur beim nächsten Termin, danach is_enabled=0'
+    WHERE id=60 AND (description IS NULL OR description='' OR description='Zeitpläne mit Cron-Ausdruck: startet eine Aktion zu festen Terminen (Scheduler api_scheduler im Minuten-Timer)'
+        OR description='Zeitpläne mit Cron-Ausdruck oder Sonnenereignis (cron: z. B. 0 7 * * 1-5, $sunrise, $sunset-30): startet eine Aktion zu festen Terminen (Scheduler api_scheduler im Minuten-Timer)');
 
 call api_proc_create_table_field_instance(60,100, 'id','ID','int',14,'{"disabled": true}', @out_value);
 call api_proc_create_table_field_instance(60,200, 'name','Name','string',1,'{"disabled": false}', @out_value);
@@ -547,6 +548,7 @@ call api_proc_create_table_field_instance(60,300, 'cron','Cron-Ausdruck','string
 call api_proc_create_table_field_instance(60,400, 'action','Aktion','string',1,'{"disabled": false}', @out_value);
 call api_proc_create_table_field_instance(60,500, 'input','Eingabe (JSON)','multiline',18,'{"disabled": false}', @out_value);
 call api_proc_create_table_field_instance(60,600, 'min_interval_minutes','Mindestabstand (Minuten)','int',14,'{"disabled": false}', @out_value);
+call api_proc_create_table_field_instance(60,650, 'run_once','Nur einmal','int',19,'{"disabled": false, "default": 0}', @out_value);
 call api_proc_create_table_field_instance(60,700, 'owner_id','Besitzer','int',2,'{"disabled": true}', @out_value);
 UPDATE api_table_field SET referenced_table_name='api_user', referenced_table_id=2, referenced_field_name='id', is_lookup=-1 WHERE id=@out_value;
 call api_proc_create_table_field_instance(60,800, 'last_run_on','Letzter Termin','datetime',9,'{"disabled": true}', @out_value);
@@ -2020,7 +2022,10 @@ INSERT IGNORE INTO api_table_view (id,type_id,name,table_id,id_field_name,soluti
         <field name="name" alias="s" sort="ASC"/>
     </orderby>
 </restapi>',
-'{"id": {},"name": {},"cron": {},"action": {},"last_run_on": {},"next_run_on": {},"is_enabled": {}}');
+'{"id": {},"name": {},"cron": {},"action": {},"run_once": {},"last_run_on": {},"next_run_on": {},"is_enabled": {}}');
+-- existing instances: add run_once to the unchanged list view
+UPDATE api_table_view SET columns='{"id": {},"name": {},"cron": {},"action": {},"run_once": {},"last_run_on": {},"next_run_on": {},"is_enabled": {}}'
+    WHERE id=125 AND columns='{"id": {},"name": {},"cron": {},"action": {},"last_run_on": {},"next_run_on": {},"is_enabled": {}}';
 
 INSERT IGNORE INTO api_table_view (id,type_id,name,table_id,id_field_name,solution_id,fetch_xml, columns) VALUES (
 126,'LISTVIEW','default',61,'id',1,'<restapi type="select">
