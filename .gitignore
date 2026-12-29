@@ -35,6 +35,10 @@ plugins/*
 !plugins/api_lib_ai_agent.py
 !plugins/api_ai_agent.py
 !plugins/api_ai_agent_validate.py
+!plugins/api_lib_action.py
+!plugins/api_table_action_list.py
+!plugins/api_table_action_execute.py
+!plugins/api_table_action_validate.py
 3thparty
 wwwroot/*
 !wwwroot/index.htm
