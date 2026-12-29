@@ -84,11 +84,11 @@ class TestTableActions(unittest.TestCase):
         return exec_raw_sql(self.context, "SELECT * FROM api_table_action WHERE name=%s", [name], 1, False)
 
     def _list(self, table=TABLE, context=None):
-        return Plugin.execute_action(context or self.context, "api_table_action_list", {"table": table})
+        return Plugin.execute_action(context or self.context, "api_table_action_list", {"table_alias": table})
 
     def _execute(self, name, id=RECORD, table=TABLE, context=None, **input):
         return Plugin.execute_action(context or self.context, "api_table_action_execute",
-            {"table": table, "id": id, "name": name, **input})
+            {"table_alias": table, "id": id, "name": name, **input})
 
     # ------------------------------------------------------------------ api_table_action_list
     def test_list_sorted_by_position(self):
@@ -113,6 +113,11 @@ class TestTableActions(unittest.TestCase):
         with self.assertRaises(RestApiNotFound):
             self._list("tta_unknown")
 
+    def test_list_needs_table_alias(self):
+        for input in ({}, {"table": TABLE}, {"table_alias": ""}):
+            with self.assertRaises(RestApiBadRequest, msg=str(input)):
+                Plugin.execute_action(self.context, "api_table_action_list", input)
+
     def test_list_without_read_right(self):
         self._insert(name="tta_a")
         with self.assertRaises(RestApiNotFound):
@@ -130,8 +135,8 @@ class TestTableActions(unittest.TestCase):
     # ------------------------------------------------------------------ api_table_action_execute
     def test_execute_merges_input(self):
         self._insert(name="tta_a", input='{"a": 1, "b": 1}')
-        output=self._execute("tta_a", id=str(RECORD), input={"b": 2, "table": "x", "id": 1})
-        self.assertEqual(output['echo'], {"a": 1, "b": 2, "table": TABLE, "id": RECORD})
+        output=self._execute("tta_a", id=str(RECORD), input={"b": 2, "table_alias": "x", "id": 1})
+        self.assertEqual(output['echo'], {"a": 1, "b": 2, "table_alias": TABLE, "id": RECORD})
         self.assertEqual(output['user'], "root")
 
     def test_execute_runs_as_caller(self):
@@ -173,7 +178,7 @@ class TestTableActions(unittest.TestCase):
         with self.assertRaises(RestApiBadRequest):
             self._execute("tta_a", id=None)
         with self.assertRaises(RestApiBadRequest):
-            Plugin.execute_action(self.context, "api_table_action_execute", {"table": TABLE, "id": RECORD})
+            Plugin.execute_action(self.context, "api_table_action_execute", {"table_alias": TABLE, "id": RECORD})
 
     # ------------------------------------------------------------------ api_table_action_validate
     def test_insert_defaults(self):
@@ -198,7 +203,7 @@ class TestTableActions(unittest.TestCase):
         with self.assertRaises(RestApiBadRequest):
             self._update("tta_a", permission="all")
         with self.assertRaises(RestApiBadRequest):
-            self._update("tta_a", input='{"table": "x"}')
+            self._update("tta_a", input='{"table_alias": "x"}')
         self._update("tta_a", permission="update", label="Neu")
         row=self._row("tta_a")
         self.assertEqual((row['permission'], row['label']), ("update", "Neu"))

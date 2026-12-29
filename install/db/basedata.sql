@@ -606,8 +606,8 @@ INSERT INTO api_event_handler(plugin_module_name,publisher,event,type,run_async,
 -- write access for administrators only (no group permissions); clients read them with api_table_action_list
 INSERT IGNORE INTO api_table(id,name,alias,table_name,id_field_name,id_field_type,desc_field_name,enable_audit_log)
     VALUES (63,'Tabellenaktionen','api_table_action','api_table_action','id','int','label',-1);
-UPDATE api_table SET description='Datensatzbezogene Aktionen je Tabelle für beliebige Clients: auflisten mit der Aktion api_table_action_list, ausführen mit api_table_action_execute (table, id, name). permission read oder update: nötiges Recht auf die Tabelle'
-    WHERE id=63 AND (description IS NULL OR description='');
+UPDATE api_table SET description='Datensatzbezogene Aktionen je Tabelle für beliebige Clients: auflisten mit der Aktion api_table_action_list, ausführen mit api_table_action_execute (table_alias, id, name). permission read oder update: nötiges Recht auf die Tabelle'
+    WHERE id=63 AND (description IS NULL OR description='' OR description='Datensatzbezogene Aktionen je Tabelle für beliebige Clients: auflisten mit der Aktion api_table_action_list, ausführen mit api_table_action_execute (table, id, name). permission read oder update: nötiges Recht auf die Tabelle');
 
 call api_proc_create_table_field_instance(63,100, 'id','ID','int',14,'{"disabled": true}', @out_value);
 call api_proc_create_table_field_instance(63,200, 'table_id','Tabelle','int',2,'{"disabled": false}', @out_value);

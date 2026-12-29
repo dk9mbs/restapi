@@ -24,20 +24,22 @@ Pflegen dürfen die Tabelle nur Administratoren (Oberfläche: „Tabellenaktione
 Beim Anlegen und Ändern prüft das Plugin `api_table_action_validate`:
 - `name` hat das richtige Format.
 - `action` hat einen aktiven `execute`-Handler.
-- `input` ist ein JSON-Objekt und enthält weder `table` noch `id`.
+- `input` ist ein JSON-Objekt und enthält weder `table_alias` noch `id`.
 - `permission` ist `read` oder `update`.
 
 ## 2. Aktionen auflisten: `api_table_action_list`
 
 ```
 POST /api/v1.0/action/api_table_action_list
-{"table": "bank_item"}
+{"table_alias": "bank_item"}
 ```
+
+`table_alias` ist der Alias der Tabelle (`api_table.alias`), nicht der physische Tabellenname.
 
 Antwort:
 
 ```json
-{"table": "bank_item",
+{"table_alias": "bank_item",
  "actions": [{"name": "send_invoice", "label": "Rechnung senden",
               "description": "Schickt die Rechnung per Mail", "permission": "read", "position": 100}]}
 ```
@@ -52,7 +54,7 @@ Sortiert wird nach `position`, dann nach `name`. Ist die Tabelle unbekannt oder 
 
 ```
 POST /api/v1.0/action/api_table_action_execute
-{"table": "bank_item", "id": 4711, "name": "send_invoice", "input": {"copy": true}}
+{"table_alias": "bank_item", "id": 4711, "name": "send_invoice", "input": {"copy": true}}
 ```
 
 `input` ist optional und muss ein JSON-Objekt sein. Ablauf:
@@ -64,19 +66,19 @@ POST /api/v1.0/action/api_table_action_execute
 5. Die Eingabe der Aktion wird zusammengesetzt, spätere Werte überschreiben frühere:
    1. `input` der Zeile in `api_table_action`,
    2. `input` des Aufrufers,
-   3. `table` (Alias) und `id` (Wert des ID-Felds aus dem gelesenen Datensatz). Diese beiden setzt immer der Server.
+   3. `table_alias` und `id` (Wert des ID-Felds aus dem gelesenen Datensatz). Diese beiden setzt immer der Server.
 6. Die Aktion läuft mit den Rechten des Aufrufers. Ihr `output` ist die Antwort. Bei asynchronen Handlern enthält er `$async` mit `process_id`, das Ergebnis holt man dann mit `api_process_get_result` ab ([process-result.md](process-result.md)).
 
 Fehler kommen wie bei jeder Aktion zurück: `400`, `403`, `404` mit dem Text des Plugins, sonst `500` mit einer allgemeinen Meldung.
 
 ## 4. Eine Tabellenaktion anlegen
 
-1. Die Aktion als Plugin schreiben und registrieren ([plugins.md](plugins.md)). Das Plugin liest `params['input']['table']` und `params['input']['id']`:
+1. Die Aktion als Plugin schreiben und registrieren ([plugins.md](plugins.md)). Das Plugin liest `params['input']['table_alias']` und `params['input']['id']`:
 
    ```python
    def execute(context, plugin_context, params, api):
        input=params['input']
-       record=api.db.by_alias(input['table'], id=input['id']).get_result()
+       record=api.db.by_alias(input['table_alias'], id=input['id']).get_result()
        ...
        params['output']['message']="Rechnung gesendet"
    ```
