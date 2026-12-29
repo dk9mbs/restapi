@@ -591,17 +591,61 @@ ALTER TABLE api_event_handler ADD COLUMN IF NOT EXISTS is_single_instance smalli
 ALTER TABLE api_event_handler ADD CONSTRAINT `event_handler_event_handler_status` FOREIGN KEY IF NOT EXISTS (status_id) REFERENCES api_event_handler_status(id);
 
 
+/* Table actions: record based actions for any client (docs/table-actions.md) */
 -- disabled: install.sh can run more than once, the drop deleted all rows on every run
 -- DROP TABLE IF EXISTS api_table_action;
 CREATE TABLE IF NOT EXISTS api_table_action(
     id int NOT NULL AUTO_INCREMENT,
-    table_id INT NOT NULL,
-    event_handler_id INT NOT NULL,
-    name VARCHAR(50) NOT NULL,
+    table_id int NOT NULL,
+    name varchar(50) NOT NULL COMMENT 'technical key, unique per table, used by clients',
+    label varchar(100) NOT NULL DEFAULT '' COMMENT 'display text',
+    description varchar(250) NULL COMMENT 'what the action does (tooltip, ai)',
+    action varchar(250) NOT NULL DEFAULT '' COMMENT 'action (publisher in api_event_handler)',
+    input text NULL COMMENT 'static json object, merged into params[input] of the action',
+    permission varchar(10) NOT NULL DEFAULT 'read' COMMENT 'right the caller needs on the table: read or update',
     position int NOT NULL DEFAULT '100',
-    PRIMARY KEY(id)
+    is_enabled smallint NOT NULL DEFAULT '-1',
+    solution_id int NOT NULL DEFAULT '1',
+    PRIMARY KEY(id),
+    UNIQUE KEY api_table_action_name (table_id,name),
+    CONSTRAINT api_table_action_table FOREIGN KEY (table_id) REFERENCES api_table(id),
+    CONSTRAINT api_table_action_solution FOREIGN KEY (solution_id) REFERENCES api_solution(id)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8;
 ALTER TABLE api_table_action AUTO_INCREMENT=900000000;
+ALTER TABLE api_table_action ADD COLUMN IF NOT EXISTS label varchar(100) NOT NULL DEFAULT '' COMMENT 'display text' AFTER name;
+ALTER TABLE api_table_action ADD COLUMN IF NOT EXISTS description varchar(250) NULL COMMENT 'what the action does (tooltip, ai)' AFTER label;
+ALTER TABLE api_table_action ADD COLUMN IF NOT EXISTS action varchar(250) NOT NULL DEFAULT '' COMMENT 'action (publisher in api_event_handler)' AFTER description;
+ALTER TABLE api_table_action ADD COLUMN IF NOT EXISTS input text NULL COMMENT 'static json object, merged into params[input] of the action' AFTER action;
+ALTER TABLE api_table_action ADD COLUMN IF NOT EXISTS permission varchar(10) NOT NULL DEFAULT 'read' COMMENT 'right the caller needs on the table: read or update' AFTER input;
+ALTER TABLE api_table_action ADD COLUMN IF NOT EXISTS is_enabled smallint NOT NULL DEFAULT '-1' AFTER position;
+ALTER TABLE api_table_action ADD COLUMN IF NOT EXISTS solution_id int NOT NULL DEFAULT '1' AFTER is_enabled;
+UPDATE api_table_action SET label=name WHERE label='';
+
+/*
+Earlier versions pointed to a handler (event_handler_id) instead of an action:
+existing rows get the publisher of that handler, then the column is dropped.
+*/
+DROP PROCEDURE IF EXISTS api_proc_table_action_migrate;
+delimiter //
+CREATE PROCEDURE api_proc_table_action_migrate()
+BEGIN
+    IF EXISTS (SELECT 1 FROM information_schema.columns
+            WHERE table_schema=DATABASE() AND table_name='api_table_action' AND column_name='event_handler_id') THEN
+        SET @sql='UPDATE api_table_action a INNER JOIN api_event_handler h ON h.id=a.event_handler_id SET a.action=h.publisher WHERE a.action=\'\'';
+        PREPARE stmt FROM @sql;
+        EXECUTE stmt;
+        DEALLOCATE PREPARE stmt;
+        ALTER TABLE api_table_action DROP COLUMN event_handler_id;
+    END IF;
+END//
+delimiter ;
+CALL api_proc_table_action_migrate();
+DROP PROCEDURE IF EXISTS api_proc_table_action_migrate;
+
+ALTER TABLE api_table_action ADD UNIQUE KEY IF NOT EXISTS api_table_action_name (table_id,name);
+ALTER TABLE api_table_action ADD CONSTRAINT api_table_action_table FOREIGN KEY IF NOT EXISTS (table_id) REFERENCES api_table(id);
+ALTER TABLE api_table_action ADD CONSTRAINT api_table_action_solution FOREIGN KEY IF NOT EXISTS (solution_id) REFERENCES api_solution(id);
+/* End table actions */
 
 
 CREATE TABLE IF NOT EXISTS api_process_log_status(

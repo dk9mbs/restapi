@@ -602,6 +602,41 @@ INSERT INTO api_event_handler(plugin_module_name,publisher,event,type,run_async,
     SELECT 'api_scheduler','$timer_every_minute','execute','after',0,-1,1 FROM DUAL
     WHERE NOT EXISTS (SELECT 1 FROM api_event_handler WHERE publisher='$timer_every_minute' AND event='execute' AND plugin_module_name='api_scheduler');
 
+-- ------------------------------------------------------------------ Table actions (docs/table-actions.md)
+-- write access for administrators only (no group permissions); clients read them with api_table_action_list
+INSERT IGNORE INTO api_table(id,name,alias,table_name,id_field_name,id_field_type,desc_field_name,enable_audit_log)
+    VALUES (63,'Tabellenaktionen','api_table_action','api_table_action','id','int','label',-1);
+UPDATE api_table SET description='Datensatzbezogene Aktionen je Tabelle für beliebige Clients: auflisten mit der Aktion api_table_action_list, ausführen mit api_table_action_execute (table_alias, id, name). permission read oder update: nötiges Recht auf die Tabelle'
+    WHERE id=63 AND (description IS NULL OR description='' OR description='Datensatzbezogene Aktionen je Tabelle für beliebige Clients: auflisten mit der Aktion api_table_action_list, ausführen mit api_table_action_execute (table, id, name). permission read oder update: nötiges Recht auf die Tabelle');
+
+call api_proc_create_table_field_instance(63,100, 'id','ID','int',14,'{"disabled": true}', @out_value);
+call api_proc_create_table_field_instance(63,200, 'table_id','Tabelle','int',2,'{"disabled": false}', @out_value);
+UPDATE api_table_field SET referenced_table_name='api_table', referenced_table_id=10, referenced_field_name='id', is_lookup=-1 WHERE id=@out_value;
+call api_proc_create_table_field_instance(63,300, 'name','Name (Schlüssel)','string',1,'{"disabled": false}', @out_value);
+call api_proc_create_table_field_instance(63,400, 'label','Bezeichnung','string',1,'{"disabled": false}', @out_value);
+call api_proc_create_table_field_instance(63,500, 'description','Beschreibung','string',1,'{"disabled": false}', @out_value);
+call api_proc_create_table_field_instance(63,600, 'action','Aktion','string',1,'{"disabled": false}', @out_value);
+call api_proc_create_table_field_instance(63,700, 'input','Eingabe (JSON)','multiline',18,'{"disabled": false}', @out_value);
+call api_proc_create_table_field_instance(63,800, 'permission','Benötigtes Recht (read/update)','string',1,'{"disabled": false, "default": "read"}', @out_value);
+call api_proc_create_table_field_instance(63,900, 'position','Position','int',14,'{"disabled": false, "default": 100}', @out_value);
+call api_proc_create_table_field_instance(63,1000, 'is_enabled','Aktiv','int',19,'{"disabled": false, "default": -1}', @out_value);
+call api_proc_create_table_field_instance(63,1100, 'solution_id','Lösung','int',2,'{"disabled": false}', @out_value);
+UPDATE api_table_field SET referenced_table_name='api_solution', referenced_table_id=25, referenced_field_name='id', is_lookup=-1 WHERE id=@out_value;
+
+-- api_event_handler has no unique key: insert only once
+INSERT INTO api_event_handler(plugin_module_name,publisher,event,type,solution_id)
+    SELECT 'api_table_action_validate','api_table_action','insert','before',1 FROM DUAL
+    WHERE NOT EXISTS (SELECT 1 FROM api_event_handler WHERE publisher='api_table_action' AND event='insert' AND plugin_module_name='api_table_action_validate');
+INSERT INTO api_event_handler(plugin_module_name,publisher,event,type,solution_id)
+    SELECT 'api_table_action_validate','api_table_action','update','before',1 FROM DUAL
+    WHERE NOT EXISTS (SELECT 1 FROM api_event_handler WHERE publisher='api_table_action' AND event='update' AND plugin_module_name='api_table_action_validate');
+INSERT INTO api_event_handler(plugin_module_name,publisher,event,type,solution_id)
+    SELECT 'api_table_action_list','api_table_action_list','execute','before',1 FROM DUAL
+    WHERE NOT EXISTS (SELECT 1 FROM api_event_handler WHERE publisher='api_table_action_list' AND event='execute' AND plugin_module_name='api_table_action_list');
+INSERT INTO api_event_handler(plugin_module_name,publisher,event,type,solution_id)
+    SELECT 'api_table_action_execute','api_table_action_execute','execute','before',1 FROM DUAL
+    WHERE NOT EXISTS (SELECT 1 FROM api_event_handler WHERE publisher='api_table_action_execute' AND event='execute' AND plugin_module_name='api_table_action_execute');
+
 -- ------------------------------------------------------------------ AI agents (docs/ai-agent.md, 4.8 and 4.9.0)
 -- write access for administrators only (no group permissions)
 INSERT IGNORE INTO api_table(id,name,alias,table_name,id_field_name,id_field_type,desc_field_name,enable_audit_log)
@@ -1271,6 +1306,7 @@ INSERT IGNORE INTO api_ui_app_nav_item(id, app_id,name,url,type_id,solution_id) 
 INSERT IGNORE INTO api_ui_app_nav_item(id, app_id,name,url,type_id,solution_id) VALUES (1620,1,'Zeitpläne','/ui/v1.0/data/view/api_schedule/default',1,1);
 INSERT IGNORE INTO api_ui_app_nav_item(id, app_id,name,url,type_id,solution_id) VALUES (1630,1,'KI-Agenten','/ui/v1.0/data/view/api_ai_agent/default',1,1);
 INSERT IGNORE INTO api_ui_app_nav_item(id, app_id,name,url,type_id,solution_id) VALUES (1640,1,'KI-Agenten Tools','/ui/v1.0/data/view/api_ai_agent_tool/default',1,1);
+INSERT IGNORE INTO api_ui_app_nav_item(id, app_id,name,url,type_id,solution_id) VALUES (1650,1,'Tabellenaktionen','/ui/v1.0/data/view/api_table_action/default',1,1);
 INSERT IGNORE INTO api_ui_app_nav_item(id, app_id,name,url,type_id,solution_id) VALUES (1700,1,'Datensatzverbindungen','/ui/v1.0/data/view/api_record_reference/default',1,1);
 INSERT IGNORE INTO api_ui_app_nav_item(id, app_id,name,url,type_id,solution_id) VALUES (1800,1,'Währungen','/ui/v1.0/data/view/api_currency/default',1,1);
 
