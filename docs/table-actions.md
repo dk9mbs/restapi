@@ -71,7 +71,24 @@ POST /api/v1.0/action/api_table_action_execute
 
 Fehler kommen wie bei jeder Aktion zurück: `400`, `403`, `404` mit dem Text des Plugins, sonst `500` mit einer allgemeinen Meldung.
 
-## 4. Eine Tabellenaktion anlegen
+## 4. Beispiel `echo` auf `api_user`
+
+`basedata.sql` legt die Aktion `api_table_action_demo` als Inline-Code (Handler mit `api_exec_inline_code`, siehe [plugins.md](plugins.md), „Inline-Code“) und die Tabellenaktion `echo` an der Tabelle `api_user` an (statisches `input`: `{"example": true}`, `permission=read`). Die Aktion gibt ihre Eingabe und den angemeldeten Benutzer zurück. So sieht man, was beim Plugin ankommt:
+
+```
+POST /api/v1.0/action/api_table_action_execute
+{"table_alias": "api_user", "id": 1, "name": "echo", "input": {"b": 2}}
+```
+
+```json
+{"message": "Tabellenaktion für api_user 1",
+ "input": {"example": true, "b": 2, "table_alias": "api_user", "id": 1},
+ "username": "root"}
+```
+
+Den Code findest du in `api_event_handler.inline_code` (Publisher `api_table_action_demo`). Er eignet sich als Vorlage für eigene kleine Tabellenaktionen ohne eigenes Modul. Wer das Beispiel nicht braucht, schaltet die Tabellenaktion mit `is_enabled=0` ab. Ein erneuter Lauf von `basedata.sql` legt Handler und Zeile nicht wieder an und überschreibt weder den Code noch `is_enabled`.
+
+## 5. Eine Tabellenaktion anlegen
 
 1. Die Aktion als Plugin schreiben und registrieren ([plugins.md](plugins.md)). Das Plugin liest `params['input']['table_alias']` und `params['input']['id']`:
 
@@ -97,11 +114,11 @@ Fehler kommen wie bei jeder Aktion zurück: `400`, `403`, `404` mit dem Text des
 
 Die Prüfung durch den Server ersetzt nicht die Prüfung in der Aktion: Die Aktion ist auch direkt über `/v1.0/action/<action>` erreichbar. Was sie fachlich voraussetzt, prüft sie selbst.
 
-## 5. Umstellung
+## 6. Umstellung
 
 Frühere Versionen der Tabelle hatten statt `action` das Feld `event_handler_id`. `install.sql` übernimmt bei bestehenden Zeilen den `publisher` dieses Handlers als `action` und löscht das Feld danach.
 
-## 6. Offen
+## 7. Offen
 
 - Die eigene UI zeigt die Aktionen noch nicht an. Sie soll dafür nur `api_table_action_list` und `api_table_action_execute` nutzen.
 - Aktionen für mehrere Datensätze (`ids`) und ein Bestätigungstext.

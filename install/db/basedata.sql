@@ -637,6 +637,25 @@ INSERT INTO api_event_handler(plugin_module_name,publisher,event,type,solution_i
     SELECT 'api_table_action_execute','api_table_action_execute','execute','before',1 FROM DUAL
     WHERE NOT EXISTS (SELECT 1 FROM api_event_handler WHERE publisher='api_table_action_execute' AND event='execute' AND plugin_module_name='api_table_action_execute');
 
+-- Example: action api_table_action_demo as inline code (returns its input) and table action 'echo' on api_user.
+-- Inserted once, later changes to the code stay.
+INSERT INTO api_event_handler(plugin_module_name,publisher,event,type,inline_code,solution_id)
+    SELECT 'api_exec_inline_code','api_table_action_demo','execute','before',
+'# Beispiel einer Tabellenaktion (docs/table-actions.md): gibt die Eingabe zurück.
+# table_alias und id setzt api_table_action_execute, der Rest kommt aus
+# api_table_action.input und dem input des Aufrufers.
+input=params["input"]
+table_alias=input.get("table_alias")
+record_id=input.get("id")
+
+params["output"]["message"]="Tabellenaktion für {} {}".format(table_alias, record_id)
+params["output"]["input"]=dict(input)
+params["output"]["username"]=context.get_username()
+',1 FROM DUAL
+    WHERE NOT EXISTS (SELECT 1 FROM api_event_handler WHERE publisher='api_table_action_demo' AND event='execute');
+INSERT IGNORE INTO api_table_action(table_id,name,label,description,action,input,permission,position,solution_id)
+    VALUES (2,'echo','Echo-Test','Beispiel: liefert die Eingabe der Aktion und den angemeldeten Benutzer zurück','api_table_action_demo','{"example": true}','read',100,1);
+
 -- ------------------------------------------------------------------ AI agents (docs/ai-agent.md, 4.8 and 4.9.0)
 -- write access for administrators only (no group permissions)
 INSERT IGNORE INTO api_table(id,name,alias,table_name,id_field_name,id_field_type,desc_field_name,enable_audit_log)

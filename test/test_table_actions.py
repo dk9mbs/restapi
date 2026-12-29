@@ -180,6 +180,15 @@ class TestTableActions(unittest.TestCase):
         with self.assertRaises(RestApiBadRequest):
             Plugin.execute_action(self.context, "api_table_action_execute", {"table_alias": TABLE, "id": RECORD})
 
+    def test_basedata_example(self):
+        # row 'echo' on api_user from install/db/basedata.sql
+        names=[a['name'] for a in self._list("api_user")['actions']]
+        self.assertIn("echo", names, "table action 'echo' missing - run install/db/basedata.sql")
+        root_id=exec_raw_sql(self.context, "SELECT id FROM api_user WHERE username='root'", [], 1, False)['id']
+        output=self._execute("echo", id=root_id, table="api_user", input={"b": 2})
+        self.assertEqual(output['input'], {"example": True, "b": 2, "table_alias": "api_user", "id": root_id})
+        self.assertEqual(output['username'], "root")
+
     # ------------------------------------------------------------------ api_table_action_validate
     def test_insert_defaults(self):
         self._insert(name="tta_a")
