@@ -15,6 +15,7 @@ Ausgeführt wird immer eine gewöhnliche Aktion (`api_event_handler` mit `event=
 | `action` | Name der Aktion (`publisher` in `api_event_handler`) |
 | `input` | Statisches JSON-Objekt, das in `params['input']` der Aktion landet |
 | `permission` | Recht, das der Aufrufer auf der Tabelle braucht: `read` (Standard) oder `update` |
+| `accept_client_data` | `-1`: Die Aktion nimmt Daten des Clients an (`client_data`, siehe Abschnitt 3a). Standard `0` |
 | `position` | Reihenfolge in der Liste |
 | `is_enabled` | `-1` aktiv, `0` aus |
 | `solution_id` | Lösung, zu der die Zeile gehört |
@@ -24,7 +25,7 @@ Pflegen dürfen die Tabelle nur Administratoren (Oberfläche: „Tabellenaktione
 Beim Anlegen und Ändern prüft das Plugin `api_table_action_validate`:
 - `name` hat das richtige Format.
 - `action` hat einen aktiven `execute`-Handler.
-- `input` ist ein JSON-Objekt und enthält weder `table_alias` noch `id`.
+- `input` ist ein JSON-Objekt und enthält weder `table_alias` noch `id` noch `client_data`.
 - `permission` ist `read` oder `update`.
 
 ## 2. Aktionen auflisten: `api_table_action_list`
@@ -41,7 +42,8 @@ Antwort:
 ```json
 {"table_alias": "bank_item",
  "actions": [{"name": "send_invoice", "label": "Rechnung senden",
-              "description": "Schickt die Rechnung per Mail", "permission": "read", "position": 100}]}
+              "description": "Schickt die Rechnung per Mail", "permission": "read",
+              "accept_client_data": false, "position": 100}]}
 ```
 
 Die Liste enthält nur Aktionen, die
@@ -67,9 +69,26 @@ POST /api/v1.0/action/api_table_action_execute
    1. `input` der Zeile in `api_table_action`,
    2. `input` des Aufrufers,
    3. `table_alias` und `id` (Wert des ID-Felds aus dem gelesenen Datensatz). Diese beiden setzt immer der Server.
+   4. `client_data`, nur bei `accept_client_data=-1` (Abschnitt 3a).
 6. Die Aktion läuft mit den Rechten des Aufrufers. Ihr `output` ist die Antwort. Bei asynchronen Handlern enthält er `$async` mit `process_id`, das Ergebnis holt man dann mit `api_process_get_result` ab ([process-result.md](process-result.md)).
 
 Fehler kommen wie bei jeder Aktion zurück: `400`, `403`, `404` mit dem Text des Plugins, sonst `500` mit einer allgemeinen Meldung.
+
+## 3a. Daten des Clients: `client_data`
+
+Ein Client kann der Aktion Daten mitgeben, die nicht (oder noch nicht) in der Datenbank stehen, zum Beispiel alle Felder seiner Eingabemaske:
+
+```
+POST /api/v1.0/action/api_table_action_execute
+{"table_alias": "api_user", "id": 1, "name": "echo",
+ "client_data": {"username": "noch nicht gespeichert", "__copies": "2"}}
+```
+
+- **Nur mit Freigabe:** Die Aktion bekommt `client_data` nur, wenn ihre Zeile `accept_client_data=-1` hat, als `params['input']['client_data']`. Sonst verwirft der Server die Daten, auch wenn sie im `input` des Aufrufers stehen. Ohne `client_data` im Aufruf fehlt der Schlüssel.
+- **Format:** `client_data` muss ein JSON-Objekt sein, sonst `400`.
+- **Inhalt:** beliebig. Das können gespeicherte Felder sein, geänderte und noch nicht gespeicherte Werte, oder virtuelle Felder, die beim Speichern ignoriert werden (z. B. mit `__` am Anfang) und nur die Aktion auswertet. Die eigene Oberfläche schickt alle Felder der Maske, die Werte als Text (`"0"`, `"-1"`, `""`).
+- **Ungeprüft:** Die Daten kommen vom Client. Der Server prüft weder Felder noch Rechte daran. Geprüft wird wie bisher nur der gespeicherte Datensatz (Leserecht, `permission`). Den gespeicherten Stand liest die Aktion bei Bedarf selbst (`api.db.by_alias(table_alias, id=id)`). Will sie etwas speichern, geht das über `api.db` mit den Rechten des Aufrufers, mit den normalen Prüfungen und Plugins.
+- **Protokoll:** Wie jede Eingabe einer Aktion steht `client_data` im Prozessprotokoll (`api_process_log`).
 
 ## 4. Beispiel `echo` auf `api_user`
 
@@ -86,7 +105,7 @@ POST /api/v1.0/action/api_table_action_execute
  "username": "root"}
 ```
 
-Den Code findest du in `api_event_handler.inline_code` (Publisher `api_table_action_demo`). Er eignet sich als Vorlage für eigene kleine Tabellenaktionen ohne eigenes Modul. Wer das Beispiel nicht braucht, schaltet die Tabellenaktion mit `is_enabled=0` ab. Ein erneuter Lauf von `basedata.sql` legt Handler und Zeile nicht wieder an und überschreibt weder den Code noch `is_enabled`.
+Das Beispiel hat `accept_client_data=-1`: In der Oberfläche siehst du in der Antwort unter `input.client_data` alle Felder der Maske. Den Code findest du in `api_event_handler.inline_code` (Publisher `api_table_action_demo`). Er eignet sich als Vorlage für eigene kleine Tabellenaktionen ohne eigenes Modul. Wer das Beispiel nicht braucht, schaltet die Tabellenaktion mit `is_enabled=0` ab. Ein erneuter Lauf von `basedata.sql` legt Handler und Zeile nicht wieder an und überschreibt weder den Code noch `is_enabled`.
 
 ## 5. Eine Tabellenaktion anlegen
 
@@ -123,7 +142,8 @@ Frühere Versionen der Tabelle hatten statt `action` das Feld `event_handler_id`
 Die Datensatzmaske (`dataform.htm`, Seitenmodus `dataformupdate` und `dataformupdateclose`) hat in der Menüleiste den Punkt „Aktionen“. In der Liste und beim Anlegen eines neuen Datensatzes gibt es ihn nicht. Die Oberfläche ist dabei nur ein Client wie jeder andere: Das Skript `wwwroot/js/restapi_table_actions.js` (in `api_file`, aus `basedata.sql`) ruft beim Laden `api_table_action_list` auf und füllt das Menü. Ohne Aktionen bleibt der Punkt ausgeblendet.
 
 - **Auswahl:** Ein Klick ruft `api_table_action_execute` mit `table_alias`, `id` und `name` auf. `description` erscheint als Tooltip.
-- **Ungespeicherte Änderungen:** Zeigt die Maske „Changes are not saved!“, fragt das Menü vor dem Aufruf nach. Die Aktion arbeitet mit dem gespeicherten Datensatz, nicht mit den Werten in der Maske.
+- **Daten der Maske:** Hat die Aktion `accept_client_data`, schickt das Menü alle Felder der Maske als `client_data` mit (Funktion `formToJson()` in `restapi_form.js`, die auch `saveRecord()` nutzt). Dazu gehören auch versteckte Felder wie `__action`.
+- **Ungespeicherte Änderungen:** Bei Aktionen ohne `accept_client_data` fragt das Menü nach, wenn die Maske „Changes are not saved!“ zeigt. Die Aktion arbeitet dann mit dem gespeicherten Datensatz, nicht mit den Werten in der Maske.
 - **Ergebnis:** Es erscheint als Meldung über der Maske, grün bei Erfolg, rot bei einem Fehler mit dem Text des Plugins. Angezeigt wird `message`, wenn die Aktion ein solches Feld als Text liefert, bei asynchronen Handlern die Job-ID aus `$async`, sonst der ganze `output` als JSON.
 
 ## 8. Offen

@@ -618,6 +618,7 @@ call api_proc_create_table_field_instance(63,500, 'description','Beschreibung','
 call api_proc_create_table_field_instance(63,600, 'action','Aktion','string',1,'{"disabled": false}', @out_value);
 call api_proc_create_table_field_instance(63,700, 'input','Eingabe (JSON)','multiline',18,'{"disabled": false}', @out_value);
 call api_proc_create_table_field_instance(63,800, 'permission','Benötigtes Recht (read/update)','string',1,'{"disabled": false, "default": "read"}', @out_value);
+call api_proc_create_table_field_instance(63,850, 'accept_client_data','Daten des Clients annehmen (client_data)','int',19,'{"disabled": false, "default": 0}', @out_value);
 call api_proc_create_table_field_instance(63,900, 'position','Position','int',14,'{"disabled": false, "default": 100}', @out_value);
 call api_proc_create_table_field_instance(63,1000, 'is_enabled','Aktiv','int',19,'{"disabled": false, "default": -1}', @out_value);
 call api_proc_create_table_field_instance(63,1100, 'solution_id','Lösung','int',2,'{"disabled": false}', @out_value);
@@ -653,8 +654,8 @@ params["output"]["input"]=dict(input)
 params["output"]["username"]=context.get_username()
 ',1 FROM DUAL
     WHERE NOT EXISTS (SELECT 1 FROM api_event_handler WHERE publisher='api_table_action_demo' AND event='execute');
-INSERT IGNORE INTO api_table_action(table_id,name,label,description,action,input,permission,position,solution_id)
-    VALUES (2,'echo','Echo-Test','Beispiel: liefert die Eingabe der Aktion und den angemeldeten Benutzer zurück','api_table_action_demo','{"example": true}','read',100,1);
+INSERT IGNORE INTO api_table_action(table_id,name,label,description,action,input,permission,accept_client_data,position,solution_id)
+    VALUES (2,'echo','Echo-Test','Beispiel: liefert die Eingabe der Aktion und den angemeldeten Benutzer zurück','api_table_action_demo','{"example": true}','read',-1,100,1);
 
 -- ------------------------------------------------------------------ AI agents (docs/ai-agent.md, 4.8 and 4.9.0)
 -- write access for administrators only (no group permissions)
@@ -2384,9 +2385,19 @@ UPDATE api_file SET text='
         }
     }
 
+    // all fields of the form frmData as one object (values as text), used by saveRecord
+    // and by the table actions (client_data, docs/table-actions.md)
+    function formToJson() {
+        var object = {};
+        var frm=document.getElementById("frmData");
+        if (!frm) return object;
+        new FormData(frm).forEach(function(value, key){
+            object[key] = value;
+        });
+        return object;
+    }
+
     function saveRecord(table, id){
-        frm=document.getElementById("frmData");
-        fd=new FormData(frm);
 
         if (pagemode=="dataformupdate" | pagemode=="dataformupdateclose") {
             url=\'/api/v1.0/data/\'+table+\'/\'+id;
@@ -2396,11 +2407,7 @@ UPDATE api_file SET text='
             method=\'post\';
         }
 
-        var object = {};
-        fd.forEach(function(value, key){
-            object[key] = value;
-        });
-        var json = JSON.stringify(object);
+        var json = JSON.stringify(formToJson());
         
         axios({
             method: method,
@@ -2900,9 +2907,14 @@ UPDATE api_file SET text='
         }
 
         function run(item) {
-            if (unsaved() && !confirm("Änderungen sind nicht gespeichert. Aktion trotzdem ausführen?"))
+            var input={table_alias: table, id: recordId, name: item.name};
+            if (item.accept_client_data && typeof formToJson==="function") {
+                // the action gets the fields of the form, saved or not
+                input.client_data=formToJson();
+            } else if (unsaved() && !confirm("Änderungen sind nicht gespeichert. Aktion trotzdem ausführen?")) {
                 return;
-            post("api_table_action_execute", {table_alias: table, id: recordId, name: item.name})
+            }
+            post("api_table_action_execute", input)
                 .then(function(response) { showResult(item.label, resultText(response.data), true); })
                 .catch(function(error) { showResult(item.label, errorText(error), false); });
         }
