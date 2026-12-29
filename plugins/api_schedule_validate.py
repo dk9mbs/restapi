@@ -5,8 +5,8 @@
 # run at once.
 #
 import json
-import xml.etree.ElementTree as ET
 
+import api_lib_action
 import api_lib_cron
 
 CHECKED=('cron', 'action', 'input', 'min_interval_minutes')
@@ -32,22 +32,6 @@ def _set(data, name, value):
 
 def _empty(value):
     return value==None or (isinstance(value, str) and value.strip()=="")
-
-
-def _action_registered(api, action):
-    root=ET.Element('restapi', {'type': 'select'})
-    ET.SubElement(root, 'table', {'name': 'api_event_handler', 'alias': 'h'})
-    select=ET.SubElement(root, 'select')
-    ET.SubElement(select, 'field', {'name': 'id', 'table_alias': 'h'})
-    flt=ET.SubElement(root, 'filter', {'type': 'and'})
-    ET.SubElement(flt, 'condition', {'field': 'publisher', 'value': action, 'operator': 'eq'})
-    ET.SubElement(flt, 'condition', {'field': 'event', 'value': 'execute', 'operator': 'eq'})
-    ET.SubElement(flt, 'condition', {'field': 'is_enabled', 'value': '-1', 'operator': 'eq'})
-    rs=api.db.fetchxml(ET.tostring(root, encoding='unicode'), run_as_system=True)
-    try:
-        return rs.get_result() not in (None, [])
-    finally:
-        rs.close()
 
 
 def _read(api, id):
@@ -77,7 +61,7 @@ def _validate(api, entry):
     cron=cron.strip()
 
     action=entry.get('action')
-    if _empty(action) or not _action_registered(api, str(action).strip()):
+    if _empty(action) or not api_lib_action.action_registered(api, str(action).strip()):
         raise api.errors.BadRequest(f"Aktion nicht registriert: {action}")
 
     input=entry.get('input')

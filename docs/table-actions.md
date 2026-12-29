@@ -1,0 +1,106 @@
+# Tabellenaktionen
+
+Tabellenaktionen sind Aktionen, die an einer Tabelle hängen und für einen einzelnen Datensatz aufgerufen werden, zum Beispiel „Rechnung senden“ für einen Datensatz in `bank_item`. Die Verknüpfung liegt auf dem Server in der Tabelle `api_table_action` und nicht in einer Oberfläche. So kann jeder Client die Aktionen über HTTP nutzen: die eigene UI, eine fremde UI, ein Skript oder ein MCP-Client.
+
+Ausgeführt wird immer eine gewöhnliche Aktion (`api_event_handler` mit `event='execute'`), wie bei den Zeitplänen (`api_schedule.action`). Dieselbe Aktion lässt sich also auch aus einem Zeitplan, mit `api.action.call` oder direkt über `/v1.0/action/<action>` aufrufen.
+
+## 1. Tabelle `api_table_action`
+
+| Feld | Bedeutung |
+|---|---|
+| `table_id` | Tabelle (`api_table.id`), an der die Aktion hängt |
+| `name` | Technischer Schlüssel, eindeutig je Tabelle, nur `a-z`, `0-9` und `_`. Clients rufen die Aktion mit diesem Namen auf |
+| `label` | Anzeigetext, leer beim Anlegen wird `name` übernommen |
+| `description` | Was die Aktion tut, z. B. für einen Tooltip |
+| `action` | Name der Aktion (`publisher` in `api_event_handler`) |
+| `input` | Statisches JSON-Objekt, das in `params['input']` der Aktion landet |
+| `permission` | Recht, das der Aufrufer auf der Tabelle braucht: `read` (Standard) oder `update` |
+| `position` | Reihenfolge in der Liste |
+| `is_enabled` | `-1` aktiv, `0` aus |
+| `solution_id` | Lösung, zu der die Zeile gehört |
+
+Pflegen dürfen die Tabelle nur Administratoren (Oberfläche: „Tabellenaktionen“). Es gibt keine Gruppenrechte. Clients lesen die Aktionen über `api_table_action_list`.
+
+Beim Anlegen und Ändern prüft das Plugin `api_table_action_validate`:
+- `name` hat das richtige Format.
+- `action` hat einen aktiven `execute`-Handler.
+- `input` ist ein JSON-Objekt und enthält weder `table` noch `id`.
+- `permission` ist `read` oder `update`.
+
+## 2. Aktionen auflisten: `api_table_action_list`
+
+```
+POST /api/v1.0/action/api_table_action_list
+{"table": "bank_item"}
+```
+
+Antwort:
+
+```json
+{"table": "bank_item",
+ "actions": [{"name": "send_invoice", "label": "Rechnung senden",
+              "description": "Schickt die Rechnung per Mail", "permission": "read", "position": 100}]}
+```
+
+Die Liste enthält nur Aktionen, die
+- aktiv sind und einen aktiven Handler haben,
+- der Aufrufer ausführen darf: Leserecht auf die Tabelle, bei `permission=update` zusätzlich das Änderungsrecht.
+
+Sortiert wird nach `position`, dann nach `name`. Ist die Tabelle unbekannt oder fehlt das Leserecht, kommt `404`.
+
+## 3. Aktion ausführen: `api_table_action_execute`
+
+```
+POST /api/v1.0/action/api_table_action_execute
+{"table": "bank_item", "id": 4711, "name": "send_invoice", "input": {"copy": true}}
+```
+
+`input` ist optional und muss ein JSON-Objekt sein. Ablauf:
+
+1. Die Tabelle muss bekannt sein, und der Aufrufer muss sie lesen dürfen, sonst `404`.
+2. Die Tabellenaktion muss es für diese Tabelle geben, aktiv und mit aktivem Handler, sonst `404`.
+3. Bei `permission=update` braucht der Aufrufer das Änderungsrecht auf die Tabelle, sonst `403`.
+4. Der Datensatz wird mit den Rechten des Aufrufers gelesen. Gibt es ihn nicht, kommt `404`.
+5. Die Eingabe der Aktion wird zusammengesetzt, spätere Werte überschreiben frühere:
+   1. `input` der Zeile in `api_table_action`,
+   2. `input` des Aufrufers,
+   3. `table` (Alias) und `id` (Wert des ID-Felds aus dem gelesenen Datensatz). Diese beiden setzt immer der Server.
+6. Die Aktion läuft mit den Rechten des Aufrufers. Ihr `output` ist die Antwort. Bei asynchronen Handlern enthält er `$async` mit `process_id`, das Ergebnis holt man dann mit `api_process_get_result` ab ([process-result.md](process-result.md)).
+
+Fehler kommen wie bei jeder Aktion zurück: `400`, `403`, `404` mit dem Text des Plugins, sonst `500` mit einer allgemeinen Meldung.
+
+## 4. Eine Tabellenaktion anlegen
+
+1. Die Aktion als Plugin schreiben und registrieren ([plugins.md](plugins.md)). Das Plugin liest `params['input']['table']` und `params['input']['id']`:
+
+   ```python
+   def execute(context, plugin_context, params, api):
+       input=params['input']
+       record=api.db.by_alias(input['table'], id=input['id']).get_result()
+       ...
+       params['output']['message']="Rechnung gesendet"
+   ```
+
+   ```sql
+   INSERT INTO api_event_handler(plugin_module_name,publisher,event,type,solution_id)
+       VALUES ('bank_send_invoice','bank_send_invoice','execute','before',1);
+   ```
+
+2. Eine Zeile in `api_table_action` anlegen:
+
+   ```sql
+   INSERT INTO api_table_action(table_id,name,label,action,permission)
+       SELECT id,'send_invoice','Rechnung senden','bank_send_invoice','read' FROM api_table WHERE alias='bank_item';
+   ```
+
+Die Prüfung durch den Server ersetzt nicht die Prüfung in der Aktion: Die Aktion ist auch direkt über `/v1.0/action/<action>` erreichbar. Was sie fachlich voraussetzt, prüft sie selbst.
+
+## 5. Umstellung
+
+Frühere Versionen der Tabelle hatten statt `action` das Feld `event_handler_id`. `install.sql` übernimmt bei bestehenden Zeilen den `publisher` dieses Handlers als `action` und löscht das Feld danach.
+
+## 6. Offen
+
+- Die eigene UI zeigt die Aktionen noch nicht an. Sie soll dafür nur `api_table_action_list` und `api_table_action_execute` nutzen.
+- Aktionen für mehrere Datensätze (`ids`) und ein Bestätigungstext.
+- Eigene REST-Routen je Tabellenaktion gibt es bewusst nicht. Alles läuft über `/v1.0/action/<action>`.
