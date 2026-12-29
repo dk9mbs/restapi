@@ -20,6 +20,8 @@
     <script src="/api/v1.0/file/wwwroot/js/restapi_form.js" lang="javascript"></script>
     <!-- searchable dropdown (control SELECTSEARCH) -->
     <script src="/api/v1.0/file/wwwroot/js/restapi_combobox.js" lang="javascript"></script>
+    <!-- menu "Aktionen" in the record form (docs/table-actions.md) -->
+    <script src="/api/v1.0/file/wwwroot/js/restapi_table_actions.js" lang="javascript"></script>
 
     <script lang="javascript">
       function onChangeDataStatus(dirty, msg) {
@@ -125,6 +127,14 @@
         </li>
         <li class="nav-item active">
           <a class="nav-link" href="#" onclick="deleteRecord(table,id);return false;">Delete <span class="sr-only"></span></a>
+        </li>
+        {% endif %}
+
+        {% if pagemode=="dataformupdate" or pagemode=="dataformupdateclose" %}
+        <!-- table actions of the record, filled by restapi_table_actions.js, hidden without actions -->
+        <li class="nav-item dropdown" id="table_action_menu" style="display: none;">
+            <a class="nav-link dropdown-toggle" href="#" id="table_action_toggle" role="button" aria-expanded="false">Aktionen</a>
+            <ul class="dropdown-menu dropdown-menu-dark" id="table_action_items" aria-labelledby="table_action_toggle"></ul>
         </li>
         {% endif %}
 

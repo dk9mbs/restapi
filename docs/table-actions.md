@@ -118,8 +118,15 @@ Die Prüfung durch den Server ersetzt nicht die Prüfung in der Aktion: Die Akti
 
 Frühere Versionen der Tabelle hatten statt `action` das Feld `event_handler_id`. `install.sql` übernimmt bei bestehenden Zeilen den `publisher` dieses Handlers als `action` und löscht das Feld danach.
 
-## 7. Offen
+## 7. Menü in der Oberfläche
 
-- Die eigene UI zeigt die Aktionen noch nicht an. Sie soll dafür nur `api_table_action_list` und `api_table_action_execute` nutzen.
+Die Datensatzmaske (`dataform.htm`, Seitenmodus `dataformupdate` und `dataformupdateclose`) hat in der Menüleiste den Punkt „Aktionen“. In der Liste und beim Anlegen eines neuen Datensatzes gibt es ihn nicht. Die Oberfläche ist dabei nur ein Client wie jeder andere: Das Skript `wwwroot/js/restapi_table_actions.js` (in `api_file`, aus `basedata.sql`) ruft beim Laden `api_table_action_list` auf und füllt das Menü. Ohne Aktionen bleibt der Punkt ausgeblendet.
+
+- **Auswahl:** Ein Klick ruft `api_table_action_execute` mit `table_alias`, `id` und `name` auf. `description` erscheint als Tooltip.
+- **Ungespeicherte Änderungen:** Zeigt die Maske „Changes are not saved!“, fragt das Menü vor dem Aufruf nach. Die Aktion arbeitet mit dem gespeicherten Datensatz, nicht mit den Werten in der Maske.
+- **Ergebnis:** Es erscheint als Meldung über der Maske, grün bei Erfolg, rot bei einem Fehler mit dem Text des Plugins. Angezeigt wird `message`, wenn die Aktion ein solches Feld als Text liefert, bei asynchronen Handlern die Job-ID aus `$async`, sonst der ganze `output` als JSON.
+
+## 8. Offen
+
 - Aktionen für mehrere Datensätze (`ids`) und ein Bestätigungstext.
 - Eigene REST-Routen je Tabellenaktion gibt es bewusst nicht. Alles läuft über `/v1.0/action/<action>`.

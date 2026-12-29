@@ -2825,6 +2825,145 @@ UPDATE api_file SET text='
 ' WHERE path='wwwroot/js/restapi_combobox.js';
 
 
+/* menu "Aktionen" in the record form (docs/table-actions.md) */
+INSERT IGNORE INTO api_file (name,path,text,mode,mime_type) VALUES 
+    ('restapi_table_actions.js','wwwroot/js/restapi_table_actions.js','','text','text/js');
+
+INSERT IGNORE INTO api_group_rec_permission(type_id, group_id, table_id, record_id_int, mode_read) VALUES(
+   1, 100,20, (SELECT id FROM api_file WHERE path='wwwroot/js/restapi_table_actions.js'), -1);
+
+UPDATE api_file SET text='
+    // do not change this code!
+    // see basedata.sql
+    //
+    // Menu "Aktionen" in the record form (docs/table-actions.md): lists the table
+    // actions of the record with api_table_action_list and runs one with
+    // api_table_action_execute. Uses the globals table, recordId and pagemode
+    // (base.htm) and the elements table_action_menu, table_action_toggle and
+    // table_action_items. Without actions the menu stays hidden.
+    var restapiTableActions=(function() {
+        function post(action, input) {
+            return axios({
+                method: "post",
+                url: "/api/v1.0/action/"+action,
+                data: JSON.stringify(input),
+                headers: {"Content-Type": "application/json"}
+            });
+        }
+
+        function errorText(error) {
+            if (error.response && error.response.data && error.response.data.message)
+                return error.response.data.message;
+            return String(error);
+        }
+
+        function resultText(output) {
+            if (output && output["$async"])
+                return "Im Hintergrund gestartet, Job-ID: "+output["$async"]["process_id"];
+            if (output && typeof output.message==="string")
+                return output.message;
+            return JSON.stringify(output, null, 2);
+        }
+
+        function showResult(title, text, ok) {
+            var box=document.getElementById("table_action_result");
+            if (!box) {
+                box=document.createElement("div");
+                box.id="table_action_result";
+                var content=document.getElementById("content");
+                content.insertBefore(box, content.firstChild);
+            }
+            box.className="alert alert-dismissible m-2 "+(ok ? "alert-success" : "alert-danger");
+            box.innerHTML="";
+
+            var head=document.createElement("strong");
+            head.textContent=title;
+            box.appendChild(head);
+
+            var body=document.createElement("pre");
+            body.className="mb-0 mt-1";
+            body.style.whiteSpace="pre-wrap";
+            body.textContent=text;
+            box.appendChild(body);
+
+            var close=document.createElement("button");
+            close.type="button";
+            close.className="btn-close";
+            close.setAttribute("aria-label", "Schließen");
+            close.onclick=function() { box.remove(); };
+            box.appendChild(close);
+        }
+
+        function unsaved() {
+            var el=document.getElementById("data_status_footer_not_saved");
+            return el && el.style.display!=="none";
+        }
+
+        function run(item) {
+            if (unsaved() && !confirm("Änderungen sind nicht gespeichert. Aktion trotzdem ausführen?"))
+                return;
+            post("api_table_action_execute", {table_alias: table, id: recordId, name: item.name})
+                .then(function(response) { showResult(item.label, resultText(response.data), true); })
+                .catch(function(error) { showResult(item.label, errorText(error), false); });
+        }
+
+        function closeMenu() {
+            var list=document.getElementById("table_action_items");
+            list.classList.remove("show");
+            document.getElementById("table_action_toggle").setAttribute("aria-expanded", "false");
+        }
+
+        function render(actions) {
+            var menu=document.getElementById("table_action_menu");
+            var list=document.getElementById("table_action_items");
+            list.innerHTML="";
+            actions.forEach(function(item) {
+                var li=document.createElement("li");
+                var a=document.createElement("a");
+                a.className="dropdown-item";
+                a.href="#";
+                a.textContent=item.label;
+                if (item.description) a.title=item.description;
+                a.onclick=function(event) {
+                    event.preventDefault();
+                    closeMenu();
+                    run(item);
+                };
+                li.appendChild(a);
+                list.appendChild(li);
+            });
+            menu.style.display=(actions.length>0) ? "" : "none";
+        }
+
+        function init() {
+            var menu=document.getElementById("table_action_menu");
+            if (!menu || recordId==="" || (pagemode!=="dataformupdate" && pagemode!=="dataformupdateclose"))
+                return;
+
+            var toggle=document.getElementById("table_action_toggle");
+            var list=document.getElementById("table_action_items");
+            toggle.onclick=function(event) {
+                event.preventDefault();
+                event.stopPropagation();
+                var open=list.classList.toggle("show");
+                toggle.setAttribute("aria-expanded", open ? "true" : "false");
+            };
+            document.addEventListener("click", function(event) {
+                if (!menu.contains(event.target)) closeMenu();
+            });
+
+            post("api_table_action_list", {table_alias: table})
+                .then(function(response) { render(response.data.actions || []); })
+                .catch(function(error) { console.log(error); });
+        }
+
+        document.addEventListener("DOMContentLoaded", init);
+
+        return {init: init, run: run};
+    })();
+' WHERE path='wwwroot/js/restapi_table_actions.js';
+
+
 
 
 /* add the system fields (sys_row_id) to the tables of api_table, which is empty when install.sql runs on a new database */
