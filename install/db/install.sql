@@ -404,6 +404,9 @@ INSERT IGNORE INTO api_record_meta_type(id, name) VALUES ('3','Erstellt durch');
 INSERT IGNORE INTO api_record_meta_type(id, name) VALUES ('1000','Gelesen');
 INSERT IGNORE INTO api_record_meta_type(id, name) VALUES ('1001','Lesen Bestätigt');
 
+/* Letzter bekannter Stand zu einem Datensatz, als JSON in value_text (z. B. letzte MQTT-Meldungen zu einem Eintrag in api_mqtt_message_bus) */
+INSERT IGNORE INTO api_record_meta_type(id, name) VALUES ('2000','Letzter Stand');
+
 /*
 Tabelle zum Speichern von Meta Daten zu einem Datensatz.
 Die Daten können Global oder Benutzerbezogen hinterlegt werden.
