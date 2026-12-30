@@ -606,6 +606,7 @@ CREATE TABLE IF NOT EXISTS api_table_action(
     action varchar(250) NOT NULL DEFAULT '' COMMENT 'action (publisher in api_event_handler)',
     input text NULL COMMENT 'static json object, merged into params[input] of the action',
     permission varchar(10) NOT NULL DEFAULT 'read' COMMENT 'right the caller needs on the table: read or update',
+    accept_client_data smallint NOT NULL DEFAULT '0' COMMENT '-1: the client may send its data (e.g. the fields of the form) as client_data',
     position int NOT NULL DEFAULT '100',
     is_enabled smallint NOT NULL DEFAULT '-1',
     solution_id int NOT NULL DEFAULT '1',
@@ -623,6 +624,25 @@ ALTER TABLE api_table_action ADD COLUMN IF NOT EXISTS permission varchar(10) NOT
 ALTER TABLE api_table_action ADD COLUMN IF NOT EXISTS is_enabled smallint NOT NULL DEFAULT '-1' AFTER position;
 ALTER TABLE api_table_action ADD COLUMN IF NOT EXISTS solution_id int NOT NULL DEFAULT '1' AFTER is_enabled;
 UPDATE api_table_action SET label=name WHERE label='';
+
+/*
+accept_client_data (docs/table-actions.md): added once, the example 'echo' on api_user
+(basedata.sql) gets it switched on only then, later changes stay.
+*/
+DROP PROCEDURE IF EXISTS api_proc_table_action_client_data;
+delimiter //
+CREATE PROCEDURE api_proc_table_action_client_data()
+BEGIN
+    IF NOT EXISTS (SELECT 1 FROM information_schema.columns
+            WHERE table_schema=DATABASE() AND table_name='api_table_action' AND column_name='accept_client_data') THEN
+        ALTER TABLE api_table_action ADD COLUMN accept_client_data smallint NOT NULL DEFAULT '0'
+            COMMENT '-1: the client may send its data (e.g. the fields of the form) as client_data' AFTER permission;
+        UPDATE api_table_action SET accept_client_data=-1 WHERE table_id=2 AND name='echo' AND action='api_table_action_demo';
+    END IF;
+END//
+delimiter ;
+CALL api_proc_table_action_client_data();
+DROP PROCEDURE IF EXISTS api_proc_table_action_client_data;
 
 /*
 Earlier versions pointed to a handler (event_handler_id) instead of an action:

@@ -2,14 +2,17 @@
 # Runs a table action for one record (docs/table-actions.md).
 # Aufruf über /v1.0/action/api_table_action_execute
 #
-# params['input']={"table_alias": "<alias>", "id": <record id>, "name": "<action key>", "input": {...}}
+# params['input']={"table_alias": "<alias>", "id": <record id>, "name": "<action key>", "input": {...},
+#     "client_data": {...}}
 # params['output']=output of the action (with $async for async handlers)
 #
 # Checks: table and record visible for the caller (else NotFound), the action exists,
 # is enabled and has an enabled handler (else NotFound), permission=update needs the
 # update right on the table (else NotAllowed). Input of the action: static input of the
-# row, then input of the caller, then table_alias and id (always set here). The action runs
-# with the rights of the caller.
+# row, then input of the caller, then table_alias and id (always set here). client_data (data
+# of the client, e.g. the fields of the form, saved or not) is passed on as client_data only
+# if the row has accept_client_data=-1, otherwise it is dropped. The action runs with the
+# rights of the caller.
 #
 import json
 
@@ -58,6 +61,9 @@ def execute(context, plugin_context, params, api):
         extra={}
     if not isinstance(extra, dict):
         raise api.errors.BadRequest("input must be a json object")
+    client_data=input.get('client_data')
+    if client_data!=None and not isinstance(client_data, dict):
+        raise api.errors.BadRequest("client_data must be a json object")
 
     meta=tools.table_meta(api, table)
     permission=api_lib_action.table_permission(api, meta['id'])
@@ -77,6 +83,10 @@ def execute(context, plugin_context, params, api):
     action_input.update(extra)
     action_input['table_alias']=table
     action_input['id']=record_id
+    # client_data only from the key client_data and only if the row accepts it
+    action_input.pop('client_data', None)
+    if client_data!=None and str(row.get('accept_client_data'))=="-1":
+        action_input['client_data']=client_data
 
     output=api.action.call(row['action'], action_input)
     if output:

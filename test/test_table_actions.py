@@ -97,7 +97,7 @@ class TestTableActions(unittest.TestCase):
         actions=[a for a in self._list()['actions'] if a['name'].startswith('tta')]
         self.assertEqual([a['name'] for a in actions], ["tta_a", "tta_b"])
         self.assertEqual(actions[0], {"name": "tta_a", "label": "A", "description": "erste",
-            "permission": "read", "position": 10})
+            "permission": "read", "accept_client_data": False, "position": 10})
 
     def test_list_skips_disabled_and_missing_handler(self):
         self._insert(name="tta_off", is_enabled=0)
@@ -138,6 +138,25 @@ class TestTableActions(unittest.TestCase):
         output=self._execute("tta_a", id=str(RECORD), input={"b": 2, "table_alias": "x", "id": 1})
         self.assertEqual(output['echo'], {"a": 1, "b": 2, "table_alias": TABLE, "id": RECORD})
         self.assertEqual(output['user'], "root")
+
+    def test_execute_client_data_accepted(self):
+        self._insert(name="tta_a", accept_client_data=-1)
+        self.assertTrue([a for a in self._list()['actions'] if a['name']=="tta_a"][0]['accept_client_data'])
+        data={"name": "nicht gespeichert", "__virtual": "nur für die Aktion"}
+        output=self._execute("tta_a", client_data=data)
+        self.assertEqual(output['echo'], {"table_alias": TABLE, "id": RECORD, "client_data": data})
+        output=self._execute("tta_a")
+        self.assertNotIn("client_data", output['echo'])
+
+    def test_execute_client_data_dropped(self):
+        self._insert(name="tta_a")
+        output=self._execute("tta_a", client_data={"name": "x"}, input={"client_data": {"name": "y"}})
+        self.assertEqual(output['echo'], {"table_alias": TABLE, "id": RECORD})
+
+    def test_execute_client_data_not_object(self):
+        self._insert(name="tta_a", accept_client_data=-1)
+        with self.assertRaises(RestApiBadRequest):
+            self._execute("tta_a", client_data=[1])
 
     def test_execute_runs_as_caller(self):
         self._insert(name="tta_read", table_id=self.api_table_id)
@@ -185,8 +204,9 @@ class TestTableActions(unittest.TestCase):
         names=[a['name'] for a in self._list("api_user")['actions']]
         self.assertIn("echo", names, "table action 'echo' missing - run install/db/basedata.sql")
         root_id=exec_raw_sql(self.context, "SELECT id FROM api_user WHERE username='root'", [], 1, False)['id']
-        output=self._execute("echo", id=root_id, table="api_user", input={"b": 2})
-        self.assertEqual(output['input'], {"example": True, "b": 2, "table_alias": "api_user", "id": root_id})
+        output=self._execute("echo", id=root_id, table="api_user", input={"b": 2}, client_data={"__x": "1"})
+        self.assertEqual(output['input'], {"example": True, "b": 2, "table_alias": "api_user", "id": root_id,
+            "client_data": {"__x": "1"}})
         self.assertEqual(output['username'], "root")
 
     # ------------------------------------------------------------------ api_table_action_validate
@@ -202,6 +222,7 @@ class TestTableActions(unittest.TestCase):
                 {"name": "tta_a", "input": "[1]"},
                 {"name": "tta_a", "input": "{no json"},
                 {"name": "tta_a", "input": '{"id": 1}'},
+                {"name": "tta_a", "input": '{"client_data": {}}'},
                 {"name": "tta_a", "permission": "delete"}):
             with self.assertRaises(RestApiBadRequest, msg=str(values)):
                 self._insert(**values)

@@ -3,7 +3,8 @@
 # Aufruf über /v1.0/action/api_table_action_list
 #
 # params['input']={"table_alias": "<alias>"}
-# params['output']={"table_alias": "<alias>", "actions": [{"name", "label", "description", "permission", "position"}]}
+# params['output']={"table_alias": "<alias>", "actions": [{"name", "label", "description", "permission",
+#     "accept_client_data", "position"}]}
 #
 # Only enabled actions with an enabled handler, that the caller may run: read right on
 # the table, for permission=update also the update right. Without read right on the
@@ -33,6 +34,7 @@ def execute(context, plugin_context, params, api):
             "label": row['label'] or row['name'],
             "description": row.get('description'),
             "permission": row['permission'],
+            "accept_client_data": str(row.get('accept_client_data'))=="-1",
             "position": row['position']
         })
 

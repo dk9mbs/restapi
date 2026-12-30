@@ -28,7 +28,7 @@ def action_registered(api, action):
 PERMISSIONS=('read', 'update')
 
 # set by api_table_action_execute, a row or caller can not change them
-RESERVED_INPUT=('table_alias', 'id')
+RESERVED_INPUT=('table_alias', 'id', 'client_data')
 
 
 #
