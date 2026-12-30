@@ -1,6 +1,6 @@
 #
 # Helper module (no execute): checks around actions, used by api_schedule_validate,
-# api_table_action_validate and api_table_action_list/_execute.
+# api_table_action_validate and api_table_action_list/_execute (record helpers: api_lib_record).
 #
 import xml.etree.ElementTree as ET
 
@@ -53,27 +53,8 @@ def read_table_actions(api, table_id, name=None):
     return sorted(rows, key=lambda r: (r.get('position') or 0, r.get('name') or ''))
 
 
-#
-# Rights of the caller on the table (api.permission.table_permissions), None without read right.
-#
-def table_permission(api, table_id):
-    permission=api.permission.table_permissions().get(table_id)
-    if permission==None or not permission['read']:
-        return None
-    return permission
-
-
 def allowed(row, permission):
     if row.get('permission')=='update':
         return permission['update']
     return permission['read']
 
-
-#
-# Alias of the table (api_table.alias) from params['input']['table_alias'].
-#
-def table_alias(api, input):
-    alias=input.get('table_alias')
-    if not isinstance(alias, str) or alias.strip()=="":
-        raise api.errors.BadRequest("table_alias missing")
-    return alias.strip()

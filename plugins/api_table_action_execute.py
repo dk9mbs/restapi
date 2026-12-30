@@ -17,7 +17,7 @@
 import json
 
 import api_lib_action
-import api_lib_data_tools as tools
+import api_lib_record
 
 def config():
     return {"raise_exception": True}
@@ -28,12 +28,6 @@ def _name(api, input):
         raise api.errors.BadRequest("name missing")
     return name.strip()
 
-def _id(api, input):
-    value=input.get('id')
-    if value==None or isinstance(value, (bool, dict, list)) or str(value).strip()=="":
-        raise api.errors.BadRequest("id missing")
-    return str(value)
-
 def _static_input(row):
     value=row.get('input')
     if value==None or (isinstance(value, str) and value.strip()==""):
@@ -43,19 +37,11 @@ def _static_input(row):
         raise ValueError(f"input of table action {row.get('id')} is not a json object")
     return parsed
 
-def _record(api, table, meta, id):
-    id_field=meta['id_field_name']
-    xml=tools.select_xml(table, [id_field], tools.id_condition(id_field, id), limit=1)
-    record=api.db.fetchxml(xml, fetch_mode=1).get_result()
-    if record==None or record=={}:
-        raise api.errors.NotFound(f"Datensatz '{id}' in '{table}' nicht gefunden")
-    return record[id_field]
-
 def execute(context, plugin_context, params, api):
     input=params['input']
-    table=api_lib_action.table_alias(api, input)
+    table=api_lib_record.table_alias(api, input)
     name=_name(api, input)
-    id=_id(api, input)
+    id=api_lib_record.record_id(api, input)
     extra=input.get('input')
     if extra==None:
         extra={}
@@ -65,10 +51,7 @@ def execute(context, plugin_context, params, api):
     if client_data!=None and not isinstance(client_data, dict):
         raise api.errors.BadRequest("client_data must be a json object")
 
-    meta=tools.table_meta(api, table)
-    permission=api_lib_action.table_permission(api, meta['id'])
-    if permission==None:
-        raise api.errors.NotFound(f"Tabelle '{table}' unbekannt oder keine Leseberechtigung")
+    meta, permission=api_lib_record.readable_table(api, table)
 
     rows=api_lib_action.read_table_actions(api, meta['id'], name=name)
     if rows==[] or not api_lib_action.action_registered(api, rows[0]['action']):
@@ -77,7 +60,8 @@ def execute(context, plugin_context, params, api):
     if not api_lib_action.allowed(row, permission):
         raise api.errors.NotAllowed(f"Tabellenaktion '{name}' braucht das Änderungsrecht auf '{table}'")
 
-    record_id=_record(api, table, meta, id)
+    id_field=meta['id_field_name']
+    record_id=api_lib_record.read_record(api, table, meta, id, [id_field])[id_field]
 
     action_input=_static_input(row)
     action_input.update(extra)

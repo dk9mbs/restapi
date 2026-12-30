@@ -39,6 +39,8 @@ plugins/*
 !plugins/api_table_action_list.py
 !plugins/api_table_action_execute.py
 !plugins/api_table_action_validate.py
+!plugins/api_lib_record.py
+!plugins/api_record_meta_list.py
 3thparty
 wwwroot/*
 !wwwroot/index.htm

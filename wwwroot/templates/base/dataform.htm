@@ -6,10 +6,16 @@
 
 {% block head %}
     {{ super() }}
+    <!-- panel "Eigenschaften" (docs/record-meta.md) -->
+    <script src="/api/v1.0/file/wwwroot/js/restapi_record_meta.js" lang="javascript"></script>
 {% endblock %}
 
 {% block content %}
     <div style="font-weight: bold;font-size:2em;color: silver">{{ title }}</div>
+
+    {# fields left, additional data of the record right (hidden without entries, below the fields on small screens) -#}
+    <div class="row g-0">
+    <div class="col-lg">
 
     {% call forms.record_form( table, id, context=context ) -%}
         {% for field in fields -%}
@@ -91,6 +97,17 @@
         {% endcall -%}
 
     {% endcall -%}
+
+    </div>
+    {% if pagemode=="dataformupdateclose" or pagemode=="dataformupdate" -%}
+    <div class="col-lg-3 ps-lg-3" id="record_meta_panel" style="display: none;">
+        <div class="border rounded p-2 bg-light" style="position: sticky; top: 80px;">
+            <div class="fw-bold border-bottom pb-1">Eigenschaften</div>
+            <div id="record_meta_items"></div>
+        </div>
+    </div>
+    {% endif -%}
+    </div>
 
     {% if pagemode=="dataformupdateclose" or pagemode=="dataformupdate" and table_meta['enable_dms']==-1 %}
         {% call forms.row() -%}
