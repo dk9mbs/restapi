@@ -176,6 +176,8 @@ smarthome_sensor   ^(?!.*"method":\s*"Notify\w*".*"(output|events)":)     alles 
 
 Der zweite Ausdruck ist das genaue Gegenteil des ersten, jede Nachricht läuft genau einmal.
 
+**Beschreibung:** `api_mqtt_message_bus.description` („Beschreibung KI“) erklärt in Worten, wofür ein Eintrag da ist und was `regex` und `payload_regex` durchlassen, für Menschen und KI-Agenten. `msgservice` wertet das Feld nicht aus. Lösungen füllen es in ihrem `install.sql` nur, wenn es leer ist.
+
 Ein Eintrag mit ungültigem Ausdruck (`regex` oder `payload_regex`) wird beim Start mit einem Fehler im Log übergangen, die anderen laufen weiter. Die Reihenfolge gilt nur innerhalb eines Profils: Aufgeteilte Nachrichten eines Geräts können sich überholen.
 
 ## 7. Fassade `api.mqtt`

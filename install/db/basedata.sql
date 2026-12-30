@@ -891,13 +891,14 @@ call api_proc_create_table_field_instance(35,2500, 'message_to','An','string',1,
 /* mqtt_message_bus */
 call api_proc_create_table_field_instance(32,100, 'id','ID','int',14,'{"disabled": true}', @out_value);
 call api_proc_create_table_field_instance(32,200, 'topic','Topic','string',1,'{"disabled": false}', @out_value);
-call api_proc_create_table_field_instance(32,300, 'regex','Regex','string',1,'{"disabled": false}', @out_value);
+call api_proc_create_table_field_instance(32,300, 'regex','Regex (Topic)','string',1,'{"disabled": false}', @out_value);
 call api_proc_create_table_field_instance(32,400, 'alias','Alias','string',1,'{"disabled": false}', @out_value);
 call api_proc_create_table_field_instance(32,500, 'is_enabled','Aktiv','int',19,'{"disabled": false}', @out_value);
 call api_proc_create_table_field_instance(32,600, 'solution_id','Lösung','int',2,'{"disabled": false}', @out_value);
 call api_proc_create_table_field_instance(32,450, 'broker_id','Broker','string',2,'{"disabled": false}', @out_value);
 UPDATE api_table_field SET referenced_table_name='api_mqtt_broker', referenced_table_id=58, referenced_field_name='id', is_lookup=-1 WHERE id=@out_value;
 call api_proc_create_table_field_instance(32,460, 'payload_regex','Inhalt (Regex, leer: alle)','string',1,'{"disabled": false}', @out_value);
+call api_proc_create_table_field_instance(32,470, 'description','Beschreibung KI','multiline',18,'{"disabled": false}', @out_value);
 
 
 /* api_user_group */
@@ -1372,6 +1373,9 @@ INSERT IGNORE INTO api_setting(setting,value,description,solution_id) VALUES ('j
 INSERT IGNORE INTO api_mqtt_message_bus (id, topic, regex, alias) VALUES (1, 'restapi/sys/ping', '^restapi/sys/ping$', '');
 INSERT IGNORE INTO api_mqtt_message_bus (id, topic, regex, alias, solution_id) VALUES (100020001, 'owntracks/+/+', '^owntracks/.*/.*$', '',  10002);
 INSERT IGNORE INTO api_mqtt_message_bus (id, topic, regex, alias, solution_id) VALUES (100020002, 'owntracks/+/+/waypoints', '^owntracks/.*/.*/waypoints$', '', 10002);
+-- Beschreibung KI: nur füllen, wenn leer, eigene Texte bleiben stehen
+UPDATE api_mqtt_message_bus SET description='Ping an die restapi. Nimmt nur das Topic restapi/sys/ping an. Kein Filter auf den Inhalt. Ohne Alias, ein Plugin müsste das Topic selbst als Publisher verwenden, mitgeliefert ist keines.'
+    WHERE id=1 AND COALESCE(description,'')='';
 
 
 /* activities */
