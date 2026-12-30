@@ -1,5 +1,8 @@
+import json
 import unittest
 from unittest import mock
+
+import jsonschema
 
 from config import CONFIG
 from core.appinfo import AppInfo
@@ -106,6 +109,7 @@ class TestRecordMeta(unittest.TestCase):
         self.assertEqual(items[2]['value_text'], '{"temp": 21.5}')
         self.assertIsNone(items[2]['user'])
         self.assertIn('created_on', items[2])
+        self.assertTrue(items[2]['type_description'])
 
     def test_other_user_sees_own_entries(self):
         items=self._list("api_table", API_TABLE_RECORD, self.mcp_context)['items']
@@ -131,6 +135,17 @@ class TestRecordMeta(unittest.TestCase):
         for input in ({"id": RECORD}, {"table_alias": TABLE}, {"table_alias": TABLE, "id": ""}):
             with self.assertRaises(RestApiBadRequest, msg=str(input)):
                 Plugin.execute_action(self.context, "api_record_meta_list", input)
+
+    def test_mcp_tool(self):
+        # tool get_record_meta from basedata.sql: action, input and output schema fit the action
+        tool=exec_raw_sql(self.context, "SELECT * FROM api_mcp_tool WHERE name='get_record_meta'", [], 1, False)
+        self.assertIsNotNone(tool, "tool get_record_meta missing - run install/db/basedata.sql")
+        self.assertEqual(tool['action'], "api_record_meta_list")
+        self.assertEqual(tool['is_read_only'], -1)
+        input={"table_alias": TABLE, "id": RECORD}
+        jsonschema.validate(input, json.loads(tool['input_schema']))
+        output=json.loads(json.dumps(self._list(), default=str))
+        jsonschema.validate(output, json.loads(tool['output_schema']))
 
     def test_truncated(self):
         with mock.patch.object(api_record_meta_list, 'MAX_ITEMS', 2):

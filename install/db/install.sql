@@ -397,6 +397,9 @@ CREATE TABLE IF NOT EXISTS api_record_meta_type(
     PRIMARY KEY(id)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8;
 
+/* description: what an entry of this type contains, for people and AI (docs/record-meta.md) */
+ALTER TABLE api_record_meta_type ADD COLUMN IF NOT EXISTS description varchar(1000) NULL COMMENT 'what an entry of this type contains (for people and AI)' AFTER name;
+
 INSERT IGNORE INTO api_record_meta_type(id, name) VALUES ('1','Erstellt am');
 INSERT IGNORE INTO api_record_meta_type(id, name) VALUES ('2','Erstellt um');
 INSERT IGNORE INTO api_record_meta_type(id, name) VALUES ('3','Erstellt durch');

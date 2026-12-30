@@ -643,6 +643,38 @@ INSERT INTO api_event_handler(plugin_module_name,publisher,event,type,solution_i
     SELECT 'api_record_meta_list','api_record_meta_list','execute','before',1 FROM DUAL
     WHERE NOT EXISTS (SELECT 1 FROM api_event_handler WHERE publisher='api_record_meta_list' AND event='execute' AND plugin_module_name='api_record_meta_list');
 
+-- ------------------------------------------------------------------ Record meta types (docs/record-meta.md)
+-- Beschreibung KI: nur füllen, wenn leer, eigene Texte bleiben stehen
+UPDATE api_record_meta_type SET description='Zeitpunkt, an dem der Datensatz erstellt wurde (Datum).'
+    WHERE id=1 AND COALESCE(description,'')='';
+UPDATE api_record_meta_type SET description='Zeitpunkt, an dem der Datensatz erstellt wurde (Uhrzeit).'
+    WHERE id=2 AND COALESCE(description,'')='';
+UPDATE api_record_meta_type SET description='Benutzer, der den Datensatz erstellt hat.'
+    WHERE id=3 AND COALESCE(description,'')='';
+UPDATE api_record_meta_type SET description='Der Benutzer (user) hat den Datensatz gelesen. Eintrag je Benutzer.'
+    WHERE id=1000 AND COALESCE(description,'')='';
+UPDATE api_record_meta_type SET description='Der Benutzer (user) hat das Lesen des Datensatzes bestätigt. Eintrag je Benutzer.'
+    WHERE id=1001 AND COALESCE(description,'')='';
+UPDATE api_record_meta_type SET description='Letzter bekannter Stand zum Datensatz als JSON in value_text, z. B. die letzten MQTT-Meldungen zu einem Eintrag in api_mqtt_message_bus. Der Aufbau hängt vom Erzeuger ab: Die Beschreibung des Datensatzes (Feld description, falls vorhanden) oder der Tabelle erklärt ihn.'
+    WHERE id=2000 AND COALESCE(description,'')='';
+call api_proc_create_table_field_instance(52,100, 'id','ID','int',14,'{"disabled": false}', @out_value);
+call api_proc_create_table_field_instance(52,200, 'name','Name','string',1,'{"disabled": false}', @out_value);
+call api_proc_create_table_field_instance(52,300, 'description','Beschreibung KI','multiline',18,'{"disabled": false}', @out_value);
+UPDATE api_table SET description='Typen der Zusatzdaten eines Datensatzes (api_record_meta), mit Beschreibung des Inhalts'
+    WHERE id=52 AND COALESCE(description,'')='';
+
+-- MCP tool get_record_meta (docs/record-meta.md): insert once, description, action and schemas always on the state of the core
+INSERT IGNORE INTO api_mcp_tool(name,description,action,input_schema,output_schema,is_read_only,is_agent_default,solution_id)
+    VALUES ('get_record_meta','Liest die Zusatzdaten eines Datensatzes (api_record_meta), z. B. den letzten Stand als JSON (Typ 2000, z. B. letzte MQTT-Meldungen zu einem Eintrag in api_mqtt_message_bus). Jeder Eintrag hat type (Name des Typs), type_description (was der Eintrag enthält), user (leer: allgemein, sonst nur für diesen Benutzer) und den Wert in value_int, value_str oder value_text (JSON steht als Text in value_text). Liefert nur allgemeine und eigene Einträge, höchstens 100 (truncated). Den Datensatz zuerst mit query_records oder get_record finden.','api_record_meta_list',
+    '{"type":"object","properties":{"table_alias":{"type":"string","description":"Technischer Tabellenname (table) aus list_tables"},"id":{"type":["string","integer"],"description":"Wert des ID-Felds (id_field aus list_tables) des Datensatzes"}},"required":["table_alias","id"]}',
+    '{"type":"object","properties":{"items":{"type":"array","items":{"type":"object","properties":{"id":{"type":"integer"},"type_id":{"type":"integer"},"type":{"type":["string","null"],"description":"Name des Typs"},"type_description":{"type":["string","null"],"description":"Was ein Eintrag dieses Typs enthält"},"user_id":{"type":["integer","null"]},"user":{"type":["string","null"],"description":"leer: allgemeiner Eintrag, sonst Benutzer"},"value_int":{"type":["integer","null"]},"value_str":{"type":["string","null"]},"value_text":{"type":["string","null"],"description":"Langer Text, z. B. JSON"},"created_on":{"type":["string","null"]}}}},"truncated":{"type":"boolean","description":"true: es gibt mehr als die gelieferten Einträge"}},"required":["items","truncated"]}',
+    -1,-1,1);
+UPDATE api_mcp_tool SET description='Liest die Zusatzdaten eines Datensatzes (api_record_meta), z. B. den letzten Stand als JSON (Typ 2000, z. B. letzte MQTT-Meldungen zu einem Eintrag in api_mqtt_message_bus). Jeder Eintrag hat type (Name des Typs), type_description (was der Eintrag enthält), user (leer: allgemein, sonst nur für diesen Benutzer) und den Wert in value_int, value_str oder value_text (JSON steht als Text in value_text). Liefert nur allgemeine und eigene Einträge, höchstens 100 (truncated). Den Datensatz zuerst mit query_records oder get_record finden.',action='api_record_meta_list',
+    input_schema='{"type":"object","properties":{"table_alias":{"type":"string","description":"Technischer Tabellenname (table) aus list_tables"},"id":{"type":["string","integer"],"description":"Wert des ID-Felds (id_field aus list_tables) des Datensatzes"}},"required":["table_alias","id"]}',
+    output_schema='{"type":"object","properties":{"items":{"type":"array","items":{"type":"object","properties":{"id":{"type":"integer"},"type_id":{"type":"integer"},"type":{"type":["string","null"],"description":"Name des Typs"},"type_description":{"type":["string","null"],"description":"Was ein Eintrag dieses Typs enthält"},"user_id":{"type":["integer","null"]},"user":{"type":["string","null"],"description":"leer: allgemeiner Eintrag, sonst Benutzer"},"value_int":{"type":["integer","null"]},"value_str":{"type":["string","null"]},"value_text":{"type":["string","null"],"description":"Langer Text, z. B. JSON"},"created_on":{"type":["string","null"]}}}},"truncated":{"type":"boolean","description":"true: es gibt mehr als die gelieferten Einträge"}},"required":["items","truncated"]}',
+    is_read_only=-1
+    WHERE name='get_record_meta' AND solution_id=1;
+
 -- Example: action api_table_action_demo as inline code (returns its input) and table action 'echo' on api_user.
 -- Inserted once, later changes to the code stay.
 INSERT INTO api_event_handler(plugin_module_name,publisher,event,type,inline_code,solution_id)
@@ -3038,7 +3070,9 @@ UPDATE api_file SET text='
 
             var title=item.type || ("Typ "+item.type_id);
             if (item.user) title=title+" ("+item.user+")";
-            block.appendChild(element("div", "small fw-bold", title));
+            var head=element("div", "small fw-bold", title);
+            if (item.type_description) head.title=item.type_description;
+            block.appendChild(head);
 
             var text=pretty(value(item));
             if (text.length>LONG_TEXT || text.indexOf(String.fromCharCode(10))>=0) {

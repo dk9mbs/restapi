@@ -3,8 +3,8 @@
 # Aufruf über /v1.0/action/api_record_meta_list
 #
 # params['input']={"table_alias": "<alias>", "id": <record id>}
-# params['output']={"items": [{"id", "type_id", "type", "user_id", "user", "value_int",
-#     "value_str", "value_text", "created_on"}], "truncated": false}
+# params['output']={"items": [{"id", "type_id", "type", "type_description", "user_id", "user",
+#     "value_int", "value_str", "value_text", "created_on"}], "truncated": false}
 #
 # The caller must be able to read the record (else NotFound). The entries are read as
 # system, so no right on api_record_meta is needed: general entries (user_id empty) and
@@ -35,6 +35,7 @@ def _items_xml(sys_row_id, user_id):
     _field(select, 'id', 'm')
     _field(select, 'meta_type_id', 'm', 'type_id')
     _field(select, 'name', 't', 'type')
+    _field(select, 'description', 't', 'type_description')
     _field(select, 'user_id', 'm')
     _field(select, 'username', 'u', 'user')
     for name in ('value_int', 'value_str', 'value_text', 'created_on'):
