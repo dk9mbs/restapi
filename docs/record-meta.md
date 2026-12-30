@@ -15,6 +15,10 @@ Zu jedem Datensatz einer Tabelle mit `sys_row_id` kann es beliebig viele Einträ
 
 Je Datensatz, Benutzer und Typ gibt es höchstens einen Eintrag.
 
+Die Typen stehen in `api_record_meta_type` (`id`, `name`, `description`). `description` („Beschreibung KI“) sagt, was ein Eintrag dieses Typs enthält, für Menschen und für die KI. Die Aktion liefert sie mit jedem Eintrag als `type_description`, die Maske zeigt sie als Tooltip an der Überschrift. `basedata.sql` füllt sie für die Typen des Cores nur, wenn sie leer ist. Eigene Texte bleiben stehen. Wer einen neuen Typ anlegt, schreibt die Beschreibung gleich dazu.
+
+Welche Struktur ein Wert konkret hat, zum Beispiel das JSON des „Letzten Stands“, hängt vom Erzeuger ab. Das gehört in die Beschreibung des Datensatzes, der die Einträge schreibt (bei `api_mqtt_message_bus` das Feld „Beschreibung KI“), oder in die Beschreibung der Tabelle (`api_table.description`).
+
 ## 2. Aktion `api_record_meta_list`
 
 ```
@@ -25,7 +29,8 @@ POST /api/v1.0/action/api_record_meta_list
 `table_alias` ist der Alias der Tabelle (`api_table.alias`). Antwort:
 
 ```json
-{"items": [{"id": 4711, "type_id": 2000, "type": "Letzter Stand", "user_id": null, "user": null,
+{"items": [{"id": 4711, "type_id": 2000, "type": "Letzter Stand",
+            "type_description": "Letzter bekannter Stand zum Datensatz als JSON ...", "user_id": null, "user": null,
             "value_int": null, "value_str": null, "value_text": "{\"state\": \"on\"}",
             "created_on": "2026-12-30T17:23:39"}],
  "truncated": false}
@@ -50,6 +55,16 @@ Die Datensatzmaske (`dataform.htm`, Seitenmodus `dataformupdate` und `dataformup
 - Alle Werte werden als Text eingesetzt, nie als HTML.
 - Nur lesend, ohne Blättern.
 
-## 4. Für Plugins
+## 4. MCP-Tool `get_record_meta`
+
+`basedata.sql` legt in `api_mcp_tool` das Tool `get_record_meta` an (Aktion `api_record_meta_list`, nur lesend, `is_agent_default=-1`, mit `output_schema`). So finden Claude und die KI-Agenten die Zusatzdaten:
+
+1. **Finden:** Die Beschreibung des Tools nennt die Zusatzdaten und den Typ „Letzter Stand“. Die Tabelle `api_record_meta` selbst muss der MCP-Benutzer nicht sehen.
+2. **Datensatz:** Die KI sucht den Datensatz wie gewohnt mit `list_tables`, `query_records` oder `get_record` und ruft dann `get_record_meta` mit `table_alias` (der `table` aus `list_tables`) und `id` auf.
+3. **Verstehen:** Jeder Eintrag bringt `type` und `type_description` mit. Den Aufbau eines JSON-Werts erklärt die Beschreibung des Datensatzes oder der Tabelle (Abschnitt 1).
+
+Rechte: Der MCP-Benutzer braucht Leserecht auf die Tabelle des Datensatzes, zum Beispiel `api_mqtt_message_bus` für die Gruppe `mcp` (id 101) in `api_group_permission`. Ohne dieses Recht kommt `404`. Neue Tools lädt der MCP-Dienst beim Start oder mit `systemctl reload restapi-mcp.<instance>.service`.
+
+## 5. Für Plugins
 
 Einträge schreiben Plugins wie bisher mit `api.db` in `api_record_meta` (Tabelle, `foreign_sys_row_id`, Typ, Wert), zum Beispiel die Lösung für OctoPrint. Den Datensatz und die Rechte prüft `api_record_meta_list` mit dem Hilfsmodul `plugins/api_lib_record.py`, das auch die Tabellenaktionen ([table-actions.md](table-actions.md)) nutzen.
