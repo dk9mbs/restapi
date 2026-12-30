@@ -638,6 +638,11 @@ INSERT INTO api_event_handler(plugin_module_name,publisher,event,type,solution_i
     SELECT 'api_table_action_execute','api_table_action_execute','execute','before',1 FROM DUAL
     WHERE NOT EXISTS (SELECT 1 FROM api_event_handler WHERE publisher='api_table_action_execute' AND event='execute' AND plugin_module_name='api_table_action_execute');
 
+-- Additional data of a record (api_record_meta) for the panel in the record form (docs/record-meta.md)
+INSERT INTO api_event_handler(plugin_module_name,publisher,event,type,solution_id)
+    SELECT 'api_record_meta_list','api_record_meta_list','execute','before',1 FROM DUAL
+    WHERE NOT EXISTS (SELECT 1 FROM api_event_handler WHERE publisher='api_record_meta_list' AND event='execute' AND plugin_module_name='api_record_meta_list');
+
 -- Example: action api_table_action_demo as inline code (returns its input) and table action 'echo' on api_user.
 -- Inserted once, later changes to the code stay.
 INSERT INTO api_event_handler(plugin_module_name,publisher,event,type,inline_code,solution_id)
@@ -2978,6 +2983,113 @@ UPDATE api_file SET text='
         return {init: init, run: run};
     })();
 ' WHERE path='wwwroot/js/restapi_table_actions.js';
+
+
+/* panel "Eigenschaften" with the additional data of a record in the record form (docs/record-meta.md) */
+INSERT IGNORE INTO api_file (name,path,text,mode,mime_type) VALUES 
+    ('restapi_record_meta.js','wwwroot/js/restapi_record_meta.js','','text','text/js');
+
+INSERT IGNORE INTO api_group_rec_permission(type_id, group_id, table_id, record_id_int, mode_read) VALUES(
+   1, 100,20, (SELECT id FROM api_file WHERE path='wwwroot/js/restapi_record_meta.js'), -1);
+
+UPDATE api_file SET text='
+    // do not change this code!
+    // see basedata.sql
+    //
+    // Panel "Eigenschaften" right of the fields in the record form (docs/record-meta.md):
+    // shows the additional data of the record (api_record_meta) read only, loaded with
+    // the action api_record_meta_list. Uses the globals table, recordId and pagemode
+    // (base.htm) and the elements record_meta_panel and record_meta_items
+    // (dataform.htm). Without entries the panel stays hidden.
+    var restapiRecordMeta=(function() {
+        var LONG_TEXT=80;
+
+        function value(item) {
+            if (item.value_text!==null && item.value_text!==undefined && item.value_text!=="")
+                return String(item.value_text);
+            if (item.value_str!==null && item.value_str!==undefined && item.value_str!=="")
+                return String(item.value_str);
+            if (item.value_int!==null && item.value_int!==undefined)
+                return String(item.value_int);
+            return "";
+        }
+
+        // json is shown indented, other text as it is
+        function pretty(text) {
+            var start=text.trim().charAt(0);
+            if (start!=="{" && start!=="[")
+                return text;
+            try {
+                return JSON.stringify(JSON.parse(text), null, 2);
+            } catch (e) {
+                return text;
+            }
+        }
+
+        function element(tag, className, text) {
+            var el=document.createElement(tag);
+            if (className) el.className=className;
+            if (text!==undefined) el.textContent=text;
+            return el;
+        }
+
+        function renderItem(item) {
+            var block=element("div", "border-bottom py-2");
+
+            var title=item.type || ("Typ "+item.type_id);
+            if (item.user) title=title+" ("+item.user+")";
+            block.appendChild(element("div", "small fw-bold", title));
+
+            var text=pretty(value(item));
+            if (text.length>LONG_TEXT || text.indexOf(String.fromCharCode(10))>=0) {
+                var details=element("details", "small");
+                details.appendChild(element("summary", "text-truncate", text.substring(0, LONG_TEXT)));
+                var pre=element("pre", "mb-0 small", text);
+                pre.style.whiteSpace="pre-wrap";
+                pre.style.wordBreak="break-word";
+                details.appendChild(pre);
+                block.appendChild(details);
+            } else {
+                block.appendChild(element("div", "small text-break", text));
+            }
+
+            if (item.created_on)
+                block.appendChild(element("div", "text-muted", String(item.created_on).replace("T", " "))).style.fontSize="0.75em";
+            return block;
+        }
+
+        function render(output) {
+            var items=output.items || [];
+            if (items.length===0) return;
+            var list=document.getElementById("record_meta_items");
+            list.innerHTML="";
+            items.forEach(function(item) { list.appendChild(renderItem(item)); });
+            if (output.truncated)
+                list.appendChild(element("div", "small text-muted pt-2", "Weitere Einträge werden nicht angezeigt."));
+            document.getElementById("record_meta_panel").style.display="";
+        }
+
+        function init() {
+            var panel=document.getElementById("record_meta_panel");
+            if (!panel || recordId==="" || (pagemode!=="dataformupdate" && pagemode!=="dataformupdateclose"))
+                return;
+            axios({
+                method: "post",
+                url: "/api/v1.0/action/api_record_meta_list",
+                data: JSON.stringify({table_alias: table, id: recordId}),
+                headers: {"Content-Type": "application/json"}
+            }).then(function(response) {
+                render(response.data);
+            }).catch(function(error) {
+                console.log(error);
+            });
+        }
+
+        document.addEventListener("DOMContentLoaded", init);
+
+        return {init: init};
+    })();
+' WHERE path='wwwroot/js/restapi_record_meta.js';
 
 
 

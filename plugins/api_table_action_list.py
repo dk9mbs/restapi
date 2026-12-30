@@ -11,17 +11,14 @@
 # table NotFound, as for an unknown table.
 #
 import api_lib_action
-import api_lib_data_tools as tools
+import api_lib_record
 
 def config():
     return {"raise_exception": True}
 
 def execute(context, plugin_context, params, api):
-    table=api_lib_action.table_alias(api, params['input'])
-    meta=tools.table_meta(api, table)
-    permission=api_lib_action.table_permission(api, meta['id'])
-    if permission==None:
-        raise api.errors.NotFound(f"Tabelle '{table}' unbekannt oder keine Leseberechtigung")
+    table=api_lib_record.table_alias(api, params['input'])
+    meta, permission=api_lib_record.readable_table(api, table)
 
     actions=[]
     for row in api_lib_action.read_table_actions(api, meta['id']):
