@@ -97,6 +97,8 @@ class SyncWrapper(object):
 
             # only in sync implemented. After test it can be implemented into the async part of code
             if self._config.get_value('raise_exception', False)==True:
+                # end status first: with is_single_instance the handler would stay RUNNING for ever
+                ProcessTools.set_process_status(self._context,self._plugin_context,status_id)
                 raise err
 
         ProcessTools.set_process_status(self._context,self._plugin_context,status_id)
@@ -338,46 +340,64 @@ class Plugin:
     # (or plugin_context['response']['cancel']). All plugins run to the end first.
     # Async and queued plugins cannot cancel.
     #
-    def execute(self, type, params):
+    # continue_on_error=True (timer service): a handler that fails (module not found,
+    # exception of a sync plugin with raise_exception) is logged and the next handler
+    # runs. Default False: the exception goes to the caller, e.g. a failing validation
+    # plugin stops the insert.
+    #
+    def execute(self, type, params, continue_on_error=False):
         #logger.info(f"Execute plugin: {self._publisher} {self._trigger} {type}")
         cancelled=False
 
         for p in self._plugins:
+            if p['type']!=type:
+                continue
 
-            if p['type']==type:
-                plugin_context=ProcessTools.create_context(publisher=self._publisher, trigger=self._trigger,
-                                type=type, event_handler_id=p['id'], run_async=p['run_async'],
-                                plugin_config=p['config'], process_id=p['process_id'],
-                                inline_code=p['inline_code'],is_single_instance=p['is_single_instance'])
-                if self._caller_user_id!=None:
-                    plugin_context['caller_user_id']=self._caller_user_id
-                # a queued run (timer service): the caller stored with the entry
-                if p['log_user_id']!=None:
-                    plugin_context['caller_user_id']=p['log_user_id']
-                plugin_context['run_as_caller']=p['run_as_caller']
+            try:
+                if self._run_handler(p, type, params):
+                    cancelled=True
+            except Exception as err:
+                if not continue_on_error:
+                    raise
+                logger.exception(f"handler {p['id']} ({p['plugin_module_name']}) of {self._publisher}/{self._trigger} failed: {err}")
 
-                mod=importlib.import_module(p['plugin_module_name'])
-                config=Config(mod)
+        return cancelled
 
-                ProcessTools.create_process(self._context,plugin_context,params)
+    def _run_handler(self, p, type, params):
+        cancelled=False
+        plugin_context=ProcessTools.create_context(publisher=self._publisher, trigger=self._trigger,
+                        type=type, event_handler_id=p['id'], run_async=p['run_async'],
+                        plugin_config=p['config'], process_id=p['process_id'],
+                        inline_code=p['inline_code'],is_single_instance=p['is_single_instance'])
+        if self._caller_user_id!=None:
+            plugin_context['caller_user_id']=self._caller_user_id
+        # a queued run (timer service): the caller stored with the entry
+        if p['log_user_id']!=None:
+            plugin_context['caller_user_id']=p['log_user_id']
+        plugin_context['run_as_caller']=p['run_as_caller']
 
-                if p['run_async']==0:
-                    task=SyncWrapper(mod.execute, self._context, plugin_context, params, config)
-                    task.setDaemon(False)
-                    status_id=task.start()
+        mod=importlib.import_module(p['plugin_module_name'])
+        config=Config(mod)
 
-                    if SyncWrapper.is_cancelled(plugin_context, status_id):
-                        cancelled=True
-                else:
-                    if self._process_id==None:
-                        self._async_runs.append({"process_id": plugin_context['process_id'],
-                            "handler": p['plugin_module_name'],
-                            "mode": "queue" if p['run_queue']==-1 else "thread"})
+        ProcessTools.create_process(self._context,plugin_context,params)
 
-                    if p['run_queue']==0:
-                        task=AsyncWrapper(mod.execute, self._context, plugin_context, params, config)
-                        task.setDaemon(False)
-                        task.start()
+        if p['run_async']==0:
+            task=SyncWrapper(mod.execute, self._context, plugin_context, params, config)
+            task.setDaemon(False)
+            status_id=task.start()
+
+            if SyncWrapper.is_cancelled(plugin_context, status_id):
+                cancelled=True
+        else:
+            if self._process_id==None:
+                self._async_runs.append({"process_id": plugin_context['process_id'],
+                    "handler": p['plugin_module_name'],
+                    "mode": "queue" if p['run_queue']==-1 else "thread"})
+
+            if p['run_queue']==0:
+                task=AsyncWrapper(mod.execute, self._context, plugin_context, params, config)
+                task.setDaemon(False)
+                task.start()
 
         return cancelled
 
