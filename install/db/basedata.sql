@@ -642,6 +642,12 @@ INSERT INTO api_event_handler(plugin_module_name,publisher,event,type,solution_i
 INSERT INTO api_event_handler(plugin_module_name,publisher,event,type,solution_id)
     SELECT 'api_record_meta_list','api_record_meta_list','execute','before',1 FROM DUAL
     WHERE NOT EXISTS (SELECT 1 FROM api_event_handler WHERE publisher='api_record_meta_list' AND event='execute' AND plugin_module_name='api_record_meta_list');
+INSERT INTO api_event_handler(plugin_module_name,publisher,event,type,solution_id)
+    SELECT 'api_record_meta_set','api_record_meta_set','execute','before',1 FROM DUAL
+    WHERE NOT EXISTS (SELECT 1 FROM api_event_handler WHERE publisher='api_record_meta_set' AND event='execute' AND plugin_module_name='api_record_meta_set');
+INSERT INTO api_event_handler(plugin_module_name,publisher,event,type,solution_id)
+    SELECT 'api_record_meta_delete','api_record_meta_delete','execute','before',1 FROM DUAL
+    WHERE NOT EXISTS (SELECT 1 FROM api_event_handler WHERE publisher='api_record_meta_delete' AND event='execute' AND plugin_module_name='api_record_meta_delete');
 
 -- ------------------------------------------------------------------ Record meta types (docs/record-meta.md)
 -- Beschreibung KI: nur füllen, wenn leer, eigene Texte bleiben stehen
@@ -660,6 +666,11 @@ UPDATE api_record_meta_type SET description='Letzter bekannter Stand zum Datensa
 call api_proc_create_table_field_instance(52,100, 'id','ID','int',14,'{"disabled": false}', @out_value);
 call api_proc_create_table_field_instance(52,200, 'name','Name','string',1,'{"disabled": false}', @out_value);
 call api_proc_create_table_field_instance(52,300, 'description','Beschreibung KI','multiline',18,'{"disabled": false}', @out_value);
+call api_proc_create_table_field_instance(52,400, 'allow_client_write','Clients dürfen schreiben','int',19,'{"disabled": false}', @out_value);
+-- computed column of the unique key, not writable: not in the form
+call api_proc_create_table_field_instance(53,10000, 'user_key','Benutzer (Schlüssel)','int',1,'{"disabled": true, "hidden": true}', @out_value);
+-- only once (NULL): a value set by the administrator stays
+UPDATE api_record_meta_type SET allow_client_write=-1 WHERE id=1000 AND allow_client_write IS NULL;
 UPDATE api_table SET description='Typen der Zusatzdaten eines Datensatzes (api_record_meta), mit Beschreibung des Inhalts'
     WHERE id=52 AND COALESCE(description,'')='';
 

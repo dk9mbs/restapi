@@ -400,6 +400,9 @@ CREATE TABLE IF NOT EXISTS api_record_meta_type(
 /* description: what an entry of this type contains, for people and AI (docs/record-meta.md) */
 ALTER TABLE api_record_meta_type ADD COLUMN IF NOT EXISTS description varchar(1000) NULL COMMENT 'what an entry of this type contains (for people and AI)' AFTER name;
 
+/* allow_client_write: clients may write entries of this type (api_record_meta_set/_delete); NULL = not set yet, no */
+ALTER TABLE api_record_meta_type ADD COLUMN IF NOT EXISTS allow_client_write smallint NULL COMMENT '-1: clients may write entries of this type' AFTER description;
+
 INSERT IGNORE INTO api_record_meta_type(id, name) VALUES ('1','Erstellt am');
 INSERT IGNORE INTO api_record_meta_type(id, name) VALUES ('2','Erstellt um');
 INSERT IGNORE INTO api_record_meta_type(id, name) VALUES ('3','Erstellt durch');
@@ -438,6 +441,14 @@ ALTER TABLE api_record_meta ADD COLUMN IF NOT EXISTS foreign_sys_row_id varchar(
 DELETE FROM api_record_meta WHERE foreign_sys_row_id='';
 ALTER TABLE api_record_meta ADD INDEX IF NOT EXISTS idx_table_foreign_user (table_id, foreign_sys_row_id, user_id);
 ALTER TABLE api_record_meta ADD UNIQUE INDEX IF NOT EXISTS foreign_sys_row_id (foreign_sys_row_id, user_id, meta_type_id);
+
+/*
+At most one entry per record, user and type, also for all users: a unique key ignores NULL in user_id,
+therefore user_key (0 = all users). Stops with "Duplicate entry" if there are several general entries
+(docs/record-meta.md): nothing is deleted here.
+*/
+ALTER TABLE api_record_meta ADD COLUMN IF NOT EXISTS user_key int AS (IFNULL(user_id, 0)) VIRTUAL COMMENT 'user_id, 0 = all users (only for the unique key)' AFTER user_id;
+ALTER TABLE api_record_meta ADD UNIQUE INDEX IF NOT EXISTS unique_entry (foreign_sys_row_id, user_key, meta_type_id);
 
 /* Ende Datensatzstatus */
 
