@@ -16,7 +16,6 @@ plugins/*
 !plugins/api_imap_mail.py
 !plugins/api_create_alert.py
 !plugins/api_send_ntfy.py
-!plugins/api_action_set_record_meta.py
 !plugins/api_mcp_schema.py
 !plugins/api_process_get_result.py
 !plugins/api_mcp_async_actions.py
