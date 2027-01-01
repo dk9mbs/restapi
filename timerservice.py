@@ -111,12 +111,14 @@ class TaskQueueWorker():
                 create_logger(__name__).info(f"executing plugin from process list: {proc['id']}")
                 params=json.loads(proc['request_msg'])
                 plugin=Plugin(self._context, proc['publisher'], proc['event'], process_id=proc['id'])
-                plugin.execute(proc['type'], params)
+                plugin.execute(proc['type'], params, continue_on_error=True)
 
     def execute(self):
         self._context=AppInfo.create_context(self._session_id, auto_commit=False)
-        self.run_waiting_tasks()
-        AppInfo.save_context(self._context, close_context=True)
+        try:
+            self.run_waiting_tasks()
+        finally:
+            AppInfo.save_context(self._context, close_context=True)
 
 
 class TimerWorker():
@@ -131,7 +133,7 @@ class TimerWorker():
     def _execute_plugin(self,context, publisher, params):
         create_logger(__name__).info(publisher)
         plugin=Plugin(context, publisher, 'execute')
-        plugin.execute('after', {'input': params, 'output': {}})
+        plugin.execute('after', {'input': params, 'output': {}}, continue_on_error=True)
 
     def _every_minute(self):
         context=AppInfo.create_context(self._session_id)
@@ -141,22 +143,24 @@ class TimerWorker():
         create_logger(__name__).info(f"Interval: {interval}")
         AppInfo.save_context(context, close_context=False)
 
-        #every minute
-        self._execute_plugin(context, "$timer_every_minute", {})
+        # finally: the connection is closed also after an error
+        try:
+            #every minute
+            self._execute_plugin(context, "$timer_every_minute", {})
 
-        # every ten minutes
-        if interval % 10 == 0:
-            self._execute_plugin(context, "$timer_every_ten_minutes", {})
+            # every ten minutes
+            if interval % 10 == 0:
+                self._execute_plugin(context, "$timer_every_ten_minutes", {})
 
-        # every hour
-        if interval % 60 == 0:
-            self._execute_plugin(context, "$timer_every_hour", {})
+            # every hour
+            if interval % 60 == 0:
+                self._execute_plugin(context, "$timer_every_hour", {})
 
-        # every day
-        if datetime.now().minute==1 and datetime.now().hour==0:
-            self._execute_plugin(context, "$timer_every_day", {})
-
-        AppInfo.save_context(context)
+            # every day
+            if datetime.now().minute==1 and datetime.now().hour==0:
+                self._execute_plugin(context, "$timer_every_day", {})
+        finally:
+            AppInfo.save_context(context)
 
     def execute(self):
         self._every_minute()
@@ -180,7 +184,12 @@ class Wait(threading.Thread):
             delta = current - last
             if delta.total_seconds()>=self._timeout:
                 last = datetime.now()
-                self._callback(self._session_id)
+                # an exception must not end the thread: the service would keep running
+                # without timer (or queue) until the next restart
+                try:
+                    self._callback(self._session_id)
+                except Exception as err:
+                    create_logger(__name__).exception(f"{self._callback.__name__} failed: {err}")
             time.sleep(0.1)
 
 
@@ -219,4 +228,5 @@ def main():
     w_timer.join()
     w_queue.join()
 
-main()
+if __name__=='__main__':
+    main()
