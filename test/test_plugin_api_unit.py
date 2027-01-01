@@ -645,8 +645,9 @@ class TestPluginApiUnit(unittest.TestCase):
     def test_setting_get_value_secret(self):
         with mock.patch.object(plugin_api, 'Setting') as setting, \
                 mock.patch.object(plugin_api.Permission, 'is_admin', return_value=False):
-            with self.assertRaises(RestApiNotAllowed):
-                self.api.setting.get_value("ai.api_key")
+            for secret in ("ai.api_key", "notification.nc_talk.app_password"):
+                with self.assertRaises(RestApiNotAllowed, msg=secret):
+                    self.api.setting.get_value(secret)
             setting.get_value.assert_not_called()
             self.api.setting.get_value("ai.model")
             setting.get_value.assert_called_with(self.context, "ai.model", '')

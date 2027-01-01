@@ -1416,4 +1416,41 @@ CREATE TABLE IF NOT EXISTS api_solution_store (
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8;
 /* End module store */
 
+/* Notifications (docs/notification.md): queue api_notification, sent per channel by its plugin */
+CREATE TABLE IF NOT EXISTS api_notification_status(
+    id varchar(20) NOT NULL,
+    name varchar(100) NOT NULL,
+    PRIMARY KEY(id)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+
+INSERT IGNORE INTO api_notification_status(id, name) VALUES ('new', 'Neu');
+INSERT IGNORE INTO api_notification_status(id, name) VALUES ('sent', 'Gesendet');
+INSERT IGNORE INTO api_notification_status(id, name) VALUES ('failed', 'Fehlgeschlagen');
+
+CREATE TABLE IF NOT EXISTS api_notification_channel(
+    id varchar(50) NOT NULL,
+    name varchar(100) NOT NULL,
+    description varchar(1000) NULL COMMENT 'what the channel does (for people and AI)',
+    PRIMARY KEY(id)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+
+INSERT IGNORE INTO api_notification_channel(id, name, description)
+    VALUES ('nc_talk', 'Nextcloud Talk', 'Versand als Chatnachricht in einen Nextcloud-Talk-Raum (Plugin api_notification_nc_talk, Zugang in api_setting notification.nc_talk.*).');
+
+CREATE TABLE IF NOT EXISTS api_notification(
+    id int NOT NULL AUTO_INCREMENT,
+    message varchar(1000) NOT NULL,
+    channel_id varchar(50) NOT NULL DEFAULT 'nc_talk' COMMENT 'way of sending, references api_notification_channel',
+    status_id varchar(20) NOT NULL DEFAULT 'new',
+    attempts int NOT NULL DEFAULT '0',
+    last_error varchar(250) NULL,
+    sent_on timestamp NULL,
+    created_on timestamp DEFAULT CURRENT_TIMESTAMP NOT NULL,
+    PRIMARY KEY(id),
+    KEY(channel_id, status_id),
+    CONSTRAINT api_notification_channel FOREIGN KEY(channel_id) REFERENCES api_notification_channel(id),
+    CONSTRAINT api_notification_status FOREIGN KEY(status_id) REFERENCES api_notification_status(id)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+/* End notifications */
+
 call api_proc_prepare_api_tables();

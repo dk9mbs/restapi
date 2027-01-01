@@ -694,6 +694,55 @@ params["output"]["username"]=context.get_username()
 INSERT IGNORE INTO api_table_action(table_id,name,label,description,action,input,permission,accept_client_data,position,solution_id)
     VALUES (2,'echo','Echo-Test','Beispiel: liefert die Eingabe der Aktion und den angemeldeten Benutzer zurück','api_table_action_demo','{"example": true}','read',-1,100,1);
 
+-- ------------------------------------------------------------------ Notifications (docs/notification.md)
+-- administrators only (no group permissions)
+INSERT IGNORE INTO api_table(id,name,alias,table_name,id_field_name,id_field_type,desc_field_name,enable_audit_log)
+    VALUES (64,'Benachrichtigungen Status','api_notification_status','api_notification_status','id','string','name',0);
+INSERT IGNORE INTO api_table(id,name,alias,table_name,id_field_name,id_field_type,desc_field_name,enable_audit_log)
+    VALUES (65,'Benachrichtigungen Versandwege','api_notification_channel','api_notification_channel','id','string','name',0);
+INSERT IGNORE INTO api_table(id,name,alias,table_name,id_field_name,id_field_type,desc_field_name,enable_audit_log)
+    VALUES (66,'Benachrichtigungen','api_notification','api_notification','id','int','message',0);
+UPDATE api_table SET description='Status einer Benachrichtigung: new, sent, failed'
+    WHERE id=64 AND COALESCE(description,'')='';
+UPDATE api_table SET description='Versandwege der Benachrichtigungen (api_notification.channel_id), je Weg ein Plugin, das nur seine Meldungen verschickt'
+    WHERE id=65 AND COALESCE(description,'')='';
+UPDATE api_table SET description='Warteschlange der Benachrichtigungen: das Plugin des Versandwegs (channel_id) verschickt offene Meldungen jede Minute und setzt status_id, attempts, last_error und sent_on. Herkunft und Zusatzdaten stehen in api_record_meta'
+    WHERE id=66 AND COALESCE(description,'')='';
+
+call api_proc_create_table_field_instance(64,100, 'id','ID','string',1,'{"disabled": false}', @out_value);
+call api_proc_create_table_field_instance(64,200, 'name','Bezeichnung','string',1,'{"disabled": false}', @out_value);
+
+call api_proc_create_table_field_instance(65,100, 'id','ID','string',1,'{"disabled": false}', @out_value);
+call api_proc_create_table_field_instance(65,200, 'name','Bezeichnung','string',1,'{"disabled": false}', @out_value);
+call api_proc_create_table_field_instance(65,300, 'description','Beschreibung KI','multiline',18,'{"disabled": false}', @out_value);
+
+call api_proc_create_table_field_instance(66,100, 'id','ID','int',14,'{"disabled": true}', @out_value);
+call api_proc_create_table_field_instance(66,200, 'message','Meldung','multiline',18,'{"disabled": false}', @out_value);
+call api_proc_create_table_field_instance(66,300, 'channel_id','Versandweg','string',2,'{"disabled": false, "default": "nc_talk"}', @out_value);
+UPDATE api_table_field SET referenced_table_name='api_notification_channel', referenced_table_id=65, referenced_field_name='id', is_lookup=-1 WHERE id=@out_value;
+call api_proc_create_table_field_instance(66,400, 'status_id','Status','string',2,'{"disabled": false, "default": "new"}', @out_value);
+UPDATE api_table_field SET referenced_table_name='api_notification_status', referenced_table_id=64, referenced_field_name='id', is_lookup=-1 WHERE id=@out_value;
+call api_proc_create_table_field_instance(66,500, 'attempts','Versuche','int',14,'{"disabled": false, "default": 0}', @out_value);
+call api_proc_create_table_field_instance(66,600, 'last_error','Letzter Fehler','string',1,'{"disabled": true}', @out_value);
+call api_proc_create_table_field_instance(66,700, 'sent_on','Gesendet am','datetime',9,'{"disabled": true}', @out_value);
+call api_proc_create_table_field_instance(66,800, 'created_on','Erstellt am','datetime',9,'{"disabled": true}', @out_value);
+
+INSERT IGNORE INTO api_setting(setting,value,description,solution_id)
+    VALUES ('notification.nc_talk.url','','Nextcloud Talk: Adresse der Nextcloud, z. B. https://cloud.example.org',1);
+INSERT IGNORE INTO api_setting(setting,value,description,solution_id)
+    VALUES ('notification.nc_talk.username','','Nextcloud Talk: Benutzer',1);
+INSERT IGNORE INTO api_setting(setting,value,description,solution_id)
+    VALUES ('notification.nc_talk.app_password','','Nextcloud Talk: App-Passwort (nur für Administratoren lesbar)',1);
+INSERT IGNORE INTO api_setting(setting,value,description,solution_id)
+    VALUES ('notification.nc_talk.room_token','','Nextcloud Talk: Token des Raums (https://<host>/call/<token>)',1);
+INSERT IGNORE INTO api_setting(setting,value,description,solution_id)
+    VALUES ('notification.nc_talk.max_attempts','5','Nextcloud Talk: Versuche je Meldung',1);
+
+-- every minute in its own thread; is_single_instance: no second run while one is still running
+INSERT INTO api_event_handler(plugin_module_name,publisher,event,type,run_async,is_single_instance,solution_id)
+    SELECT 'api_notification_nc_talk','$timer_every_minute','execute','after',-1,-1,1 FROM DUAL
+    WHERE NOT EXISTS (SELECT 1 FROM api_event_handler WHERE publisher='$timer_every_minute' AND event='execute' AND plugin_module_name='api_notification_nc_talk');
+
 -- ------------------------------------------------------------------ AI agents (docs/ai-agent.md, 4.8 and 4.9.0)
 -- write access for administrators only (no group permissions)
 INSERT IGNORE INTO api_table(id,name,alias,table_name,id_field_name,id_field_type,desc_field_name,enable_audit_log)
@@ -1365,6 +1414,8 @@ INSERT IGNORE INTO api_ui_app_nav_item(id, app_id,name,url,type_id,solution_id) 
 INSERT IGNORE INTO api_ui_app_nav_item(id, app_id,name,url,type_id,solution_id) VALUES (1630,1,'KI-Agenten','/ui/v1.0/data/view/api_ai_agent/default',1,1);
 INSERT IGNORE INTO api_ui_app_nav_item(id, app_id,name,url,type_id,solution_id) VALUES (1640,1,'KI-Agenten Tools','/ui/v1.0/data/view/api_ai_agent_tool/default',1,1);
 INSERT IGNORE INTO api_ui_app_nav_item(id, app_id,name,url,type_id,solution_id) VALUES (1650,1,'Tabellenaktionen','/ui/v1.0/data/view/api_table_action/default',1,1);
+INSERT IGNORE INTO api_ui_app_nav_item(id, app_id,name,url,type_id,solution_id) VALUES (1660,1,'Benachrichtigungen','/ui/v1.0/data/view/api_notification/default',1,1);
+INSERT IGNORE INTO api_ui_app_nav_item(id, app_id,name,url,type_id,solution_id) VALUES (1670,1,'Benachrichtigungen Versandwege','/ui/v1.0/data/view/api_notification_channel/default',1,1);
 INSERT IGNORE INTO api_ui_app_nav_item(id, app_id,name,url,type_id,solution_id) VALUES (1700,1,'Datensatzverbindungen','/ui/v1.0/data/view/api_record_reference/default',1,1);
 INSERT IGNORE INTO api_ui_app_nav_item(id, app_id,name,url,type_id,solution_id) VALUES (1800,1,'Währungen','/ui/v1.0/data/view/api_currency/default',1,1);
 
@@ -2144,6 +2195,44 @@ INSERT IGNORE INTO api_table_view (id,type_id,name,table_id,id_field_name,soluti
     </orderby>
 </restapi>',
 '{"id": {},"agent_id": {},"tool_id": {}}');
+
+-- Notifications (docs/notification.md)
+INSERT IGNORE INTO api_table_view (id,type_id,name,table_id,id_field_name,solution_id,fetch_xml, columns) VALUES (
+128,'LISTVIEW','default',64,'id',1,'<restapi type="select">
+    <table name="api_notification_status" alias="s"/>
+    <filter type="or">
+        <condition field="name" alias="s" value="$$query$$" operator="$$operator$$"/>
+    </filter>
+    <orderby>
+        <field name="id" alias="s" sort="ASC"/>
+    </orderby>
+</restapi>',
+'{"id": {},"name": {}}');
+
+INSERT IGNORE INTO api_table_view (id,type_id,name,table_id,id_field_name,solution_id,fetch_xml, columns) VALUES (
+129,'LISTVIEW','default',65,'id',1,'<restapi type="select">
+    <table name="api_notification_channel" alias="c"/>
+    <filter type="or">
+        <condition field="name" alias="c" value="$$query$$" operator="$$operator$$"/>
+    </filter>
+    <orderby>
+        <field name="name" alias="c" sort="ASC"/>
+    </orderby>
+</restapi>',
+'{"id": {},"name": {},"description": {}}');
+
+INSERT IGNORE INTO api_table_view (id,type_id,name,table_id,id_field_name,solution_id,fetch_xml, columns) VALUES (
+130,'LISTVIEW','default',66,'id',1,'<restapi type="select">
+    <table name="api_notification" alias="n"/>
+    <filter type="or">
+        <condition field="message" alias="n" value="$$query$$" operator="$$operator$$"/>
+        <condition field="status_id" alias="n" value="$$query$$" operator="$$operator$$"/>
+    </filter>
+    <orderby>
+        <field name="id" alias="n" sort="DESC"/>
+    </orderby>
+</restapi>',
+'{"id": {},"created_on": {},"channel_id": {},"status_id": {},"attempts": {},"sent_on": {},"message": {},"last_error": {}}');
 
 
 /* out_data_formatter */

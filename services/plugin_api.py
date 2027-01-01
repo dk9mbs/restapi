@@ -41,7 +41,7 @@ from services.table_info import TableInfo
 logger=log.create_logger(__name__)
 
 # settings only administrators may read through api.setting
-SECRET_SETTINGS=['ai.api_key']
+SECRET_SETTINGS=['ai.api_key', 'notification.nc_talk.app_password']
 
 # context files of api.ai.context('fs:...'): folder ai/ of the restapi
 AI_ROOT=os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), 'ai')

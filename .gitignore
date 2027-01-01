@@ -41,6 +41,7 @@ plugins/*
 !plugins/api_table_action_validate.py
 !plugins/api_lib_record.py
 !plugins/api_record_meta_list.py
+!plugins/api_notification_nc_talk.py
 3thparty
 wwwroot/*
 !wwwroot/index.htm
